@@ -295,43 +295,85 @@ def _parse_page(page_url: str, html: str) -> dict:
     }
 
 
-def _fetch_html(client, url):
-    if not _is_public_url(url):
-        return None
+def _fetch_html_with_final_url(client, url):
+    """Fetch HTML while safely validating every redirect destination."""
+    current_url = str(url)
+    visited = set()
+    redirect_statuses = {301, 302, 303, 307, 308}
+    max_redirects = 5
 
-    try:
-        with client.stream("GET", url) as response:
-            if response.status_code != 200:
+    for redirect_count in range(max_redirects + 1):
+        if not _is_public_url(current_url):
+            return None
+
+        try:
+            request_key = str(httpx.URL(current_url))
+
+            if request_key in visited:
                 return None
 
-            content_type = response.headers.get(
-                "content-type", ""
-            ).lower()
+            visited.add(request_key)
 
-            if not any(
-                value in content_type
-                for value in ("text/html", "application/xhtml+xml")
-            ):
-                return None
+            with client.stream("GET", current_url) as response:
+                if response.status_code in redirect_statuses:
+                    location = response.headers.get("location")
 
-            chunks = []
-            total = 0
+                    if not location or redirect_count >= max_redirects:
+                        return None
 
-            for chunk in response.iter_bytes():
-                total += len(chunk)
+                    next_url = urljoin(str(response.url), location)
 
-                if total > MAX_PAGE_BYTES:
+                    current_scheme = urlsplit(current_url).scheme
+                    next_scheme = urlsplit(next_url).scheme
+
+                    # Do not allow HTTPS requests to downgrade to HTTP.
+                    if current_scheme == "https" and next_scheme != "https":
+                        return None
+
+                    current_url = next_url
+                    continue
+
+                if response.status_code != 200:
                     return None
 
-                chunks.append(chunk)
+                content_type = response.headers.get(
+                    "content-type", ""
+                ).lower()
 
-            return b"".join(chunks).decode(
-                response.encoding or "utf-8",
-                errors="replace",
-            )
+                if not any(
+                    value in content_type
+                    for value in ("text/html", "application/xhtml+xml")
+                ):
+                    return None
 
-    except (httpx.HTTPError, OSError, UnicodeError):
-        return None
+                chunks = []
+                total = 0
+
+                for chunk in response.iter_bytes():
+                    total += len(chunk)
+
+                    if total > MAX_PAGE_BYTES:
+                        return None
+
+                    chunks.append(chunk)
+
+                html = b"".join(chunks).decode(
+                    response.encoding or "utf-8",
+                    errors="replace",
+                )
+
+                return html, str(response.url)
+
+        except (httpx.HTTPError, OSError, UnicodeError, ValueError):
+            return None
+
+    return None
+
+
+def _fetch_html(client, url):
+    """Backward-compatible HTML fetch helper."""
+    result = _fetch_html_with_final_url(client, url)
+    return result[0] if result else None
 
 
 def _enrich_one(candidate):
@@ -355,26 +397,31 @@ def _enrich_one(candidate):
         follow_redirects=False,
     ) as client:
 
-        homepage = _fetch_html(client, website)
+        homepage_result = _fetch_html_with_final_url(client, website)
 
-        if not homepage:
+        if not homepage_result:
             return None
 
-        data = _parse_page(website, homepage)
+        homepage, final_website = homepage_result
+        data = _parse_page(final_website, homepage)
 
         # Fetch at most one same-domain contact/about/team page.
         contact_url = data.pop("contact_url")
 
         if (
             contact_url
-            and contact_url != website
-            and _same_host(website, contact_url)
+            and contact_url != final_website
+            and _same_host(final_website, contact_url)
         ):
-            contact_html = _fetch_html(client, contact_url)
+            contact_result = _fetch_html_with_final_url(
+                client,
+                contact_url,
+            )
 
-            if contact_html:
+            if contact_result:
+                contact_html, final_contact_url = contact_result
                 contact_data = _parse_page(
-                    contact_url,
+                    final_contact_url,
                     contact_html,
                 )
 
