@@ -51,6 +51,9 @@ class GeoapifyProvider:
     """Geoapify discovery using administrative boundaries and bounded pagination."""
 
     name = "Geoapify"
+    geocode_endpoint = GEOCODE_ENDPOINT
+    boundaries_endpoint = BOUNDARIES_ENDPOINT
+    places_endpoint = PLACES_ENDPOINT
 
     def _get_json(self, client, endpoint, params):
         try:
