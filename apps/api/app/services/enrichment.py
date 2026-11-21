@@ -63,19 +63,54 @@ def filter_business_emails(values) -> list[str]:
     })
 
 DECISION_TITLE_PATTERN = re.compile(
-    r"\b(CEO|Chief Executive Officer|Founder|Co-Founder|"
-    r"Owner|President|Managing Director|Principal|Partner)\b",
+    r"\b(Chief Executive Officer|CEO|Founder|Co-Founder|Co Founder|"
+    r"Owner|President|Managing Director|Managing Partner|Principal|Partner|"
+    r"Chief Technology Officer|CTO|Chief Information Officer|CIO|"
+    r"Chief Information Security Officer|CISO|"
+    r"Chief Operating Officer|COO|Chief Financial Officer|CFO|"
+    r"Chief Marketing Officer|CMO|Chief Revenue Officer|CRO|"
+    r"Chief Commercial Officer|CCO|Chief People Officer|"
+    r"Chief Product Officer|CPO|Finance Director|General Manager|"
+    r"vCIO|IT Director|Director of IT|IT Manager|Manager of IT|"
+    r"Head of IT|Head of Technology|Vice President of IT|VP of IT|"
+    r"Vice President of Sales|VP of Sales|"
+    r"Vice President of Marketing|VP of Marketing|"
+    r"Sales Director|Marketing Director)\b",
     re.IGNORECASE,
+)
+
+
+
+
+
+PERSON_NAME_PATTERN = re.compile(
+    r"^[A-Z?-??-?][A-Za-z?-??-??-?'?.-]{1,30}"
+    r"(?:\s+(?:[A-Z?-??-?][A-Za-z?-??-??-?'?.-]{1,30}"
+    r"|de|van|von|del|da|dos)){1,3}$"
 )
 
 MAX_PAGE_BYTES = 1_000_000
 MAX_EMAILS = 10
 MAX_PHONES = 5
 MAX_DECISION_MAKERS = 10
-MAX_PAGES_PER_WEBSITE = 2
+MAX_PAGES_PER_WEBSITE = 5
+MAX_CANDIDATE_LINKS = 150
+
+
+LEADERSHIP_PATH_PATTERN = re.compile(
+    r"(leadership|management|executive|team|people|staff|board|founder)",
+    re.IGNORECASE,
+)
+
+ABOUT_PATH_PATTERN = re.compile(
+    r"(about|who-we-are|our-story|company|corporate)",
+    re.IGNORECASE,
+)
+
 
 CONTACT_PATH_PATTERN = re.compile(
-    r"(contact|about|team|leadership|our-team|staff)",
+    r"(contact|about|company|corporate|team|leadership|our-team|"
+    r"staff|management|executive|people|who-we-are|board|founder)",
     re.IGNORECASE,
 )
 
@@ -90,12 +125,19 @@ class WebsiteParser(HTMLParser):
         self.telephones = []
         self.links = []
         self.jsonld = []
+        self.semantic_blocks = []
+        self._semantic_block_stack = []
         self._in_title = False
         self._in_jsonld = False
         self._jsonld_buffer = []
 
     def handle_starttag(self, tag, attrs):
         attrs = dict(attrs)
+
+        if tag in {"h1", "h2", "h3", "h4", "h5", "h6", "p", "li"}:
+            block = {"tag": tag, "text": ""}
+            self.semantic_blocks.append(block)
+            self._semantic_block_stack.append(block)
 
         if tag == "title":
             self._in_title = True
@@ -131,6 +173,14 @@ class WebsiteParser(HTMLParser):
             self._jsonld_buffer = []
             self._in_jsonld = False
 
+        if tag in {"h1", "h2", "h3", "h4", "h5", "h6", "p", "li"}:
+            for index in range(
+                len(self._semantic_block_stack) - 1, -1, -1
+            ):
+                if self._semantic_block_stack[index]["tag"] == tag:
+                    del self._semantic_block_stack[index:]
+                    break
+
     def handle_data(self, data):
         if self._in_jsonld:
             self._jsonld_buffer.append(data)
@@ -140,6 +190,9 @@ class WebsiteParser(HTMLParser):
             self.title += data
 
         self.visible_text.append(data)
+
+        if self._semantic_block_stack:
+            self._semantic_block_stack[-1]["text"] += data
 
 
 def _is_public_url(url: str) -> bool:
@@ -204,9 +257,34 @@ def _same_host(first: str, second: str) -> bool:
     ).lower()
 
 
+def _extract_linkedin_url(values):
+    if isinstance(values, str):
+        values = [values]
+
+    for value in values or []:
+        if not isinstance(value, str):
+            continue
+
+        try:
+            parsed = urlsplit(value.strip())
+            host = (parsed.hostname or "").lower()
+
+            if (
+                parsed.scheme in ("http", "https")
+                and host in {"linkedin.com", "www.linkedin.com"}
+                and parsed.path.startswith(("/in/", "/pub/"))
+            ):
+                return f"https://www.linkedin.com{parsed.path}"
+
+        except ValueError:
+            continue
+
+    return None
+
+
 def _extract_decision_makers(json_documents, page_url):
     people = {}
-    
+
     def walk(node, inherited_role=None):
         if isinstance(node, list):
             for item in node:
@@ -223,23 +301,26 @@ def _extract_decision_makers(json_documents, page_url):
         if "Person" in node_type:
             name = str(node.get("name", "")).strip()
             title = str(
-                node.get("jobTitle") or node.get("roleName") or inherited_role or ""
+                node.get("jobTitle") or node.get("roleName")
+                or inherited_role or ""
             ).strip()
 
             if name and title and DECISION_TITLE_PATTERN.search(title):
-                key = (name.casefold(), title.casefold())
-
-                people[key] = {
+                people[name.casefold()] = {
                     "name": name,
                     "title": title,
-                    "source": "public_company_website",
+                    "source": "public_company_website_jsonld",
                     "source_url": page_url,
+                    "confidence": 0.98,
+                    "linkedin_url": _extract_linkedin_url(
+                        node.get("sameAs") or []
+                    ),
                 }
 
         for key, value in node.items():
             role = inherited_role
 
-            if key.lower() == "founder":
+            if key.lower() in {"founder", "founders"}:
                 role = "Founder"
 
             walk(value, role)
@@ -251,6 +332,205 @@ def _extract_decision_makers(json_documents, page_url):
             continue
 
     return list(people.values())[:MAX_DECISION_MAKERS]
+
+
+_NON_PERSON_NAME_TERMS = {
+    "future", "proof", "it", "solutions", "co", "managed",
+    "cabling", "services", "connect", "with", "us", "choose",
+    "technology", "partner", "partners", "trust", "for",
+    "become", "about", "our", "meet", "team", "leadership",
+    "executive", "management", "contact", "board", "directors",
+    "people", "support", "marketing", "hosting", "web", "cloud",
+    "security", "company", "business", "home", "blog", "news",
+    "customer", "success", "testimonial", "testimonials",
+    "review", "reviews", "chief", "officer", "founder",
+    "president", "director", "manager", "head", "vice",
+    "sales", "systems", "group", "global", "professional",
+    "at", "the", "of", "and", "your", "you", "can", "learn",
+}
+
+
+def _looks_like_person_name(value):
+    value = re.sub(r"\s+", " ", (value or "")).strip(" -|,:;")
+
+    excluded = {
+        "meet our team",
+        "our team",
+        "leadership team",
+        "executive team",
+        "management team",
+        "our leadership",
+        "about us",
+        "contact us",
+        "board of directors",
+        "our people",
+    }
+
+    if value.casefold() in excluded:
+        return False
+
+    if not PERSON_NAME_PATTERN.fullmatch(value):
+        return False
+
+    words = re.findall(
+        r"[^\W\d_]+",
+        value.casefold(),
+        flags=re.UNICODE,
+    )
+
+    if not 2 <= len(words) <= 4:
+        return False
+
+    if any(word in _NON_PERSON_NAME_TERMS for word in words):
+        return False
+
+    return True
+
+
+
+def _extract_decision_makers_from_blocks(blocks, page_url):
+    people = {}
+
+    acceptable_previous_tags = {
+        "p", "h1", "h2", "h3", "h4", "h5", "h6"
+    }
+
+    for index, block in enumerate(blocks):
+        value = re.sub(
+            r"\s+", " ", block.get("text", "")
+        ).strip()
+
+        if not value:
+            continue
+
+        matches = list(DECISION_TITLE_PATTERN.finditer(value))
+
+        if not matches:
+            continue
+
+        # Reject references with additional text after the title.
+        # Example: "Ben Gabler CEO, Rocket.net".
+        trailing = value[matches[-1].end():].strip(
+            " \t\r\n-|,:;&/()"
+        )
+
+        if trailing:
+            continue
+
+        remaining = value
+
+        for match in reversed(matches):
+            remaining = (
+                remaining[:match.start()]
+                + " "
+                + remaining[match.end():]
+            )
+
+        remaining = re.sub(
+            r"[\s,;|:&/()\-]+",
+            " ",
+            remaining,
+        ).strip()
+
+        remaining = re.sub(
+            r"\b(?:and|of|the)\b",
+            " ",
+            remaining,
+            flags=re.IGNORECASE,
+        )
+
+        remaining = re.sub(
+            r"\s+", " ", remaining
+        ).strip()
+
+        name = None
+
+        # Inline format: John Smith, Chief Executive Officer.
+        if _looks_like_person_name(remaining):
+            name = remaining
+
+        # Separate format:
+        # <p>John Smith</p><p>Chief Executive Officer</p>
+        # Also supports a preceding name heading.
+        elif not remaining and index > 0:
+            previous_block = blocks[index - 1]
+
+            previous_tag = str(
+                previous_block.get("tag", "")
+            ).lower()
+
+            previous_name = re.sub(
+                r"\s+",
+                " ",
+                previous_block.get("text", ""),
+            ).strip()
+
+            if (
+                previous_tag in acceptable_previous_tags
+                and _looks_like_person_name(previous_name)
+            ):
+                name = previous_name
+
+        if not name:
+            continue
+
+        title_parts = []
+        seen_titles = set()
+
+        for match in matches:
+            title_part = match.group(0).strip()
+            key = title_part.casefold()
+
+            if key not in seen_titles:
+                title_parts.append(title_part)
+                seen_titles.add(key)
+
+        people[name.casefold()] = {
+            "name": name,
+            "title": " / ".join(title_parts),
+            "source": "public_company_website_html",
+            "source_url": page_url,
+            "confidence": 0.84,
+            "linkedin_url": None,
+        }
+
+    return list(people.values())[:MAX_DECISION_MAKERS]
+
+
+
+
+def _merge_decision_makers(*groups):
+    merged = {}
+
+    for group in groups:
+        for person in group or []:
+            name = str(person.get("name", "")).strip()
+
+            if not name:
+                continue
+
+            key = name.casefold()
+            current = merged.get(key)
+
+            if current is None:
+                merged[key] = dict(person)
+                continue
+
+            if float(person.get("confidence", 0)) > float(
+                current.get("confidence", 0)
+            ):
+                merged[key].update(person)
+
+            if not merged[key].get("linkedin_url") and person.get(
+                "linkedin_url"
+            ):
+                merged[key]["linkedin_url"] = person["linkedin_url"]
+
+    return sorted(
+        merged.values(),
+        key=lambda person: float(person.get("confidence", 0)),
+        reverse=True,
+    )[:MAX_DECISION_MAKERS]
 
 
 def _parse_page(page_url: str, html: str) -> dict:
@@ -268,31 +548,73 @@ def _parse_page(page_url: str, html: str) -> dict:
     )
 
     phones = dedupe_phones(parser.telephones)
+    candidates = {}
 
-    contact_url = None
-
-    for link in parser.links:
+    # Inspect a larger set of homepage links.
+    for link in parser.links[:MAX_CANDIDATE_LINKS]:
         candidate = urljoin(page_url, link)
-        path = urlsplit(candidate).path
+
+        try:
+            parsed = urlsplit(candidate)
+        except ValueError:
+            continue
 
         if (
-            CONTACT_PATH_PATTERN.search(path)
-            and _same_host(page_url, candidate)
-            and urlsplit(candidate).scheme in ("http", "https")
+            parsed.scheme not in ("http", "https")
+            or not _same_host(page_url, candidate)
         ):
-            contact_url = candidate
-            break
+            continue
+
+        # Remove fragments so /company/ and /company/#contact
+        # are treated as the same page.
+        candidate = candidate.split("#", 1)[0]
+
+        try:
+            parsed = urlsplit(candidate)
+        except ValueError:
+            continue
+
+        path = parsed.path
+
+        if not CONTACT_PATH_PATTERN.search(path):
+            continue
+
+        if LEADERSHIP_PATH_PATTERN.search(path):
+            priority = 0
+        elif ABOUT_PATH_PATTERN.search(path):
+            priority = 1
+        else:
+            priority = 2
+
+        candidates[candidate] = min(
+            priority,
+            candidates.get(candidate, priority),
+        )
+
+    contact_urls = sorted(
+        candidates,
+        key=lambda url: (candidates[url], url),
+    )
+
+    jsonld_people = _extract_decision_makers(
+        parser.jsonld, page_url
+    )
+
+    html_people = _extract_decision_makers_from_blocks(
+        parser.semantic_blocks, page_url
+    )
 
     return {
         "emails": emails[:MAX_EMAILS],
         "phones": phones[:MAX_PHONES],
-        "decision_makers": _extract_decision_makers(
-            parser.jsonld,
-            page_url,
+        "decision_makers": _merge_decision_makers(
+            jsonld_people, html_people
         ),
         "description": parser.description.strip() or None,
-        "contact_url": contact_url,
+        "contact_url": contact_urls[0] if contact_urls else None,
+        "contact_urls": contact_urls,
     }
+
 
 
 def _fetch_html_with_final_url(client, url):
@@ -405,38 +727,47 @@ def _enrich_one(candidate):
         homepage, final_website = homepage_result
         data = _parse_page(final_website, homepage)
 
-        # Fetch at most one same-domain contact/about/team page.
-        contact_url = data.pop("contact_url")
+        page_urls = data.pop("contact_urls", [])
+        data.pop("contact_url", None)
 
-        if (
-            contact_url
-            and contact_url != final_website
-            and _same_host(final_website, contact_url)
-        ):
-            contact_result = _fetch_html_with_final_url(
-                client,
-                contact_url,
+        visited = {final_website}
+
+        for page_url in page_urls:
+            if len(visited) >= MAX_PAGES_PER_WEBSITE:
+                break
+
+            if page_url in visited or not _same_host(
+                final_website, page_url
+            ):
+                continue
+
+            visited.add(page_url)
+
+            page_result = _fetch_html_with_final_url(
+                client, page_url
             )
 
-            if contact_result:
-                contact_html, final_contact_url = contact_result
-                contact_data = _parse_page(
-                    final_contact_url,
-                    contact_html,
-                )
+            if not page_result:
+                continue
 
-                data["emails"] = list(
-                    sorted(set(data["emails"] + contact_data["emails"]))
-                )[:MAX_EMAILS]
+            page_html, final_page_url = page_result
+            page_data = _parse_page(final_page_url, page_html)
 
-                data["phones"] = dedupe_phones(
-                    data["phones"] + contact_data["phones"]
-                )[:MAX_PHONES]
+            data["emails"] = sorted(
+                set(data["emails"] + page_data["emails"])
+            )[:MAX_EMAILS]
 
-                data["decision_makers"] = (
-                    data["decision_makers"]
-                    + contact_data["decision_makers"]
-                )[:MAX_DECISION_MAKERS]
+            data["phones"] = dedupe_phones(
+                data["phones"] + page_data["phones"]
+            )[:MAX_PHONES]
+
+            data["decision_makers"] = _merge_decision_makers(
+                data["decision_makers"],
+                page_data["decision_makers"],
+            )
+
+            if not data.get("description") and page_data.get("description"):
+                data["description"] = page_data["description"]
 
         return data
 
