@@ -13,6 +13,7 @@ from app.services.normalization import (
     normalize_domain,
 )
 from app.services.scoring import score_lead
+from app.services.enrichment import enrich_candidates
 from app.services.providers import (
     GeoapifyProvider,
     FoursquareProvider,
@@ -186,6 +187,16 @@ def run_discovery_job(
                         "message": str(exc)[:500],
                     })
 
+        # Enrich public company websites before saving leads.
+        enrichment_report = enrich_candidates(list(collected.values()))
+
+        if enrichment_report["attempted"]:
+            logs.append({
+                "provider": "Company Website Enrichment",
+                "status": "success" if enrichment_report["enriched"] else "no_data",
+                **enrichment_report,
+            })
+
         # Save discovered leads.
         inserted = 0
         updated = 0
@@ -214,6 +225,12 @@ def run_discovery_job(
                     existing.emails,
                     candidate["emails"],
                 )
+                existing.decision_makers = (
+                    existing.decision_makers or []
+                ) + [
+                    person for person in candidate["decision_makers"]
+                    if person not in (existing.decision_makers or [])
+                ]
 
                 existing.source_names = _merge_unique(
                     existing.source_names,

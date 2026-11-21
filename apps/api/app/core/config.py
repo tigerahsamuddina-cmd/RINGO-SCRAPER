@@ -19,6 +19,9 @@ class Settings(BaseSettings):
     overpass_url: str = "https://overpass-api.de/api/interpreter"
     provider_timeout_seconds: float = 25.0
     provider_min_interval_seconds: float = 1.1
+    website_enrichment_enabled: bool = True
+    website_enrichment_max_leads: int = 12
+    website_enrichment_timeout_seconds: float = 8.0
     discovery_default_limit: int = 50
     discovery_max_limit: int = 200
 
