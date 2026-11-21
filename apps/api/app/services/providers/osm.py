@@ -102,6 +102,22 @@ class OpenStreetMapProvider:
         timeout = httpx.Timeout(settings.provider_timeout_seconds)
         with httpx.Client(headers=headers, timeout=timeout, follow_redirects=False) as client:
             place = self._geocode(client, location)
+
+            addresstype = str(place.get("addresstype", "")).lower()
+
+            if (
+                addresstype in {"country", "state", "county", "region"}
+                or (
+                    place.get("class") == "boundary"
+                    and place.get("type") == "administrative"
+                )
+            ):
+                raise RuntimeError(
+                    "Public OpenStreetMap discovery is restricted to local "
+                    "searches. Use Geoapify administrative-area discovery "
+                    "or provide individual city locations."
+                )
+
             lat, lon = float(place["lat"]), float(place["lon"])
             query = self._query(lat, lon, industry, limit)
             response = self._request(client, "POST", settings.overpass_url, data={"data": query})

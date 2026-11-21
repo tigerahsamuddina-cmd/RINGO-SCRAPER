@@ -1,11 +1,13 @@
 from __future__ import annotations
 
+from math import ceil
 import httpx
+
 from app.core.config import settings
 from app.services.providers.base import DiscoveryResult
 
 
-GEOAPIFY_CATEGORIES: dict[str, str] = {
+GEOAPIFY_CATEGORIES = {
     "hvac": "service",
     "heating and air conditioning": "service",
     "plumbing": "service",
@@ -20,7 +22,7 @@ GEOAPIFY_CATEGORIES: dict[str, str] = {
     "information technology": "office.it",
 }
 
-INDUSTRY_TERMS: dict[str, tuple[str, ...]] = {
+INDUSTRY_TERMS = {
     "hvac": ("hvac", "heating", "air conditioning", "cooling", "ventilation"),
     "heating and air conditioning": ("hvac", "heating", "air conditioning", "cooling", "ventilation"),
     "plumbing": ("plumb", "plumber"),
@@ -35,79 +37,257 @@ INDUSTRY_TERMS: dict[str, tuple[str, ...]] = {
     "information technology": ("information technology", "computer", "software", "it services", "it support"),
 }
 
+BROAD_PLACE_TYPES = {"country", "state", "county", "region"}
+
+GEOCODE_ENDPOINT = "https://api.geoapify.com/v1/geocode/search"
+BOUNDARIES_ENDPOINT = "https://api.geoapify.com/v1/boundaries/consists-of"
+PLACES_ENDPOINT = "https://api.geoapify.com/v2/places"
+
+PAGE_SIZE = 100
+MAX_ADMIN_SUBDIVISIONS = 100
+
 
 class GeoapifyProvider:
-    """Geoapify Places API, spatially filtered around a resolved target location."""
-    name = "Geoapify"
-    geocode_endpoint = "https://api.geoapify.com/v1/geocode/search"
-    places_endpoint = "https://api.geoapify.com/v2/places"
+    """Geoapify discovery using administrative boundaries and bounded pagination."""
 
-    def search(self, industry: str, location: str, limit: int) -> list[DiscoveryResult]:
+    name = "Geoapify"
+
+    def _get_json(self, client, endpoint, params):
+        try:
+            response = client.get(endpoint, params=params)
+            response.raise_for_status()
+            return response.json()
+        except httpx.HTTPStatusError as exc:
+            raise RuntimeError(
+                f"Geoapify returned HTTP {exc.response.status_code}"
+            ) from None
+        except (httpx.TimeoutException, httpx.NetworkError):
+            raise RuntimeError(
+                "Geoapify request failed due to a network error or timeout"
+            ) from None
+
+    def _resolve_areas(self, client, location):
+        payload = self._get_json(
+            client,
+            GEOCODE_ENDPOINT,
+            {
+                "text": location,
+                "format": "json",
+                "limit": 1,
+                "apiKey": settings.geoapify_api_key,
+            },
+        )
+
+        results = payload.get("results", [])
+
+        if not results:
+            raise RuntimeError(f"Geoapify could not resolve '{location}'")
+
+        place = results[0]
+        place_id = place.get("place_id")
+        result_type = str(place.get("result_type", "")).lower()
+
+        if not place_id:
+            if result_type in BROAD_PLACE_TYPES:
+                raise RuntimeError("Broad location has no usable boundary ID")
+            return [(location, None, place)]
+
+        if result_type not in BROAD_PLACE_TYPES:
+            return [(place.get("name") or location, place_id, place)]
+
+        # Get state/county/administrative subdivisions for broad searches.
+        boundary_data = self._get_json(
+            client,
+            BOUNDARIES_ENDPOINT,
+            {
+                "id": place_id,
+                "boundary": "administrative",
+                "sublevel": 1,
+                "geometry": "point",
+                "apiKey": settings.geoapify_api_key,
+            },
+        )
+
+        areas = []
+
+        for feature in boundary_data.get("features", []):
+            properties = feature.get("properties") or {}
+            child_id = properties.get("place_id")
+
+            if child_id:
+                areas.append((
+                    properties.get("name") or "Administrative area",
+                    child_id,
+                    properties,
+                ))
+
+        if not areas:
+            raise RuntimeError(
+                "Geoapify returned no administrative subdivisions. "
+                "Select a smaller geographic area."
+            )
+
+        if len(areas) > MAX_ADMIN_SUBDIVISIONS:
+            raise RuntimeError(
+                f"Location contains {len(areas)} subdivisions. "
+                f"Maximum supported per run is {MAX_ADMIN_SUBDIVISIONS}; "
+                "select a smaller region."
+            )
+
+        return areas
+
+    def _parse_feature(self, feature, industry, keywords):
+        props = feature.get("properties") or {}
+
+        name = (props.get("name") or props.get("address_line1") or "").strip()
+
+        if not name:
+            return None
+
+        categories = props.get("categories") or []
+        raw = (props.get("datasource") or {}).get("raw") or {}
+
+        evidence = " ".join([
+            name,
+            " ".join(categories),
+            str(raw.get("craft", "")),
+            str(raw.get("office", "")),
+            str(raw.get("shop", "")),
+        ]).lower()
+
+        industry_match = any(term in evidence for term in keywords)
+
+        if not industry_match:
+            return None
+
+        coords = (
+            feature.get("geometry", {}).get("coordinates")
+            or [None, None]
+        )
+
+        phone = raw.get("phone") or raw.get("contact:phone")
+        email = raw.get("email") or raw.get("contact:email")
+
+        latitude = coords[1] if len(coords) > 1 else None
+        longitude = coords[0] if len(coords) > 0 else None
+
+        return DiscoveryResult(
+            company_name=name,
+            website=(
+                props.get("website")
+                or raw.get("website")
+                or raw.get("contact:website")
+            ),
+            industry=", ".join(categories) if categories else industry,
+            address=props.get("formatted"),
+            city=props.get("city"),
+            region=props.get("state"),
+            country=props.get("country"),
+            phones=[phone] if phone else [],
+            emails=[email] if email else [],
+            description=props.get("result_type"),
+            source_name=self.name,
+            source_url=(props.get("datasource") or {}).get("url"),
+            latitude=latitude,
+            longitude=longitude,
+            industry_match=True,
+            location_match=True,
+        )
+
+    def search(self, industry, location, limit):
         if not settings.geoapify_api_key:
             return []
-        category = GEOAPIFY_CATEGORIES.get(industry.lower().strip(), "service")
-        headers = {"User-Agent": settings.osm_user_agent, "Accept": "application/json"}
-        timeout = httpx.Timeout(settings.provider_timeout_seconds)
-        try:
-            with httpx.Client(timeout=timeout, headers=headers) as client:
-                geocode = client.get(self.geocode_endpoint, params={
-                    "text": location, "format": "json", "limit": 1, "apiKey": settings.geoapify_api_key,
-                })
-                geocode.raise_for_status()
-                place_data = geocode.json().get("results", [])
-                if not place_data:
-                    raise RuntimeError(f"Geoapify could not resolve target location '{location}'")
-                place = place_data[0]
-                lat, lon = float(place["lat"]), float(place["lon"])
-                response = client.get(self.places_endpoint, params={
-                    "categories": category,
-                    "filter": f"circle:{lon},{lat},18000",
-                    "bias": f"proximity:{lon},{lat}",
-                    "limit": min(limit, 100),
-                    "apiKey": settings.geoapify_api_key,
-                })
-                response.raise_for_status()
-                features = response.json().get("features", [])
-        except httpx.HTTPStatusError as exc:
-            # Never include the request URL in errors: the Geoapify key is supplied as a query parameter.
-            raise RuntimeError(f"Geoapify returned HTTP {exc.response.status_code}") from None
-        except (httpx.TimeoutException, httpx.NetworkError):
-            raise RuntimeError("Geoapify request failed due to a network error or timeout") from None
 
-        keywords = INDUSTRY_TERMS.get(industry.lower().strip(), (industry.lower().strip(),))
-        results: list[DiscoveryResult] = []
-        for feature in features:
-            props = feature.get("properties") or {}
-            name = (props.get("name") or props.get("address_line1") or "").strip()
-            if not name:
-                continue
-            categories = props.get("categories") or []
-            raw = (props.get("datasource") or {}).get("raw") or {}
-            evidence = " ".join([name, " ".join(categories), str(raw.get("craft", "")), str(raw.get("office", "")), str(raw.get("shop", ""))]).lower()
-            industry_match = any(keyword in evidence for keyword in keywords)
-            if not industry_match:
-                continue
-            coords = feature.get("geometry", {}).get("coordinates") or [None, None]
-            phone = raw.get("phone") or raw.get("contact:phone")
-            email = raw.get("email") or raw.get("contact:email")
-            results.append(DiscoveryResult(
-                company_name=name,
-                website=props.get("website") or raw.get("website") or raw.get("contact:website"),
-                industry=", ".join(categories) if categories else industry,
-                address=props.get("formatted"),
-                city=props.get("city"),
-                region=props.get("state"),
-                country=props.get("country"),
-                phones=[phone] if phone else [],
-                emails=[email] if email else [],
-                description=props.get("result_type"),
-                source_name=self.name,
-                source_url=(props.get("datasource") or {}).get("url"),
-                latitude=coords[1],
-                longitude=coords[0],
-                industry_match=industry_match,
-                location_match=True,
-            ))
-            if len(results) >= limit:
-                break
-        return results
+        category = GEOAPIFY_CATEGORIES.get(
+            industry.lower().strip(),
+            "service",
+        )
+
+        keywords = INDUSTRY_TERMS.get(
+            industry.lower().strip(),
+            (industry.lower().strip(),),
+        )
+
+        headers = {
+            "User-Agent": settings.osm_user_agent,
+            "Accept": "application/json",
+        }
+
+        results = []
+        seen_place_ids = set()
+
+        with httpx.Client(
+            timeout=httpx.Timeout(settings.provider_timeout_seconds),
+            headers=headers,
+        ) as client:
+
+            areas = self._resolve_areas(client, location)
+
+            for index, (area_name, place_id, place) in enumerate(areas):
+                remaining = limit - len(results)
+
+                if remaining <= 0:
+                    break
+
+                # Distribute the lead budget across administrative areas.
+                areas_remaining = len(areas) - index
+                area_budget = max(1, ceil(remaining / areas_remaining))
+
+                offset = 0
+                accepted = 0
+
+                while accepted < area_budget:
+                    page_limit = min(PAGE_SIZE, area_budget - accepted)
+
+                    if place_id:
+                        spatial_filter = f"place:{place_id}"
+                    else:
+                        lat = float(place["lat"])
+                        lon = float(place["lon"])
+                        spatial_filter = f"circle:{lon},{lat},18000"
+
+                    page = self._get_json(
+                        client,
+                        PLACES_ENDPOINT,
+                        {
+                            "categories": category,
+                            "filter": spatial_filter,
+                            "limit": page_limit,
+                            "offset": offset,
+                            "apiKey": settings.geoapify_api_key,
+                        },
+                    )
+
+                    features = page.get("features", [])
+
+                    for feature in features:
+                        props = feature.get("properties") or {}
+                        source_id = props.get("place_id")
+
+                        if source_id and source_id in seen_place_ids:
+                            continue
+
+                        candidate = self._parse_feature(
+                            feature,
+                            industry,
+                            keywords,
+                        )
+
+                        if candidate is None:
+                            continue
+
+                        if source_id:
+                            seen_place_ids.add(source_id)
+
+                        results.append(candidate)
+                        accepted += 1
+
+                        if len(results) >= limit or accepted >= area_budget:
+                            break
+
+                    if len(features) < page_limit:
+                        break
+
+                    offset += len(features)
+
+        return results[:limit]

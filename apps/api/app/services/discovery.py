@@ -138,9 +138,6 @@ def run_discovery_job(
                     for item in items:
                         candidate = _candidate_dict(item)
 
-                        if not candidate["city"]:
-                            candidate["city"] = location
-
                         key = make_dedupe_key(
                             candidate["company_name"],
                             candidate["website"],
@@ -279,7 +276,7 @@ def run_discovery_job(
                         domain=normalize_domain(candidate["website"]),
                         industry=candidate["industry"],
                         address=candidate["address"],
-                        city=candidate["city"] or campaign.location,
+                        city=candidate["city"],
                         region=candidate["region"],
                         country=candidate["country"],
                         phones=candidate["phones"],
