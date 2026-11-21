@@ -12,8 +12,8 @@ from app.services.normalization import (
     make_dedupe_key,
     normalize_domain,
 )
-from app.services.scoring import score_lead
-from app.services.enrichment import enrich_candidates
+from app.services.scoring import score_lead, assess_industry_match
+from app.services.enrichment import enrich_candidates, filter_business_emails
 from app.services.providers import (
     GeoapifyProvider,
     FoursquareProvider,
@@ -43,7 +43,7 @@ def _candidate_dict(item) -> dict:
         "region": item.region,
         "country": item.country,
         "phones": dedupe_phones(item.phones),
-        "emails": _merge_unique([], item.emails),
+        "emails": filter_business_emails(item.emails),
         "decision_makers": [],
         "description": item.description,
         "source_names": [item.source_name],
@@ -197,6 +197,16 @@ def run_discovery_job(
                 **enrichment_report,
             })
 
+        # Clean emails and reassess relevance using enriched public information.
+        for candidate in collected.values():
+            candidate["emails"] = filter_business_emails(
+                candidate.get("emails")
+            )
+            candidate["industry_match"] = assess_industry_match(
+                candidate,
+                campaign.industry,
+            )
+
         # Save discovered leads.
         inserted = 0
         updated = 0
@@ -221,9 +231,8 @@ def run_discovery_job(
                     (existing.phones or []) + candidate["phones"]
                 )
 
-                existing.emails = _merge_unique(
-                    existing.emails,
-                    candidate["emails"],
+                existing.emails = filter_business_emails(
+                    (existing.emails or []) + candidate["emails"]
                 )
                 existing.decision_makers = (
                     existing.decision_makers or []
@@ -254,9 +263,7 @@ def run_discovery_job(
                     if not getattr(existing, field) and candidate.get(field):
                         setattr(existing, field, candidate[field])
 
-                existing.industry_match = (
-                    existing.industry_match or candidate["industry_match"]
-                )
+                existing.industry_match = candidate["industry_match"]
 
                 existing.location_match = (
                     existing.location_match or candidate["location_match"]

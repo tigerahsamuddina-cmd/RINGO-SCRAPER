@@ -19,6 +19,49 @@ EMAIL_PATTERN = re.compile(
     re.IGNORECASE,
 )
 
+
+BLOCKED_EMAIL_DOMAINS = (
+    "sentry.wixpress.com",
+    "sentry-next.wixpress.com",
+    "wixpress.com",
+)
+
+BLOCKED_EMAIL_LOCAL = re.compile(
+    r"^(no[-_.]?reply|do[-_.]?not[-_.]?reply|mailer-daemon|sentry)(?:[+._-]|$)",
+    re.IGNORECASE,
+)
+
+
+def is_valid_business_email(value: str) -> bool:
+    email = (value or "").strip().lower()
+
+    if not EMAIL_PATTERN.fullmatch(email):
+        return False
+
+    local, domain = email.rsplit("@", 1)
+
+    if BLOCKED_EMAIL_LOCAL.search(local):
+        return False
+
+    if any(
+        domain == blocked or domain.endswith("." + blocked)
+        for blocked in BLOCKED_EMAIL_DOMAINS
+    ):
+        return False
+
+    if domain in {"example.com", "example.org", "example.net"}:
+        return False
+
+    return True
+
+
+def filter_business_emails(values) -> list[str]:
+    return sorted({
+        str(value).strip().lower()
+        for value in (values or [])
+        if is_valid_business_email(str(value))
+    })
+
 DECISION_TITLE_PATTERN = re.compile(
     r"\b(CEO|Chief Executive Officer|Founder|Co-Founder|"
     r"Owner|President|Managing Director|Principal|Partner)\b",
@@ -214,28 +257,15 @@ def _parse_page(page_url: str, html: str) -> dict:
     parser = WebsiteParser()
     parser.feed(html)
 
-    emails = {
-        email.strip().lower()
-        for email in parser.mailto
-        if EMAIL_PATTERN.fullmatch(email.strip())
-    }
-
-    emails.update(
-        match.group(0).lower()
-        for match in EMAIL_PATTERN.finditer(" ".join(parser.visible_text))
-    )
-
-    emails = {
-        email for email in emails
-        if not any(
-            email.endswith(domain)
-            for domain in (
-                "@example.com",
-                "@example.org",
-                "@example.net",
+    emails = filter_business_emails(
+        parser.mailto
+        + [
+            match.group(0)
+            for match in EMAIL_PATTERN.finditer(
+                " ".join(parser.visible_text)
             )
-        )
-    }
+        ]
+    )
 
     phones = dedupe_phones(parser.telephones)
 
@@ -254,7 +284,7 @@ def _parse_page(page_url: str, html: str) -> dict:
             break
 
     return {
-        "emails": list(sorted(emails))[:MAX_EMAILS],
+        "emails": emails[:MAX_EMAILS],
         "phones": phones[:MAX_PHONES],
         "decision_makers": _extract_decision_makers(
             parser.jsonld,
