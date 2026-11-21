@@ -52,7 +52,11 @@ def _candidate_dict(item) -> dict:
     }
 
 
-def run_discovery_job(job_id: int, session_factory) -> None:
+def run_discovery_job(
+    job_id: int,
+    session_factory,
+    search_locations: list[str] | None = None,
+) -> None:
     db: Session = session_factory()
 
     try:
@@ -74,6 +78,22 @@ def run_discovery_job(job_id: int, session_factory) -> None:
         job.started_at = datetime.now(timezone.utc)
         db.commit()
 
+        # Normalize and deduplicate requested search locations.
+        locations = []
+        seen_locations = set()
+
+        for raw_location in search_locations or [campaign.location]:
+            location = raw_location.strip()
+            if location and location.casefold() not in seen_locations:
+                locations.append(location)
+                seen_locations.add(location.casefold())
+
+        if not locations:
+            locations = [campaign.location]
+
+        if len(locations) > 10:
+            raise ValueError("A discovery run supports a maximum of 10 locations")
+
         # Initialize all configured discovery providers.
         providers = []
 
@@ -89,93 +109,85 @@ def run_discovery_job(job_id: int, session_factory) -> None:
         logs: list[dict] = []
         providers_used: list[str] = []
 
-        # Run every configured provider.
+        # Divide the requested lead budget across locations.
+        per_location_limit = max(
+            1,
+            (job.requested_limit + len(locations) - 1) // len(locations),
+        )
+
+        # Every configured provider searches every requested location.
         for provider in providers:
-            try:
-                items = provider.search(
-                    campaign.industry,
-                    campaign.location,
-                    job.requested_limit,
-                )
-
-                providers_used.append(provider.name)
-
-                logs.append({
-                    "provider": provider.name,
-                    "status": "success",
-                    "found": len(items),
-                })
-
-                for item in items:
-                    candidate = _candidate_dict(item)
-
-                    key = make_dedupe_key(
-                        candidate["company_name"],
-                        candidate["website"],
-                        candidate["city"] or campaign.location,
+            for location in locations:
+                try:
+                    items = provider.search(
+                        campaign.industry,
+                        location,
+                        per_location_limit,
                     )
 
-                    if key not in collected:
+                    if provider.name not in providers_used:
+                        providers_used.append(provider.name)
 
-                        # Never exceed the requested lead limit.
-                        # Continue processing other provider results
-                        # so existing businesses can still be enriched.
-                        if len(collected) >= job.requested_limit:
-                            continue
+                    logs.append({
+                        "provider": provider.name,
+                        "location": location,
+                        "status": "success",
+                        "found": len(items),
+                    })
 
-                        collected[key] = candidate
+                    for item in items:
+                        candidate = _candidate_dict(item)
 
-                    else:
-                        # Merge information from different providers.
-                        current = collected[key]
+                        if not candidate["city"]:
+                            candidate["city"] = location
 
-                        current["phones"] = dedupe_phones(
-                            current["phones"] + candidate["phones"]
+                        key = make_dedupe_key(
+                            candidate["company_name"],
+                            candidate["website"],
+                            candidate["city"] or location,
                         )
 
-                        current["emails"] = _merge_unique(
-                            current["emails"],
-                            candidate["emails"],
-                        )
+                        if key not in collected:
+                            if len(collected) >= job.requested_limit:
+                                continue
+                            collected[key] = candidate
 
-                        current["source_names"] = _merge_unique(
-                            current["source_names"],
-                            candidate["source_names"],
-                        )
+                        else:
+                            current = collected[key]
 
-                        current["source_urls"] = _merge_unique(
-                            current["source_urls"],
-                            candidate["source_urls"],
-                        )
+                            current["phones"] = dedupe_phones(
+                                current["phones"] + candidate["phones"]
+                            )
+                            current["emails"] = _merge_unique(
+                                current["emails"], candidate["emails"]
+                            )
+                            current["source_names"] = _merge_unique(
+                                current["source_names"], candidate["source_names"]
+                            )
+                            current["source_urls"] = _merge_unique(
+                                current["source_urls"], candidate["source_urls"]
+                            )
+                            current["industry_match"] = (
+                                current["industry_match"] or candidate["industry_match"]
+                            )
+                            current["location_match"] = (
+                                current["location_match"] or candidate["location_match"]
+                            )
 
-                        current["industry_match"] = (
-                            current["industry_match"]
-                            or candidate["industry_match"]
-                        )
+                            for field in (
+                                "website", "address", "city",
+                                "region", "country", "description",
+                            ):
+                                if not current.get(field) and candidate.get(field):
+                                    current[field] = candidate[field]
 
-                        current["location_match"] = (
-                            current["location_match"]
-                            or candidate["location_match"]
-                        )
-
-                        for field in (
-                            "website",
-                            "address",
-                            "city",
-                            "region",
-                            "country",
-                            "description",
-                        ):
-                            if not current.get(field) and candidate.get(field):
-                                current[field] = candidate[field]
-
-            except Exception as exc:
-                # One provider failure must not cancel discovery.
-                logs.append({
-                    "provider": provider.name,
-                    "status": "error",
-                    "message": str(exc)[:500],
-                })
+                except Exception as exc:
+                    logs.append({
+                        "provider": provider.name,
+                        "location": location,
+                        "status": "error",
+                        "message": str(exc)[:500],
+                    })
 
         # Save discovered leads.
         inserted = 0

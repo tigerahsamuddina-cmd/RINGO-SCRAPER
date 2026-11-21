@@ -181,3 +181,63 @@ def test_all_providers_run_after_limit_and_enrich_existing_lead(monkeypatch):
             "Source B",
             "Source C",
         }
+
+def test_discovery_searches_multiple_locations(monkeypatch):
+    class MultiLocationProvider:
+        name = "Multi-location provider"
+        calls = []
+
+        def search(self, industry, location, limit):
+            self.calls.append(location)
+            return [
+                DiscoveryResult(
+                    company_name=f"{location.split(',')[0]} HVAC",
+                    city=location.split(",")[0],
+                    source_name=self.name,
+                    industry_match=True,
+                    location_match=True,
+                )
+            ]
+
+    MultiLocationProvider.calls = []
+    monkeypatch.setattr(discovery.settings, "geoapify_api_key", "")
+    monkeypatch.setattr(discovery.settings, "foursquare_api_key", "")
+    monkeypatch.setattr(discovery, "OpenStreetMapProvider", MultiLocationProvider)
+
+    with SessionLocal() as db:
+        campaign = Campaign(
+            name="Multiple city test",
+            industry="HVAC",
+            location="United States",
+        )
+        db.add(campaign)
+        db.flush()
+        job = DiscoveryJob(campaign_id=campaign.id, requested_limit=2)
+        db.add(job)
+        db.commit()
+        job_id = job.id
+
+    discovery.run_discovery_job(
+        job_id,
+        SessionLocal,
+        ["Houston, TX, USA", "Dallas, TX, USA"],
+    )
+
+    with SessionLocal() as db:
+        job = db.get(DiscoveryJob, job_id)
+        leads = db.query(Lead).filter(
+            Lead.campaign_id == job.campaign_id
+        ).all()
+
+        assert MultiLocationProvider.calls == [
+            "Houston, TX, USA",
+            "Dallas, TX, USA",
+        ]
+        assert job.status == "completed"
+        assert job.discovered_count == 2
+        assert len(leads) == 2
+        assert {lead.city for lead in leads} == {"Houston", "Dallas"}
+        assert all(
+            log["location"] in MultiLocationProvider.calls
+            for log in job.provider_logs
+        )

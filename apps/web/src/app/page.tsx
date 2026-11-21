@@ -73,6 +73,7 @@ export default function DashboardPage() {
   const [showCreate, setShowCreate] = useState(false);
   const [saving, setSaving] = useState(false);
   const [running, setRunning] = useState(false);
+  const [searchLocations, setSearchLocations] = useState("");
   const [campaignForm, setCampaignForm] = useState({ name: "", industry: "HVAC", location: "Houston, TX, USA", description: "" });
 
   const refreshOverview = useCallback(async () => {
@@ -137,7 +138,19 @@ export default function DashboardPage() {
     if (!activeId) return;
     setRunning(true); setError("");
     try {
-      await api<Job>(`/campaigns/${activeId}/runs`, { method: "POST", body: JSON.stringify({ limit: 50 }) });
+      const locations = searchLocations
+        .split(/\\r?\\n/)
+        .map((value) => value.trim())
+        .filter(Boolean);
+
+      if (locations.length > 10) {
+        throw new Error("Maximum 10 locations per discovery run.");
+      }
+
+      await api<Job>(`/campaigns/${activeId}/runs`, {
+        method: "POST",
+        body: JSON.stringify({ limit: 50, locations }),
+      });
       await refreshCampaign(activeId); await refreshOverview();
     } catch (err) { setError(err instanceof Error ? err.message : "Could not start discovery."); }
     finally { setRunning(false); }
@@ -193,7 +206,19 @@ export default function DashboardPage() {
           </div>
 
           <section className="panel leads-panel">
-            <div className="panel-header leads-heading"><div><div className="panel-kicker">PROSPECT DATABASE</div><h2>{activeCampaign ? activeCampaign.name : "Lead directory"}</h2><p>{activeCampaign ? `${activeCampaign.industry} · ${activeCampaign.location}` : "Select a campaign to view discovered prospects."}</p></div><div className="lead-actions"><button className="button button-quiet" disabled={!activeId || leads.length === 0} onClick={() => window.open(`${API}/api/campaigns/${activeId}/export.csv`, "_blank")}><ArrowDownToLine size={16} /> Export CSV</button><button className="button button-primary" disabled={!activeId || running || !!activeJob} onClick={() => void runDiscovery()}>{running || activeJob ? <LoaderCircle size={16} className="spin" /> : <Zap size={16} />} {activeJob ? "Discovering…" : "Run discovery"}</button></div></div>
+            <div className="panel-header leads-heading"><div><div className="panel-kicker">PROSPECT DATABASE</div><h2>{activeCampaign ? activeCampaign.name : "Lead directory"}</h2><p>{activeCampaign ? `${activeCampaign.industry} · ${activeCampaign.location}` : "Select a campaign to view discovered prospects."}</p></div><div className="lead-actions">
+              <div style={{ display: "flex", flexDirection: "column", gap: 4, minWidth: 220 }}>
+                <span style={{ fontSize: 11, fontWeight: 600 }}>SEARCH LOCATIONS (ONE PER LINE)</span>
+                <textarea
+                  aria-label="Search locations, one per line"
+                  rows={2}
+                  placeholder={activeCampaign ? `Default: ${activeCampaign.location}` : "Enter one city per line"}
+                  value={searchLocations}
+                  onChange={(event) => setSearchLocations(event.target.value)}
+                  style={{ width: 230, padding: 8, border: "1px solid #d1d5db", borderRadius: 7, font: "inherit", resize: "vertical" }}
+                />
+              </div>
+              <button className="button button-quiet" disabled={!activeId || leads.length === 0} onClick={() => window.open(`${API}/api/campaigns/${activeId}/export.csv`, "_blank")}><ArrowDownToLine size={16} /> Export CSV</button><button className="button button-primary" disabled={!activeId || running || !!activeJob} onClick={() => void runDiscovery()}>{running || activeJob ? <LoaderCircle size={16} className="spin" /> : <Zap size={16} />} {activeJob ? "Discovering…" : "Run discovery"}</button></div></div>
             <div className="table-toolbar"><div className="search-box"><Search size={16} /><input placeholder="Search companies, city or industry" value={search} onChange={(event) => setSearch(event.target.value)} /></div><div className="toolbar-filters"><div className="filter-select"><Filter size={15} /><select value={statusFilter} onChange={(event) => setStatusFilter(event.target.value)}><option value="all">All statuses</option><option value="qualified">Qualified</option><option value="needs_review">Needs review</option><option value="company_only">Company only</option></select></div><span className="row-count">{filteredLeads.length} prospects</span></div></div>
             <div className="table-wrap"><table><thead><tr><th>COMPANY</th><th>LOCATION</th><th>CONTACT DETAILS</th><th>SOURCE</th><th>SCORE</th><th>STATUS</th></tr></thead><tbody>{filteredLeads.length === 0 ? <tr><td colSpan={6}><div className="table-empty"><div className="table-empty-icon"><Globe2 size={20} /></div><strong>{activeCampaign ? "No prospects found yet" : "Choose a campaign"}</strong><span>{activeCampaign ? "Run discovery to start finding businesses that match this campaign." : "Create or select a campaign to review its prospects."}</span></div></td></tr> : filteredLeads.map((lead) => <tr key={lead.id}><td><div className="company-cell"><div className="company-avatar">{lead.company_name.slice(0, 1).toUpperCase()}</div><div><strong>{lead.company_name}</strong><span>{lead.website ? <a href={lead.website.startsWith("http") ? lead.website : `https://${lead.website}`} target="_blank" rel="noreferrer">{lead.website.replace(/^https?:\/\//, "").replace(/^www\./, "")}</a> : "Website not found"}</span></div></div></td><td><div className="location-cell"><MapPin size={14} /><span>{[lead.city, lead.region, lead.country].filter(Boolean).join(", ") || lead.address || "—"}</span></div></td><td><div className="contact-cell">{lead.emails[0] ? <span>{lead.emails[0]}</span> : <span className="missing">No email</span>}{lead.phones[0] ? <span>{lead.phones[0]}</span> : <span className="missing">No phone</span>}</div></td><td><span className="source-label">{lead.source_names[0] || "—"}</span></td><td><div className="score-cell"><div className="score-track"><span style={{ width: `${lead.score}%` }} /></div><strong>{lead.score}</strong></div></td><td><Pill tone={lead.status === "qualified" ? "green" : lead.status === "needs_review" ? "amber" : "neutral"}>{lead.status.replaceAll("_", " ")}</Pill></td></tr>)}</tbody></table></div>
             <div className="table-footer"><span>Lead qualification is explainable and based only on available evidence.</span><span><ShieldCheck size={14} /> RINGO SCRAPER · LOCAL WORKSPACE</span></div>

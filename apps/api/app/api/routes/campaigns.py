@@ -44,7 +44,8 @@ def start_discovery(campaign_id: int, payload: DiscoveryRequest, background: Bac
     db.add(job)
     db.commit()
     db.refresh(job)
-    background.add_task(run_discovery_job, job.id, SessionLocal)
+    locations = payload.locations or [campaign.location]
+    background.add_task(run_discovery_job, job.id, SessionLocal, locations)
     return job
 
 

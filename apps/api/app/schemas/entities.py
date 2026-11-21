@@ -33,6 +33,24 @@ class CampaignRead(BaseModel):
 
 class DiscoveryRequest(BaseModel):
     limit: int = Field(default=settings.discovery_default_limit, ge=1, le=settings.discovery_max_limit)
+    locations: list[str] = Field(default_factory=list, max_length=10)
+
+    @field_validator("locations")
+    @classmethod
+    def normalize_locations(cls, values: list[str]) -> list[str]:
+        result = []
+        seen = set()
+        for raw in values:
+            location = raw.strip()
+            if not location:
+                continue
+            if len(location) > 180:
+                raise ValueError("Each location must be 180 characters or fewer")
+            key = location.casefold()
+            if key not in seen:
+                result.append(location)
+                seen.add(key)
+        return result
 
 
 class JobRead(BaseModel):
