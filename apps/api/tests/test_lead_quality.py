@@ -78,3 +78,23 @@ def test_industry_mismatch_cannot_be_qualified():
     assert score <= 44
     assert status == "company_only"
     assert "Industry relevance not sufficiently verified" in notes
+def test_it_campaign_rejects_broad_category_without_description():
+    lead = {
+        "company_name": "SDG Houston",
+        "website": "https://www.sdghouston.com/",
+        "industry": "office, office.it",
+        "industry_match": True,
+        "description": None,
+    }
+
+    assert not assess_industry_match(lead, "IT Services")
+
+
+def test_hospitality_is_not_mistaken_for_it_campaign():
+    lead = {
+        "company_name": "Hospitality Group",
+        "industry_match": True,
+        "description": None,
+    }
+
+    assert assess_industry_match(lead, "Hospitality")

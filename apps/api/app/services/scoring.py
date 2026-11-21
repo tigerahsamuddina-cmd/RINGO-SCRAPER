@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import re
 from urllib.parse import urlsplit
 
 
@@ -40,9 +41,20 @@ def assess_industry_match(lead: dict, target_industry: str) -> bool:
     original_match = bool(lead.get("industry_match"))
     target = (target_industry or "").lower()
 
-    is_it_campaign = any(
-        term in target
-        for term in ("it", "technology", "software", "cybersecurity")
+    target_words = set(re.findall(r"[a-z0-9]+", target))
+
+    is_it_campaign = (
+        "it" in target_words
+        or any(
+            term in target
+            for term in (
+                "information technology",
+                "technology",
+                "software",
+                "cybersecurity",
+                "cyber security",
+            )
+        )
     )
 
     if not is_it_campaign:
@@ -70,7 +82,9 @@ def assess_industry_match(lead: dict, target_industry: str) -> bool:
         # Avoid treating unrelated product companies as IT service providers.
         return False
 
-    return original_match
+    # A broad provider category is insufficient without supporting evidence.
+    # Keep unverifiable companies out of the qualified prospect pool.
+    return False
 
 
 def score_lead(
