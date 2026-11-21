@@ -56,17 +56,35 @@ class GeoapifyProvider:
     places_endpoint = PLACES_ENDPOINT
 
     def _get_json(self, client, endpoint, params):
+        endpoint_path = httpx.URL(endpoint).path
+
         try:
             response = client.get(endpoint, params=params)
             response.raise_for_status()
             return response.json()
+
         except httpx.HTTPStatusError as exc:
             raise RuntimeError(
-                f"Geoapify returned HTTP {exc.response.status_code}"
+                f"Geoapify returned HTTP {exc.response.status_code} "
+                f"from {endpoint_path}"
             ) from None
-        except (httpx.TimeoutException, httpx.NetworkError):
+
+        except httpx.TimeoutException as exc:
             raise RuntimeError(
-                "Geoapify request failed due to a network error or timeout"
+                f"Geoapify request timed out ({type(exc).__name__}) "
+                f"at {endpoint_path}"
+            ) from None
+
+        except httpx.NetworkError as exc:
+            raise RuntimeError(
+                f"Geoapify connection failed ({type(exc).__name__}) "
+                f"at {endpoint_path}"
+            ) from None
+
+        except httpx.RequestError as exc:
+            raise RuntimeError(
+                f"Geoapify request failed ({type(exc).__name__}) "
+                f"at {endpoint_path}"
             ) from None
 
     def _resolve_areas(self, client, location):
