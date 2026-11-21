@@ -33,8 +33,8 @@ INDUSTRY_TERMS = {
     "electrical": ("electric", "electrician"),
     "landscaping": ("landscape", "landscap", "lawn"),
     "landscaper": ("landscape", "landscap", "lawn"),
-    "it services": ("information technology", "computer", "software", "it services", "it support"),
-    "information technology": ("information technology", "computer", "software", "it services", "it support"),
+    "it services": ("office.it", "information technology", "computer", "software", "it services", "it support"),
+    "information technology": ("office.it", "information technology", "computer", "software", "it services", "it support"),
 }
 
 BROAD_PLACE_TYPES = {"country", "state", "county", "region"}

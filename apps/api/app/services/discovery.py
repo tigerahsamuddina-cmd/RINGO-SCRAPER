@@ -301,12 +301,13 @@ def run_discovery_job(
         # Update discovery job statistics.
         job = db.get(DiscoveryJob, job_id)
 
-        job.status = (
-            "completed"
-            if collected
-            or not any(log.get("status") == "error" for log in logs)
-            else "failed"
+        # A successful provider response is a completed run,
+        # even when it returns zero matching businesses.
+        # Failed fallback providers remain visible in provider_logs.
+        any_provider_succeeded = any(
+            log.get("status") == "success" for log in logs
         )
+        job.status = "completed" if any_provider_succeeded else "failed"
 
         job.discovered_count = len(collected)
         job.inserted_count = inserted

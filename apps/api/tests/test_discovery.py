@@ -241,3 +241,45 @@ def test_discovery_searches_multiple_locations(monkeypatch):
             log["location"] in MultiLocationProvider.calls
             for log in job.provider_logs
         )
+
+
+def test_successful_empty_provider_completes_run_despite_fallback_errors(monkeypatch):
+    class A(FakeProvider):
+        name = "Geoapify"
+        results = []
+        error = None
+
+    class B(FakeProvider):
+        name = "Foursquare"
+        results = []
+        error = "temporary failure"
+
+    class C(FakeProvider):
+        name = "OSM"
+        results = []
+        error = "timeout"
+
+    monkeypatch.setattr(discovery.settings, "geoapify_api_key", "test-key")
+    monkeypatch.setattr(discovery.settings, "foursquare_api_key", "test-key")
+    monkeypatch.setattr(discovery, "GeoapifyProvider", A)
+    monkeypatch.setattr(discovery, "FoursquareProvider", B)
+    monkeypatch.setattr(discovery, "OpenStreetMapProvider", C)
+
+    with SessionLocal() as db:
+        campaign = Campaign(name="Empty results", industry="IT Services", location="Houston")
+        db.add(campaign)
+        db.flush()
+        job = DiscoveryJob(campaign_id=campaign.id, requested_limit=5)
+        db.add(job)
+        db.commit()
+        job_id = job.id
+
+    discovery.run_discovery_job(job_id, SessionLocal)
+
+    with SessionLocal() as db:
+        job = db.get(DiscoveryJob, job_id)
+        assert job.status == "completed"
+        assert job.discovered_count == 0
+        assert job.error_message is None
+        assert any(log["status"] == "success" for log in job.provider_logs)
+        assert any(log["status"] == "error" for log in job.provider_logs)

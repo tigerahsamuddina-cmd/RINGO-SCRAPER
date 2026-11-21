@@ -87,3 +87,10 @@ def test_geoapify_paginates_and_filters_results(monkeypatch):
         "Gamma HVAC",
     ]
     assert calls == [(0, 3), (3, 1)]
+
+
+def test_geoapify_recognizes_it_office_category():
+    from app.services.providers.geoapify import INDUSTRY_TERMS
+
+    assert "office.it" in INDUSTRY_TERMS["information technology"]
+    assert "office.it" in INDUSTRY_TERMS["it services"]
