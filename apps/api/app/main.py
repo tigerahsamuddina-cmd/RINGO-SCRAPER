@@ -1,0 +1,43 @@
+from __future__ import annotations
+
+from contextlib import asynccontextmanager
+from fastapi import FastAPI
+from fastapi.middleware.cors import CORSMiddleware
+from app.api.routes import campaigns, dashboard, system
+from app.core.config import settings
+from app.db.session import Base, engine, SessionLocal
+from app.models import Campaign, DiscoveryJob, Lead  # noqa: F401 - registers models
+from sqlalchemy import select
+from datetime import datetime, timezone
+
+
+@asynccontextmanager
+async def lifespan(app: FastAPI):
+    Base.metadata.create_all(bind=engine)
+    # A process restart cannot safely resume in-process background jobs.
+    with SessionLocal() as db:
+        stale_jobs = db.scalars(select(DiscoveryJob).where(DiscoveryJob.status.in_(["queued", "running"]))).all()
+        for job in stale_jobs:
+            job.status = "failed"
+            job.error_message = "The local API restarted before this job completed. Start a new run."
+            job.finished_at = datetime.now(timezone.utc)
+        db.commit()
+    yield
+
+
+app = FastAPI(title=settings.app_name, version=settings.app_version, lifespan=lifespan)
+app.add_middleware(
+    CORSMiddleware,
+    allow_origins=settings.cors_origins,
+    allow_credentials=True,
+    allow_methods=["GET", "POST", "PATCH", "DELETE", "OPTIONS"],
+    allow_headers=["Authorization", "Content-Type"],
+)
+app.include_router(system.router, prefix="/api")
+app.include_router(dashboard.router, prefix="/api")
+app.include_router(campaigns.router, prefix="/api")
+
+
+@app.get("/")
+def root():
+    return {"name": settings.app_name, "docs": "/docs", "health": "/api/health"}

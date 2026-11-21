@@ -1,0 +1,1 @@
+"""RINGO SCRAPER API package."""

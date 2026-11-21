@@ -1,0 +1,145 @@
+from __future__ import annotations
+
+import re
+import time
+from threading import Lock
+import httpx
+from app.core.config import settings
+from app.services.providers.base import DiscoveryResult
+
+
+TRADE_TAGS: dict[str, list[tuple[str, str]]] = {
+    "plumbing": [("craft", "plumber"), ("service", "plumber")],
+    "plumber": [("craft", "plumber"), ("service", "plumber")],
+    "roofing": [("craft", "roofer"), ("service", "roofer")],
+    "roofer": [("craft", "roofer"), ("service", "roofer")],
+    "hvac": [("craft", "hvac"), ("service", "hvac"), ("craft", "heating"), ("craft", "air_conditioning")],
+    "heating and air conditioning": [("craft", "hvac"), ("service", "hvac")],
+    "electrician": [("craft", " electrician".strip()), ("service", "electrician")],
+    "electrical": [("craft", " electrician".strip()), ("service", "electrician")],
+    "landscaping": [("craft", "landscaper"), ("service", "landscaping")],
+    "it services": [("office", "it"), ("craft", "computer"), ("shop", "computer")],
+    "information technology": [("office", "it"), ("craft", "computer"), ("shop", "computer")],
+}
+
+
+class OpenStreetMapProvider:
+    name = "OpenStreetMap / Overpass"
+    _geocode_cache: dict[str, dict] = {}
+    _geocode_lock = Lock()
+    _last_geocode_request = 0.0
+
+    def _request(self, client: httpx.Client, method: str, url: str, **kwargs) -> httpx.Response:
+        last_error: Exception | None = None
+        for attempt in range(3):
+            try:
+                response = client.request(method, url, **kwargs)
+                if response.status_code in (429, 502, 503, 504):
+                    if attempt < 2:
+                        retry_after = response.headers.get("Retry-After")
+                        wait = float(retry_after) if retry_after and retry_after.isdigit() else (2 ** attempt) * 2
+                        time.sleep(min(wait, 10))
+                        continue
+                response.raise_for_status()
+                return response
+            except (httpx.TimeoutException, httpx.HTTPStatusError, httpx.NetworkError) as exc:
+                last_error = exc
+                if isinstance(exc, httpx.HTTPStatusError) and exc.response.status_code not in (429, 502, 503, 504):
+                    raise
+                if attempt < 2:
+                    time.sleep((2 ** attempt) * 2)
+        raise RuntimeError(f"OpenStreetMap request failed after retries: {last_error}")
+
+    def _geocode(self, client: httpx.Client, location: str) -> dict:
+        key = location.casefold().strip()
+        cached = self._geocode_cache.get(key)
+        if cached:
+            return cached
+        with self._geocode_lock:
+            cached = self._geocode_cache.get(key)
+            if cached:
+                return cached
+            # Nominatim's public service has a strict application-wide limit of one request/second.
+            required_interval = max(1.1, settings.provider_min_interval_seconds)
+            wait = max(0.0, required_interval - (time.monotonic() - self._last_geocode_request))
+            if wait:
+                time.sleep(wait)
+            response = self._request(
+                client,
+                "GET",
+                settings.nominatim_url,
+                params={"q": location, "format": "jsonv2", "limit": 1, "addressdetails": 1},
+            )
+            self.__class__._last_geocode_request = time.monotonic()
+            data = response.json()
+            if not data:
+                raise RuntimeError(f"Could not locate '{location}' using Nominatim")
+            self._geocode_cache[key] = data[0]
+            return data[0]
+
+    def _query(self, lat: float, lon: float, industry: str, limit: int) -> str:
+        radius = 18000
+        normalized = industry.lower().strip()
+        tags = TRADE_TAGS.get(normalized, [])
+        selectors: list[str] = []
+        for key, value in tags:
+            value = value.replace('"', '')
+            for element in ("node", "way", "relation"):
+                selectors.append(f'{element}["{key}"="{value}"](around:{radius},{lat},{lon});')
+        if not selectors:
+            # Generic fallback gathers named business-like places only; qualification still checks the requested trade.
+            for element in ("node", "way", "relation"):
+                selectors.extend([
+                    f'{element}["office"="company"]["name"](around:{radius},{lat},{lon});',
+                    f'{element}["shop"]["name"](around:{radius},{lat},{lon});',
+                    f'{element}["craft"]["name"](around:{radius},{lat},{lon});',
+                ])
+        selector_block = "\n".join(selectors)
+        return f"[out:json][timeout:25];({selector_block});out center tags {min(limit, 200)};"
+
+    def search(self, industry: str, location: str, limit: int) -> list[DiscoveryResult]:
+        headers = {"User-Agent": settings.osm_user_agent, "Accept": "application/json"}
+        timeout = httpx.Timeout(settings.provider_timeout_seconds)
+        with httpx.Client(headers=headers, timeout=timeout, follow_redirects=False) as client:
+            place = self._geocode(client, location)
+            lat, lon = float(place["lat"]), float(place["lon"])
+            query = self._query(lat, lon, industry, limit)
+            response = self._request(client, "POST", settings.overpass_url, data={"data": query})
+            payload = response.json()
+
+        results: list[DiscoveryResult] = []
+        for element in payload.get("elements", []):
+            tags = element.get("tags") or {}
+            name = (tags.get("name") or "").strip()
+            if not name:
+                continue
+            website = tags.get("contact:website") or tags.get("website")
+            phone = tags.get("contact:phone") or tags.get("phone")
+            email = tags.get("contact:email") or tags.get("email")
+            center = element.get("center") or element
+            address_parts = [
+                tags.get("addr:housenumber"), tags.get("addr:street"), tags.get("addr:city"),
+                tags.get("addr:state"), tags.get("addr:postcode"), tags.get("addr:country"),
+            ]
+            address = ", ".join(part for part in address_parts if part)
+            results.append(DiscoveryResult(
+                company_name=name,
+                website=website,
+                industry=industry,
+                address=address or None,
+                city=tags.get("addr:city") or place.get("name"),
+                region=tags.get("addr:state") or place.get("address", {}).get("state"),
+                country=tags.get("addr:country") or place.get("address", {}).get("country"),
+                phones=[phone] if phone else [],
+                emails=[email] if email else [],
+                description=tags.get("description") or tags.get("operator"),
+                source_name=self.name,
+                source_url=f"https://www.openstreetmap.org/{element.get('type')}/{element.get('id')}",
+                latitude=float(center["lat"]) if center.get("lat") else None,
+                longitude=float(center["lon"]) if center.get("lon") else None,
+                industry_match=any(tags.get(key) == value for key, value in TRADE_TAGS.get(industry.lower().strip(), [])),
+                location_match=True,
+            ))
+            if len(results) >= limit:
+                break
+        return results

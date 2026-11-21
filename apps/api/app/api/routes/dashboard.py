@@ -1,0 +1,26 @@
+from __future__ import annotations
+
+from fastapi import APIRouter, Depends
+from sqlalchemy import func, select
+from sqlalchemy.orm import Session
+from app.db.session import get_db
+from app.models import Campaign, DiscoveryJob, Lead
+from app.schemas.entities import DashboardSummary, JobRead
+
+router = APIRouter(prefix="/dashboard", tags=["dashboard"])
+
+
+@router.get("/summary", response_model=DashboardSummary)
+def get_summary(db: Session = Depends(get_db)):
+    campaigns = db.scalar(select(func.count()).select_from(Campaign)) or 0
+    leads = db.scalar(select(func.count()).select_from(Lead)) or 0
+    qualified = db.scalar(select(func.count()).select_from(Lead).where(Lead.status == "qualified")) or 0
+    needs_review = db.scalar(select(func.count()).select_from(Lead).where(Lead.status == "needs_review")) or 0
+    with_email = db.scalar(select(func.count()).select_from(Lead).where(Lead.emails != [])) or 0
+    with_phone = db.scalar(select(func.count()).select_from(Lead).where(Lead.phones != [])) or 0
+    recent_jobs = db.scalars(select(DiscoveryJob).order_by(DiscoveryJob.created_at.desc()).limit(8)).all()
+    return DashboardSummary(
+        campaigns=campaigns, leads=leads, qualified=qualified,
+        needs_review=needs_review, with_email=with_email, with_phone=with_phone,
+        recent_jobs=[JobRead.model_validate(job) for job in recent_jobs],
+    )
