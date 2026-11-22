@@ -38,7 +38,7 @@ def test_people_search_uses_only_free_search_endpoint(monkeypatch):
         assert body["filters"]["person_job_title"]["match_mode"] == "CONTAINS"
         assert "CEO" in body["filters"]["person_job_title"]["include"]
         assert "CTO" in body["filters"]["person_job_title"]["include"]
-        assert body["filters"]["company"]["domain"]["match_mode"] == "PRIMARY"
+        assert body["filters"]["company"]["domain"]["match_mode"] == "ORGANIZATION"
 
         return httpx.Response(
             200,
@@ -490,3 +490,57 @@ def test_getprospect_refreshes_expired_cache(monkeypatch):
     assert report["api_requests"] == 1
 
     engine.dispose()
+
+def test_company_alias_on_same_domain_is_accepted(monkeypatch):
+    monkeypatch.setattr(
+        getprospect.settings,
+        "getprospect_api_key",
+        "test-key",
+    )
+
+    def handler(request):
+        body = json.loads(request.content)
+
+        assert body["filters"]["company"]["domain"]["match_mode"] == "ORGANIZATION"
+
+        return httpx.Response(
+            200,
+            json={
+                "success": True,
+                "data": [{
+                    "full_name": "Jordan Smith",
+                    "linkedin_url": "https://linkedin.com/in/jordan-smith",
+                    "primary_position": {
+                        "job_title": "Owner",
+                        "company": {
+                            "name": "CSG Compressors",
+                            "website": "https://csgcompressors.com",
+                        },
+                    },
+                }],
+            },
+            request=request,
+        )
+
+    real_client = httpx.Client
+
+    def mock_client(*args, **kwargs):
+        kwargs["transport"] = httpx.MockTransport(handler)
+        return real_client(*args, **kwargs)
+
+    monkeypatch.setattr(getprospect.httpx, "Client", mock_client)
+
+    candidates = [{
+        "company_name": "American Hermetics (CSG Compressors)",
+        "website": "https://csgcompressors.com",
+        "decision_makers": [],
+    }]
+
+    report = getprospect.GetProspectProvider().enrich_candidates(candidates)
+
+    assert report["api_people_returned"] == 1
+    assert report["people_accepted_from_api"] == 1
+    assert report["people_rejected_company_mismatch"] == 0
+    assert report["people_found"] == 1
+    assert report["companies_matched"] == 1
+    assert candidates[0]["decision_makers"][0]["name"] == "Jordan Smith"

@@ -160,6 +160,27 @@ def _company_key(value: str | None) -> str:
     return " ".join(tokens)
 
 
+def _company_keys_match(expected_key: str, actual_key: str) -> bool:
+    """Match exact names or safe multi-word company aliases."""
+    if not expected_key or not actual_key:
+        return False
+
+    if expected_key == actual_key:
+        return True
+
+    expected_tokens = set(expected_key.split())
+    actual_tokens = set(actual_key.split())
+    shared_tokens = expected_tokens & actual_tokens
+
+    return (
+        len(shared_tokens) >= 2
+        and len(shared_tokens) == min(
+            len(expected_tokens),
+            len(actual_tokens),
+        )
+    )
+
+
 def _person_key(person: dict) -> str:
     return person_identity_key(person)
 
@@ -188,7 +209,7 @@ class GetProspectProvider:
                 "company": {
                     "domain": {
                         "include": domains,
-                        "match_mode": "PRIMARY",
+                        "match_mode": "ORGANIZATION",
                     },
                 },
                 "person_job_title": {
@@ -245,6 +266,12 @@ class GetProspectProvider:
             "cache_hits": 0,
             "cache_misses": 0,
             "api_requests": 0,
+            "api_people_returned": 0,
+            "people_accepted_from_api": 0,
+            "people_rejected_company_mismatch": 0,
+            "people_rejected_missing_name": 0,
+            "people_rejected_missing_title": 0,
+            "people_rejected_invalid_record": 0,
         }
 
         if not getattr(settings, "getprospect_api_key", ""):
@@ -274,7 +301,7 @@ class GetProspectProvider:
                 "job_titles": sorted(
                     title.casefold() for title in effective_titles
                 ),
-                "search_version": "primary-domain-v2",
+                "search_version": "organization-domain-v4-alias-aware",
             },
             sort_keys=True,
             separators=(",", ":"),
@@ -422,6 +449,8 @@ class GetProspectProvider:
                     report["errors"] += 1
                     continue
 
+                report["api_people_returned"] += len(people)
+
                 people_by_account: dict[
                     tuple[str, str], list[dict]
                 ] = {
@@ -431,6 +460,7 @@ class GetProspectProvider:
                 for person in people:
 
                     if not isinstance(person, dict):
+                        report["people_rejected_invalid_record"] += 1
                         continue
 
                     position = person.get("primary_position") or {}
@@ -446,13 +476,25 @@ class GetProspectProvider:
                     )
                     person_company_key = _company_key(company.get("name"))
 
-                    account_key = (person_domain, person_company_key)
+                    matching_accounts = [
+                        key
+                        for key in batch_keys
+                        if key[0] == person_domain
+                        and _company_keys_match(
+                            key[1],
+                            person_company_key,
+                        )
+                    ]
 
-                    if account_key not in people_by_account:
+                    if len(matching_accounts) != 1:
+                        report["people_rejected_company_mismatch"] += 1
                         continue
+
+                    account_key = matching_accounts[0]
 
                     name = person.get("full_name")
                     if not isinstance(name, str) or not name.strip():
+                        report["people_rejected_missing_name"] += 1
                         continue
 
                     title = (
@@ -465,7 +507,10 @@ class GetProspectProvider:
                         title = ""
 
                     if not title.strip():
+                        report["people_rejected_missing_title"] += 1
                         continue
+
+                    report["people_accepted_from_api"] += 1
 
                     location_data = person.get("location") or {}
 
