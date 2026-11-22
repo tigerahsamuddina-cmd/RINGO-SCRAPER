@@ -576,7 +576,8 @@ def test_apify_paid_approval_reserves_campaign_budget_and_blocks_overbooking(
                 "allowed_pricing_models": ["PAY_PER_EVENT"],
             },
         )
-        assert rejected_update.status_code == 422
+        # The staged run's approved cost cap also prevents lowering the policy beneath it.
+        assert rejected_update.status_code == 409
 
         policy = client.get(
             f"/api/campaigns/{campaign_id}/apify-execution-policy"
