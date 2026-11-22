@@ -86,10 +86,15 @@ def run_migrations(engine: Engine) -> None:
                 )
             )
         if "started_at" not in request_columns:
+            timestamp_type = (
+                "TIMESTAMP WITH TIME ZONE"
+                if engine.dialect.name == "postgresql"
+                else "DATETIME"
+            )
             connection.execute(
                 text(
                     "ALTER TABLE campaign_apify_run_requests "
-                    "ADD COLUMN started_at DATETIME"
+                    f"ADD COLUMN started_at {timestamp_type}"
                 )
             )
 

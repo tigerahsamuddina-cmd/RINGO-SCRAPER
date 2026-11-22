@@ -171,6 +171,10 @@ type ApifyExecutionPolicy = {
   campaign_id: number;
   free_only: boolean;
   max_cost_usd: number;
+  campaign_budget_usd: number;
+  spent_to_date_usd: number;
+  reserved_spend_usd: number;
+  reserved_run_count: number;
   max_concurrent_runs: number;
   max_runtime_seconds: number;
   max_memory_mb: number;
@@ -181,6 +185,45 @@ type ApifyExecutionPolicy = {
   requires_explicit_approval: boolean;
   updated_by_email: string | null;
   updated_at: string | null;
+};
+
+type ApifyRunRequest = {
+  id: number;
+  campaign_id: number;
+  actor_id: string;
+  actor_title: string;
+  pricing_model: string;
+  input_config: Record<string, unknown>;
+  request_note: string | null;
+  status: string;
+  requested_cost_cap_usd: number;
+  reserved_cost_usd: number;
+  actual_cost_usd: number | null;
+  budget_overrun: boolean;
+  requested_by_email: string;
+  approved_by_email: string | null;
+  reviewed_by_email: string | null;
+  approval_note: string | null;
+  apify_run_id: string | null;
+  created_at: string;
+  approved_at: string | null;
+  started_at: string | null;
+  finished_at: string | null;
+};
+
+type ApifySpendLedgerEntry = {
+  id: number;
+  campaign_id: number;
+  run_request_id: number;
+  actor_id: string;
+  entry_type: "RESERVE" | "RELEASE" | "ACTUAL_CHARGE" | string;
+  amount_usd: number;
+  currency: string;
+  idempotency_key: string;
+  apify_run_id: string | null;
+  note: string | null;
+  created_by_email: string;
+  created_at: string;
 };
 
 type ApifyAccountUsage = {
@@ -320,6 +363,13 @@ function DashboardWorkspace() {
   const [actorPolicyLoading, setActorPolicyLoading] = useState(false);
   const [actorPolicySaving, setActorPolicySaving] = useState(false);
   const [actorPolicyMessage, setActorPolicyMessage] = useState("");
+  const [actorRunRequests, setActorRunRequests] = useState<ApifyRunRequest[]>([]);
+  const [actorRunRequestsLoading, setActorRunRequestsLoading] = useState(false);
+  const [actorRunRequestMessage, setActorRunRequestMessage] = useState("");
+  const [actorRunRequestSavingId, setActorRunRequestSavingId] = useState<string | null>(null);
+  const [actorRunActionId, setActorRunActionId] = useState<number | null>(null);
+  const [actorSpendLedger, setActorSpendLedger] = useState<ApifySpendLedgerEntry[]>([]);
+  const [actorSpendLedgerLoading, setActorSpendLedgerLoading] = useState(false);
   const [actorUsage, setActorUsage] = useState<ApifyAccountUsage | null>(null);
   const [actorUsageLoading, setActorUsageLoading] = useState(false);
   const [actorUsageMessage, setActorUsageMessage] = useState("");
@@ -450,6 +500,104 @@ function DashboardWorkspace() {
     }
   }, []);
 
+  const loadActorRunRequests = useCallback(async (campaignId: number) => {
+    setActorRunRequestsLoading(true);
+    setActorRunRequestMessage("");
+    try {
+      const result = await api<ApifyRunRequest[]>(`/campaigns/${campaignId}/apify-run-requests`);
+      setActorRunRequests(result || []);
+    } catch (err) {
+      setActorRunRequests([]);
+      setActorRunRequestMessage(err instanceof Error ? err.message : "Could not load Actor approval requests.");
+    } finally {
+      setActorRunRequestsLoading(false);
+    }
+  }, []);
+
+  const loadActorSpendLedger = useCallback(async (campaignId: number) => {
+    if (user.role !== "owner") {
+      setActorSpendLedger([]);
+      return;
+    }
+    setActorSpendLedgerLoading(true);
+    try {
+      const result = await api<ApifySpendLedgerEntry[]>(`/campaigns/${campaignId}/apify-spend-ledger`);
+      setActorSpendLedger(result || []);
+    } catch {
+      setActorSpendLedger([]);
+    } finally {
+      setActorSpendLedgerLoading(false);
+    }
+  }, [user.role]);
+
+  async function requestActorApproval(actor: SavedApifyActor) {
+    const campaignId = activeId;
+    if (campaignId === null || !actorPolicy?.allowed_actor_ids.includes(actor.actor_id)) return;
+    setActorRunRequestSavingId(actor.actor_id);
+    setActorRunRequestMessage("");
+    try {
+      const request = await api<ApifyRunRequest>(
+        `/campaigns/${campaignId}/apify-run-requests`,
+        {
+          method: "POST",
+          body: JSON.stringify({
+            actor_id: actor.actor_id,
+            idempotency_key: crypto.randomUUID(),
+            request_note: "Prepared from the saved campaign Actor input configuration.",
+          }),
+        }
+      );
+      setActorRunRequests((current) => [
+        request,
+        ...current.filter((item) => item.id !== request.id),
+      ]);
+      setActorRunRequestMessage("Approval requested. No Actor was started.");
+    } catch (err) {
+      setActorRunRequestMessage(err instanceof Error ? err.message : "Could not create the Actor approval request.");
+    } finally {
+      setActorRunRequestSavingId(null);
+    }
+  }
+
+  async function reviewActorRequest(request: ApifyRunRequest, action: "approve" | "reject" | "cancel") {
+    const campaignId = activeId;
+    if (campaignId === null || user.role !== "owner") return;
+    setActorRunActionId(request.id);
+    setActorRunRequestMessage("");
+    try {
+      let updated: ApifyRunRequest;
+      if (action === "approve") {
+        updated = await api<ApifyRunRequest>(
+          `/campaigns/${campaignId}/apify-run-requests/${request.id}/approve`,
+          { method: "POST", body: JSON.stringify({ approval_note: "Owner approved; staged for a future execution release." }) }
+        );
+      } else if (action === "reject") {
+        updated = await api<ApifyRunRequest>(
+          `/campaigns/${campaignId}/apify-run-requests/${request.id}/reject`,
+          { method: "POST", body: JSON.stringify({ reason: "Not approved by campaign owner." }) }
+        );
+      } else {
+        updated = await api<ApifyRunRequest>(
+          `/campaigns/${campaignId}/apify-run-requests/${request.id}/cancel`,
+          { method: "POST" }
+        );
+      }
+      setActorRunRequests((current) => current.map((item) => item.id === request.id ? updated : item));
+      setActorRunRequestMessage(
+        action === "approve"
+          ? "Approval saved and spend reserved. Actor execution is still locked."
+          : action === "reject"
+            ? "Approval request rejected."
+            : "Request cancelled and any reservation released."
+      );
+      await Promise.all([loadActorPolicy(campaignId), loadActorSpendLedger(campaignId)]);
+    } catch (err) {
+      setActorRunRequestMessage(err instanceof Error ? err.message : "Could not update the Actor approval request.");
+    } finally {
+      setActorRunActionId(null);
+    }
+  }
+
   const loadActorUsage = useCallback(async () => {
     setActorUsageLoading(true);
     setActorUsageMessage("");
@@ -473,6 +621,7 @@ function DashboardWorkspace() {
       const payload = {
         free_only: actorPolicy.free_only,
         max_cost_usd: Number(actorPolicy.max_cost_usd),
+        campaign_budget_usd: Number(actorPolicy.campaign_budget_usd),
         max_concurrent_runs: Number(actorPolicy.max_concurrent_runs),
         max_runtime_seconds: Number(actorPolicy.max_runtime_seconds),
         max_memory_mb: Number(actorPolicy.max_memory_mb),
@@ -486,6 +635,7 @@ function DashboardWorkspace() {
       );
       setActorPolicy(result);
       setActorPolicyMessage("Safety limits saved. Actor execution is still disabled.");
+      await Promise.all([loadActorRunRequests(campaignId), loadActorSpendLedger(campaignId)]);
     } catch (err) {
       setActorPolicyMessage(err instanceof Error ? err.message : "Could not save Actor safety limits.");
     } finally {
@@ -514,6 +664,16 @@ function DashboardWorkspace() {
       setActorPolicy(null);
     }
   }, [activeView, activeId, loadActorPolicy]);
+
+  useEffect(() => {
+    if (activeView === "actors" && activeId !== null) {
+      void loadActorRunRequests(activeId);
+      void loadActorSpendLedger(activeId);
+    } else {
+      setActorRunRequests([]);
+      setActorSpendLedger([]);
+    }
+  }, [activeView, activeId, loadActorRunRequests, loadActorSpendLedger]);
 
   useEffect(() => {
     if (activeView !== "actors") return;
@@ -584,7 +744,12 @@ function DashboardWorkspace() {
       await api<void>(`/campaigns/${campaignId}/apify-actors/${encodeURIComponent(actorId)}`, {
         method: "DELETE",
       });
-      await Promise.all([loadSavedActors(campaignId), loadActorPolicy(campaignId)]);
+      await Promise.all([
+        loadSavedActors(campaignId),
+        loadActorPolicy(campaignId),
+        loadActorRunRequests(campaignId),
+        loadActorSpendLedger(campaignId),
+      ]);
       if (selectedActorInputId === actorId) {
         setSelectedActorInputId(null);
         setSelectedActorSchema(null);
@@ -1591,6 +1756,25 @@ function DashboardWorkspace() {
                             {actorSchemaLoadingId === actor.actor_id ? <LoaderCircle size={14} className="spin" /> : <SlidersHorizontal size={14} />}
                             {actorSchemaLoadingId === actor.actor_id ? "Inspecting…" : "Inspect inputs"}
                           </button>
+                          {(() => {
+                            const existingRequest = actorRunRequests.find((item) =>
+                              item.actor_id === actor.actor_id
+                              && ["PENDING_APPROVAL", "APPROVED_STAGED", "RUNNING"].includes(item.status)
+                            );
+                            const isAllowlisted = actorPolicy?.allowed_actor_ids.includes(actor.actor_id) === true;
+                            return (
+                              <button
+                                type="button"
+                                className="request-approval"
+                                onClick={() => void requestActorApproval(actor)}
+                                disabled={!isAllowlisted || !actor.input_schema_fetched_at || !!existingRequest || actorRunRequestSavingId === actor.actor_id}
+                                title={!isAllowlisted ? "Owner must add this Actor to the campaign allowlist first." : !actor.input_schema_fetched_at ? "Inspect Actor inputs before requesting approval." : undefined}
+                              >
+                                {actorRunRequestSavingId === actor.actor_id ? <LoaderCircle size={14} className="spin" /> : <ShieldCheck size={14} />}
+                                {existingRequest ? (existingRequest.status === "APPROVED_STAGED" ? "Approved · staged" : existingRequest.status === "RUNNING" ? "Running" : "Approval pending") : "Request approval"}
+                              </button>
+                            );
+                          })()}
                           <button type="button" className="remove" onClick={() => void removeSavedActor(actor.actor_id)} disabled={savingActorId === actor.actor_id}>
                             {savingActorId === actor.actor_id ? <LoaderCircle size={14} className="spin" /> : <X size={14} />}
                             Remove
@@ -1633,6 +1817,7 @@ function DashboardWorkspace() {
                             ...current,
                             free_only: event.target.checked,
                             max_cost_usd: event.target.checked ? 0 : current.max_cost_usd,
+                            campaign_budget_usd: event.target.checked ? 0 : current.campaign_budget_usd,
                             allowed_pricing_models: event.target.checked ? ["FREE"] : current.allowed_pricing_models.filter((model) => model !== "FREE"),
                           } : current)}
                         />
@@ -1643,6 +1828,24 @@ function DashboardWorkspace() {
                         <input type="number" min="0" max="250" step="0.01" value={actorPolicy.max_cost_usd}
                           disabled={user.role !== "owner" || actorPolicy.free_only}
                           onChange={(event) => setActorPolicy((current) => current ? { ...current, max_cost_usd: Number(event.target.value) } : current)} />
+                      </label>
+                      <label>
+                        <span>Total campaign budget (USD)</span>
+                        <input type="number" min="0" max="10000" step="0.01" value={actorPolicy.campaign_budget_usd}
+                          disabled={user.role !== "owner" || actorPolicy.free_only}
+                          onChange={(event) => setActorPolicy((current) => current ? { ...current, campaign_budget_usd: Number(event.target.value) } : current)} />
+                      </label>
+                      <label>
+                        <span>Recorded Actor spend (USD)</span>
+                        <input type="number" value={actorPolicy.spent_to_date_usd.toFixed(2)} readOnly />
+                      </label>
+                      <label>
+                        <span>Currently reserved (USD)</span>
+                        <input type="number" value={actorPolicy.reserved_spend_usd.toFixed(2)} readOnly />
+                      </label>
+                      <label>
+                        <span>Reserved run slots</span>
+                        <input type="number" value={actorPolicy.reserved_run_count} readOnly />
                       </label>
                       <label>
                         <span>Concurrent runs</span>
@@ -1692,7 +1895,7 @@ function DashboardWorkspace() {
                             </label>
                           ))}
                         </div>
-                        <small>Paid Actor runs require a positive USD ceiling. Flat monthly subscriptions are not permitted by this per-run budget control and remain blocked.</small>
+                        <small>Paid requests reserve the full per-run cap against this campaign budget. Actual charges are reconciled later; flat monthly pricing remains blocked.</small>
                       </div>
                     )}
                     <div className="actor-policy-actors">
@@ -1714,7 +1917,7 @@ function DashboardWorkspace() {
                       <span>{actorPolicy.updated_by_email ? `Last saved by ${actorPolicy.updated_by_email}` : "Using safe defaults · not yet saved"}</span>
                       {user.role === "owner" ? (
                         <button type="button" className="button button-primary" onClick={() => void saveActorPolicy()}
-                          disabled={actorPolicySaving || actorPolicy.allowed_pricing_models.length === 0 || (!actorPolicy.free_only && (actorPolicy.max_cost_usd <= 0 || !actorPolicy.allowed_pricing_models.some((model) => model !== "FREE")))}>
+                          disabled={actorPolicySaving || actorPolicy.allowed_pricing_models.length === 0 || (!actorPolicy.free_only && (actorPolicy.max_cost_usd <= 0 || actorPolicy.campaign_budget_usd < actorPolicy.max_cost_usd || !actorPolicy.allowed_pricing_models.some((model) => model !== "FREE")))}>
                           {actorPolicySaving ? <LoaderCircle size={15} className="spin" /> : <ShieldCheck size={15} />}
                           {actorPolicySaving ? "Saving limits…" : "Save safety limits"}
                         </button>
@@ -1726,6 +1929,96 @@ function DashboardWorkspace() {
                   <div className="actor-saved-empty">{actorPolicyMessage || "Could not load campaign safety limits."}</div>
                 )}
               </section>
+
+              <section className="actor-saved-section actor-approval-section">
+                <div className="actor-saved-heading">
+                  <div>
+                    <div className="section-kicker">OWNER APPROVAL WORKFLOW</div>
+                    <strong>Actor approval queue</strong>
+                    <span>Review requests and reserve campaign capacity before an execution release.</span>
+                  </div>
+                  <Badge tone={actorRunRequests.some((item) => item.status === "PENDING_APPROVAL") ? "amber" : "neutral"}>
+                    {actorRunRequests.filter((item) => item.status === "PENDING_APPROVAL").length} pending
+                  </Badge>
+                </div>
+                <div className="actor-policy-notice">
+                  <ShieldCheck size={16} />
+                  <span>Approval is not execution. Approved requests are staged and budget-reserved, but RINGO still has no Actor launch endpoint. No Apify run starts from this queue.</span>
+                </div>
+                {actorRunRequestsLoading ? (
+                  <div className="actor-saved-empty"><LoaderCircle size={15} className="spin" /> Loading approval requests…</div>
+                ) : actorRunRequests.length ? (
+                  <div className="actor-approval-list">
+                    {actorRunRequests.map((request) => (
+                      <article className="actor-approval-row" key={request.id}>
+                        <div className="actor-approval-main">
+                          <div className="actor-approval-title">
+                            <strong>{request.actor_title}</strong>
+                            <Badge tone={
+                              request.status === "APPROVED_STAGED" ? "green"
+                                : request.status === "PENDING_APPROVAL" ? "amber"
+                                  : request.status === "SUCCEEDED" ? "green"
+                                    : request.status === "FAILED" ? "red" : "neutral"
+                            }>{request.status.replaceAll("_", " ")}</Badge>
+                          </div>
+                          <span>{request.actor_id} · {request.pricing_model} · Requested by {request.requested_by_email}</span>
+                          {request.request_note && <small>{request.request_note}</small>}
+                          <div className="actor-approval-costs">
+                            <span>Run cap <strong>${request.requested_cost_cap_usd.toFixed(2)}</strong></span>
+                            <span>Reserved <strong>${request.reserved_cost_usd.toFixed(2)}</strong></span>
+                            {request.actual_cost_usd !== null && <span>Actual <strong>${request.actual_cost_usd.toFixed(2)}</strong></span>}
+                            {request.budget_overrun && <Badge tone="red">Budget overrun</Badge>}
+                          </div>
+                        </div>
+                        <div className="actor-approval-actions">
+                          {user.role === "owner" && request.status === "PENDING_APPROVAL" && (
+                            <>
+                              <button type="button" className="approve" onClick={() => void reviewActorRequest(request, "approve")} disabled={actorRunActionId === request.id}>
+                                {actorRunActionId === request.id ? <LoaderCircle size={13} className="spin" /> : <CheckCircle2 size={13} />} Approve & reserve
+                              </button>
+                              <button type="button" className="reject" onClick={() => void reviewActorRequest(request, "reject")} disabled={actorRunActionId === request.id}>
+                                <XCircle size={13} /> Reject
+                              </button>
+                            </>
+                          )}
+                          {user.role === "owner" && ["PENDING_APPROVAL", "APPROVED_STAGED"].includes(request.status) && (
+                            <button type="button" className="cancel" onClick={() => void reviewActorRequest(request, "cancel")} disabled={actorRunActionId === request.id}>
+                              Cancel{request.status === "APPROVED_STAGED" ? " & release reservation" : ""}
+                            </button>
+                          )}
+                        </div>
+                      </article>
+                    ))}
+                  </div>
+                ) : (
+                  <div className="actor-saved-empty">No Actor approval requests yet. Allowlist an Actor and request approval from its shortlist row.</div>
+                )}
+                {actorRunRequestMessage && <div className="actor-schema-message">{actorRunRequestMessage}</div>}
+              </section>
+
+              {user.role === "owner" && (
+                <section className="actor-saved-section actor-ledger-section">
+                  <div className="actor-saved-heading">
+                    <div><strong>Apify spend ledger</strong><span>Append-only reservation and actual-charge events.</span></div>
+                    <button type="button" className="actor-ledger-refresh" onClick={() => activeId !== null && void loadActorSpendLedger(activeId)} disabled={actorSpendLedgerLoading}>
+                      {actorSpendLedgerLoading ? <LoaderCircle size={13} className="spin" /> : <RefreshCw size={13} />} Refresh
+                    </button>
+                  </div>
+                  {actorSpendLedger.length ? (
+                    <div className="actor-ledger-list">
+                      {actorSpendLedger.slice(0, 12).map((entry) => (
+                        <div className="actor-ledger-row" key={entry.id}>
+                          <span className="actor-ledger-type">{entry.entry_type.replaceAll("_", " ")}</span>
+                          <strong>${entry.amount_usd.toFixed(2)}</strong>
+                          <small>Request #{entry.run_request_id} · {formatDate(entry.created_at)}</small>
+                        </div>
+                      ))}
+                    </div>
+                  ) : (
+                    <div className="actor-saved-empty">{actorSpendLedgerLoading ? "Loading ledger…" : "No reservation or actual-charge ledger entries yet."}</div>
+                  )}
+                </section>
+              )}
 
               {selectedActorInputId && (
                 <section className="actor-input-inspector">

@@ -7,6 +7,7 @@ from sqlalchemy import select
 from sqlalchemy.orm import Session
 
 from app.models import (
+    CampaignApifyActor,
     CampaignApifyExecutionPolicy,
     CampaignApifyRunRequest,
     CampaignApifySpendLedger,
@@ -66,6 +67,16 @@ def mark_apify_run_started(
         raise ApifyAccountingError("The Actor is no longer allowlisted.")
     if request.pricing_model not in (policy.allowed_pricing_models or []):
         raise ApifyAccountingError("The Actor pricing model is no longer allowed.")
+    if policy.free_only and request.pricing_model != "FREE":
+        raise ApifyAccountingError("Free-only mode blocks this paid Actor.")
+    actor = db.scalar(select(CampaignApifyActor).where(
+        CampaignApifyActor.campaign_id == request.campaign_id,
+        CampaignApifyActor.actor_id == request.actor_id,
+    ))
+    if actor is None or str(actor.pricing_model or "UNKNOWN").upper() != request.pricing_model:
+        raise ApifyAccountingError("The Actor is no longer shortlisted or its pricing changed.")
+    if policy.spent_to_date_usd + policy.reserved_spend_usd > policy.campaign_budget_usd:
+        raise ApifyAccountingError("Campaign budget is already exhausted or over-reserved.")
     if request.requested_cost_cap_usd > policy.max_cost_usd:
         raise ApifyAccountingError("The approved cost cap is no longer permitted by campaign policy.")
 
