@@ -181,7 +181,14 @@ class ApifyProvider:
                 "review_count": review_count,
             })
 
-        # Apify Store search moved to a relevance-first backend in November 2026.\n        # Sort the single returned page locally instead of relying on sortBy.\n        if selected_sort == "popularity":\n            actors.sort(key=lambda actor: (actor["total_users"], actor["review_count"], actor["rating"] or 0), reverse=True)\n        elif selected_sort in {"newest", "lastUpdate"}:\n            actors.sort(key=lambda actor: actor["modified_at"], reverse=True)\n\n        try:
+        # Apify Store search moved to a relevance-first backend in November 2026.
+        # Sort the single returned page locally instead of relying on sortBy.
+        if selected_sort == "popularity":
+            actors.sort(key=lambda actor: (actor["total_users"], actor["review_count"], actor["rating"] or 0), reverse=True)
+        elif selected_sort in {"newest", "lastUpdate"}:
+            actors.sort(key=lambda actor: actor["modified_at"], reverse=True)
+
+        try:
             total = max(0, int(data.get("total") or len(actors)))
         except (TypeError, ValueError):
             total = len(actors)

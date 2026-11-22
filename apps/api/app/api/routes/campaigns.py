@@ -11,7 +11,10 @@ from sqlalchemy.orm import Session
 from app.core.config import settings
 from app.db.session import get_db, SessionLocal
 from app.models import Campaign, CampaignApifyActor, DiscoveryJob, Lead, WebsiteEnrichmentCache
-from app.schemas.entities import (\n    ApifyActorSelectionCreate, ApifyActorSelectionRead, CampaignCreate, CampaignRead,\n    DiscoveryRequest, JobRead, LeadRead,\n)
+from app.schemas.entities import (
+    ApifyActorSelectionCreate, ApifyActorSelectionRead, CampaignCreate, CampaignRead,
+    DiscoveryRequest, JobRead, LeadRead,
+)
 from app.services.auth import get_current_user
 from app.services.decision_makers import merge_decision_makers
 from app.services.discovery import run_discovery_job

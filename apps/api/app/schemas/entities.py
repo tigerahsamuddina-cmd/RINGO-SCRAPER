@@ -192,6 +192,8 @@ class ApifyActorSelectionCreate(BaseModel):
     categories: list[str] = Field(default_factory=list, max_length=8)
     pricing_model: str = Field(default="UNKNOWN", max_length=40)
     total_runs: int = Field(default=0, ge=0)
+    total_users: int = Field(default=0, ge=0)
+    modified_at: str = Field(default="", max_length=40)
     rating: float | None = Field(default=None, ge=0, le=5)
     review_count: int = Field(default=0, ge=0)
 

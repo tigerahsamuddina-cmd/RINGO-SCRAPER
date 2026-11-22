@@ -243,6 +243,8 @@ class CampaignApifyActor(Base):
     )
     pricing_model: Mapped[str] = mapped_column(String(40), default="UNKNOWN", nullable=False)
     total_runs: Mapped[int] = mapped_column(Integer, default=0, nullable=False)
+    total_users: Mapped[int] = mapped_column(Integer, default=0, nullable=False)
+    modified_at: Mapped[str] = mapped_column(String(40), default="", nullable=False)
     rating: Mapped[float | None] = mapped_column(Float, nullable=True)
     review_count: Mapped[int] = mapped_column(Integer, default=0, nullable=False)
     selected_by_email: Mapped[str | None] = mapped_column(String(320), nullable=True)
