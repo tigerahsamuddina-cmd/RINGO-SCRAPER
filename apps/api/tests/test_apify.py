@@ -338,7 +338,7 @@ def test_apify_account_limits_rejects_malformed_response_and_sanitizes_numbers(m
     def mock_client(*args, **kwargs):
         def handler(request):
             return httpx.Response(200, json={"data": {
-                "limits": {"maxMonthlyUsageUsd": float("inf")},
+                "limits": {"maxMonthlyUsageUsd": "Infinity"},
                 "current": {"monthlyUsageUsd": -10},
             }}, request=request)
         kwargs["transport"] = httpx.MockTransport(handler)
