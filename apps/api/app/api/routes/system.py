@@ -102,7 +102,7 @@ def _provider_catalog():
             "execution_enabled": False,
             "pricing": "Public catalog browsing does not start Actors; Actor runs may incur usage charges.",
             "credential_env": "APIFY_API_TOKEN",
-            "capabilities": ["Account connection test", "Browse public Actor Store", "Filter by pricing model"]
+            "capabilities": ["Account connection test", "Browse public Actor Store", "Filter by pricing model"],
             "setup_url": "https://console.apify.com/",
         },
         {
