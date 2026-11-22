@@ -21,8 +21,8 @@ def get_summary(db: Session = Depends(get_db)):
     leads = db.scalar(select(func.count()).select_from(Lead)) or 0
     qualified = db.scalar(select(func.count()).select_from(Lead).where(Lead.status == "qualified")) or 0
     needs_review = db.scalar(select(func.count()).select_from(Lead).where(Lead.status == "needs_review")) or 0
-    with_email = db.scalar(select(func.count()).select_from(Lead).where(Lead.emails != [])) or 0
-    with_phone = db.scalar(select(func.count()).select_from(Lead).where(Lead.phones != [])) or 0
+    with_email = db.scalar(select(func.count()).select_from(Lead).where(func.json_array_length(Lead.emails) > 0)) or 0
+    with_phone = db.scalar(select(func.count()).select_from(Lead).where(func.json_array_length(Lead.phones) > 0)) or 0
     recent_jobs = db.scalars(select(DiscoveryJob).order_by(DiscoveryJob.created_at.desc()).limit(8)).all()
     return DashboardSummary(
         campaigns=campaigns, leads=leads, qualified=qualified,
