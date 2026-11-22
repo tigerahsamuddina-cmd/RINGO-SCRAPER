@@ -240,6 +240,8 @@ class ApifyActorSelectionRead(ApifyActorSelectionCreate):
     id: int
     campaign_id: int
     selected_by_email: str | None
+    input_config: dict[str, Any] = Field(default_factory=dict)
+    input_schema_fetched_at: str | None = None
     created_at: datetime
     updated_at: datetime
 
