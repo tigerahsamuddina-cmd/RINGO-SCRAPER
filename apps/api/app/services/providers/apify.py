@@ -25,7 +25,7 @@ class ApifyProvider:
             raise ApifyProviderError(None, "Apify API token is not configured.")
         try:
             with httpx.Client(
-                timeout=15.0,
+                timeout=settings.apify_timeout_seconds,
                 headers={
                     "Authorization": f"Bearer {token}",
                     "Accept": "application/json",
