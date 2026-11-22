@@ -448,7 +448,7 @@ function DashboardWorkspace() {
       return;
     }
     const domains = new Set(leads.filter((lead) => lead.website).map((lead) =>
-      lead.website!.replace(/^https?:\\/\\//i, "").replace(/^www\\./i, "").split(/[/?#]/)[0].toLowerCase()
+      lead.website!.replace(/^https?:\/\//i, "").replace(/^www\./i, "").split(/[/?#]/)[0].toLowerCase()
     ).filter(Boolean));
     const companyLimit = Math.min(25, domains.size);
     if (!companyLimit) {
