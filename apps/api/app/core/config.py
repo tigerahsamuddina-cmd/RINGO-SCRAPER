@@ -16,6 +16,8 @@ class Settings(BaseSettings):
     getprospect_api_key: str = ""
     apify_api_token: str = ""
     hunter_api_key: str = ""
+    hunter_cache_ttl_days: int = 30
+    hunter_timeout_seconds: float = 20.0
     getprospect_cache_ttl_days: int = 30
 
     osm_user_agent: str = "RINGO-SCRAPER/0.1 (local business discovery; configure contact email)"

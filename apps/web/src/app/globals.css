@@ -980,3 +980,6 @@ button:focus-visible, a:focus-visible, input:focus-visible, select:focus-visible
 @media (max-width: 760px) {
   .provider-summary-strip { grid-template-columns: 1fr; }
 }
+
+.discovery-actions { flex-wrap: wrap; }
+.provider-env-hint code { overflow-wrap: anywhere; }

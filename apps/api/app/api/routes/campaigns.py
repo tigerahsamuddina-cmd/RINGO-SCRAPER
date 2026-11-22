@@ -2,7 +2,7 @@ from __future__ import annotations
 
 import csv
 import io
-from datetime import datetime, timezone
+from datetime import datetime, timedelta, timezone
 
 from fastapi import APIRouter, BackgroundTasks, Depends, HTTPException, Query, Response
 from sqlalchemy import func, select
@@ -10,12 +10,13 @@ from sqlalchemy.orm import Session
 
 from app.core.config import settings
 from app.db.session import get_db, SessionLocal
-from app.models import Campaign, DiscoveryJob, Lead
+from app.models import Campaign, DiscoveryJob, Lead, WebsiteEnrichmentCache
 from app.schemas.entities import CampaignCreate, CampaignRead, DiscoveryRequest, JobRead, LeadRead
 from app.services.auth import get_current_user
 from app.services.decision_makers import merge_decision_makers
 from app.services.discovery import run_discovery_job
 from app.services.getprospect import GetProspectProvider
+from app.services.providers.hunter import HunterProvider, HunterProviderError, normalize_domain as hunter_normalize_domain
 from app.services.scoring import score_lead
 
 
@@ -60,6 +61,136 @@ def start_discovery(campaign_id: int, payload: DiscoveryRequest, background: Bac
     locations = payload.locations or None
     background.add_task(run_discovery_job, job.id, SessionLocal, locations)
     return job
+
+
+@router.post("/{campaign_id}/hunter-domain-search")
+def enrich_campaign_hunter_emails(
+    campaign_id: int,
+    limit: int = Query(default=25, ge=1, le=100),
+    db: Session = Depends(get_db),
+):
+    """Search existing campaign domains for public business email evidence.
+
+    Each uncached domain triggers at most one Hunter request for up to ten
+    addresses. Positive and empty responses are cached for the configured TTL.
+    """
+    if not settings.hunter_api_key:
+        raise HTTPException(status_code=503, detail="Hunter API key is not configured on the RINGO backend.")
+    campaign = db.get(Campaign, campaign_id)
+    if not campaign:
+        raise HTTPException(404, "Campaign not found")
+
+    leads = list(db.scalars(
+        select(Lead).where(Lead.campaign_id == campaign_id)
+        .order_by(Lead.score.desc(), Lead.company_name.asc()).limit(limit)
+    ).all())
+    report = {
+        "campaign_id": campaign_id, "companies_considered": len(leads),
+        "domains_searched": 0, "cache_hits": 0, "domains_with_emails": 0,
+        "emails_found": 0, "emails_added": 0, "estimated_credits": 0,
+        "errors": 0, "skipped": 0, "provider": "Hunter.io",
+    }
+    ttl = max(0, int(settings.hunter_cache_ttl_days))
+    provider = HunterProvider()
+    now = datetime.now(timezone.utc)
+
+    for lead in leads:
+        domain = hunter_normalize_domain(lead.website or "")
+        if not domain:
+            report["skipped"] += 1
+            continue
+        cache_key = "hunter-domain-search:v1"
+        cache = db.scalar(select(WebsiteEnrichmentCache).where(
+            WebsiteEnrichmentCache.domain == domain,
+            WebsiteEnrichmentCache.company_key == cache_key,
+        )) if ttl > 0 else None
+        cache_valid = False
+        if cache is not None:
+            expiry = cache.expires_at
+            if expiry.tzinfo is None:
+                expiry = expiry.replace(tzinfo=timezone.utc)
+            cache_valid = expiry > now
+
+        try:
+            if cache_valid:
+                report["cache_hits"] += 1
+                discovered = list(cache.emails or [])
+            else:
+                result = provider.domain_search(domain, limit=10)
+                discovered = result["emails"]
+                report["domains_searched"] += 1
+                if ttl > 0:
+                    expires = now + timedelta(days=ttl)
+                    if cache is None:
+                        cache = WebsiteEnrichmentCache(
+                            domain=domain, company_key=cache_key,
+                            emails=discovered, phones=[], decision_makers=[],
+                            description=None, fetched_at=now, expires_at=expires,
+                        )
+                        db.add(cache)
+                    else:
+                        cache.emails = discovered
+                        cache.fetched_at = now
+                        cache.expires_at = expires
+
+            if discovered:
+                report["domains_with_emails"] += 1
+                if not cache_valid:
+                    report["estimated_credits"] += 1
+            report["emails_found"] += len(discovered)
+
+            existing = {str(v).strip().lower() for v in (lead.emails or []) if v}
+            added, notes = [], list(lead.validation_notes or [])
+            urls = list(lead.source_urls or [])
+            for item in discovered:
+                email = str(item.get("email") or "").strip().lower()
+                if email and email not in existing:
+                    existing.add(email)
+                    added.append(email)
+                if email:
+                    notes.append(
+                        f"Hunter.io Domain Search: {email} "
+                        f"(verification status: {item.get('verification_status') or 'unknown'}; "
+                        f"confidence: {item.get('confidence', 0)}/100)."
+                    )
+                for source_url in item.get("source_urls") or []:
+                    if source_url not in urls:
+                        urls.append(source_url)
+
+            if added:
+                lead.emails = list(lead.emails or []) + added
+                lead.source_names = list(dict.fromkeys(list(lead.source_names or []) + ["Hunter.io"]))
+                lead.source_urls = urls
+                lead.validation_notes = notes[-100:]
+                targeting = campaign.targeting or {}
+                score, status, score_notes = score_lead(
+                    {
+                        "company_name": lead.company_name, "website": lead.website,
+                        "industry": lead.industry, "country": lead.country,
+                        "phones": lead.phones or [], "emails": lead.emails or [],
+                        "decision_makers": lead.decision_makers or [],
+                        "location_match": lead.location_match,
+                    },
+                    campaign.industry, campaign.location,
+                    decision_maker_titles=targeting.get("decision_maker_titles") or None,
+                    decision_maker_departments=targeting.get("decision_maker_departments") or None,
+                )
+                lead.score, lead.status = score, status
+                lead.validation_notes = (lead.validation_notes or [])[-90:] + score_notes[-10:]
+                lead.updated_at = datetime.now(timezone.utc)
+                report["emails_added"] += len(added)
+            elif discovered:
+                lead.validation_notes = (lead.validation_notes or [])[-100:] + notes[-len(discovered):]
+                lead.source_urls = urls
+        except HunterProviderError as exc:
+            report["errors"] += 1
+            if exc.status_code in {401, 403, 429}:
+                break
+        except Exception:
+            report["errors"] += 1
+
+    db.commit()
+    return report
 
 
 @router.post("/{campaign_id}/decision-makers")

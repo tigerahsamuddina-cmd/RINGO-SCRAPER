@@ -202,6 +202,8 @@ function DashboardWorkspace() {
   const [running, setRunning] = useState(false);
   const [enrichingDecisionMakers, setEnrichingDecisionMakers] = useState(false);
   const [decisionMakerMessage, setDecisionMakerMessage] = useState("");
+  const [enrichingHunter, setEnrichingHunter] = useState(false);
+  const [hunterMessage, setHunterMessage] = useState("");
   const [refreshing, setRefreshing] = useState(false);
   const [exporting, setExporting] = useState(false);
   const [mobileMenu, setMobileMenu] = useState(false);
@@ -434,6 +436,39 @@ function DashboardWorkspace() {
       setError(err instanceof Error ? err.message : "Could not start discovery.");
     } finally {
       setRunning(false);
+    }
+  }
+
+  async function findBusinessEmails() {
+    const campaignId = activeId;
+    if (!campaignId || !leads.length) return;
+    const hunterReady = providers.some((p) => p.name === "Hunter.io" && p.implemented && p.configured);
+    if (!hunterReady) {
+      setHunterMessage("Hunter is not configured. Add HUNTER_API_KEY to the RINGO backend environment.");
+      return;
+    }
+    const domains = new Set(leads.filter((lead) => lead.website).map((lead) =>
+      lead.website!.replace(/^https?:\\/\\//i, "").replace(/^www\\./i, "").split(/[/?#]/)[0].toLowerCase()
+    ).filter(Boolean));
+    const companyLimit = Math.min(25, domains.size);
+    if (!companyLimit) {
+      setHunterMessage("No company websites are available for email discovery.");
+      return;
+    }
+    if (!window.confirm(`Search Hunter.io for business emails at up to ${companyLimit} company domains? Hunter may charge one search credit for each domain returning 1–10 emails. RINGO caches positive and empty results for 30 days. Continue?`)) return;
+    setEnrichingHunter(true);
+    setHunterMessage("");
+    setError("");
+    try {
+      const result = await api<{domains_searched:number;cache_hits:number;emails_found:number;emails_added:number;estimated_credits:number;errors:number}>(
+        `/campaigns/${campaignId}/hunter-domain-search?limit=${companyLimit}`, {method:"POST"}
+      );
+      await Promise.all([refreshCampaign(campaignId), refreshOverview()]);
+      setHunterMessage(`Hunter checked ${result.domains_searched} new domains (${result.cache_hits} cached), found ${result.emails_found} emails and added ${result.emails_added}. Estimated search credits: ${result.estimated_credits}. ${result.errors} errors.`);
+    } catch (err) {
+      setError(err instanceof Error ? err.message : "Hunter email discovery failed.");
+    } finally {
+      setEnrichingHunter(false);
     }
   }
 
@@ -804,6 +839,16 @@ function DashboardWorkspace() {
                           ? "Finding decision makers..."
                           : "Find Decision Makers"}
                       </button>
+
+                      <button
+                        className="button button-secondary"
+                        disabled={!activeId || leads.length === 0 || !providers.some((p) => p.name === "Hunter.io" && p.implemented && p.configured) || running || enrichingDecisionMakers || enrichingHunter || !!activeJob || health !== "online"}
+                        onClick={() => void findBusinessEmails()}
+                        title="Search up to 25 company domains with Hunter.io. Credit use depends on returned results."
+                      >
+                        {enrichingHunter ? <LoaderCircle size={16} className="spin" /> : <Mail size={16} />}
+                        {enrichingHunter ? "Finding business emails..." : "Find Business Emails"}
+                      </button>
                     </div>
                   </div>
 
@@ -815,6 +860,12 @@ function DashboardWorkspace() {
                     >
                       <CheckCircle2 size={15} />
                       {decisionMakerMessage}
+                    </div>
+                  )}
+                  {hunterMessage && (
+                    <div className="inline-progress decision-maker-result" role="status" aria-live="polite">
+                      <Mail size={15} />
+                      {hunterMessage}
                     </div>
                   )}
 
