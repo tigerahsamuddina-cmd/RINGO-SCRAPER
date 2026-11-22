@@ -1,145 +1,407 @@
 "use client";
+/* eslint react-hooks/set-state-in-effect: off */
 
+import Image from "next/image";
 import { useCallback, useEffect, useMemo, useState } from "react";
+import type { FormEvent } from "react";
+import type { LucideIcon } from "lucide-react";
 import {
-  Activity, ArrowDownToLine, ArrowUpRight, BarChart3, Bell, Building2,
-  CheckCircle2, ChevronDown, CircleHelp, Clock3, Database, Filter,
-  Globe2, LayoutDashboard, ListFilter, LoaderCircle, Mail, MapPin, Phone, Plus,
-  RadioTower, Search, Settings2, ShieldCheck, Sparkles, Target, Users,
-  XCircle, Zap,
+  Activity, ArrowDownToLine, ArrowRight, ArrowUpRight, BarChart3,
+  Bell, Building2, CheckCircle2, ChevronDown, ChevronRight,
+  CircleHelp, Clock3, Database, Globe2, LayoutDashboard,
+  LoaderCircle, Mail, MapPin, Menu, Plus, RadioTower, RefreshCw,
+  Search, ShieldCheck, Sparkles, Target, Users,
+  X, XCircle, Zap, Phone, TrendingUp, ExternalLink, BriefcaseBusiness,
+  SlidersHorizontal, Network, CalendarDays, Layers3, LogOut,
 } from "lucide-react";
+import { RingoAuthGate, useRingoAuth, ringoApi, ringoDownload, AccessManagement } from "./ringo-auth";
+
+type View = "overview" | "campaigns" | "leads" | "activity" | "providers" | "access";
 
 type Campaign = {
-  id: number; name: string; industry: string; location: string; status: string;
-};
-type Lead = {
-  id: number; company_name: string; website: string | null; industry: string | null;
-  address: string | null; city: string | null; region: string | null; country: string | null;
-  phones: string[]; emails: string[]; score: number; status: string; source_names: string[];
-  linkedin_url: string | null; decision_makers: { name?: string; title?: string }[];
-};
-type Job = {
-  id: number; status: string; discovered_count: number; inserted_count: number;
-  updated_count: number; providers_used: string[]; provider_logs: { provider: string; status: string; found?: number; message?: string }[];
-  error_message: string | null; created_at: string;
-};
-type Summary = {
-  campaigns: number; leads: number; qualified: number; needs_review: number;
-  with_email: number; with_phone: number; recent_jobs: Job[];
+  id: number;
+  name: string;
+  industry: string;
+  location: string;
+  status: string;
+  description?: string | null;
 };
 
-const API = process.env.NEXT_PUBLIC_API_URL || "http://127.0.0.1:8000";
+type Person = {
+  name?: string;
+  title?: string;
+  linkedin_url?: string | null;
+  location?: string;
+  source_name?: string;
+  confidence?: number;
+};
+
+type Lead = {
+  id: number;
+  campaign_id: number;
+  company_name: string;
+  website: string | null;
+  industry: string | null;
+  address: string | null;
+  city: string | null;
+  region: string | null;
+  country: string | null;
+  phones: string[];
+  emails: string[];
+  score: number;
+  status: string;
+  source_names: string[];
+  linkedin_url: string | null;
+  decision_makers: Person[];
+};
+
+type ProviderLog = {
+  provider: string;
+  status: string;
+  found?: number;
+  attempted?: number;
+  enriched?: number;
+  companies_matched?: number;
+  people_found?: number;
+  errors?: number;
+  skipped?: number;
+  location?: string;
+  message?: string;
+};
+
+type Job = {
+  id: number;
+  campaign_id?: number;
+  status: string;
+  requested_limit?: number;
+  discovered_count: number;
+  inserted_count: number;
+  updated_count: number;
+  providers_used: string[];
+  provider_logs: ProviderLog[];
+  error_message: string | null;
+  created_at: string;
+};
+
+type Summary = {
+  campaigns: number;
+  leads: number;
+  qualified: number;
+  needs_review: number;
+  with_email: number;
+  with_phone: number;
+  recent_jobs: Job[];
+};
+
+type Provider = {
+  name: string;
+  configured: boolean;
+  required?: boolean;
+};
 
 async function api<T>(path: string, init?: RequestInit): Promise<T> {
-  const response = await fetch(`${API}/api${path}`, {
-    ...init,
-    headers: { "Content-Type": "application/json", ...(init?.headers || {}) },
-    cache: "no-store",
-  });
-  if (!response.ok) {
-    const body = await response.json().catch(() => null);
-    throw new Error(body?.detail || `Request failed (${response.status})`);
-  }
-  return response.json() as Promise<T>;
+  return ringoApi<T>(path, init);
 }
 
-function StatCard({ label, value, detail, icon: Icon, tone = "green" }: {
-  label: string; value: string | number; detail: string; icon: typeof Target; tone?: string;
+const navItems: { id: View; label: string; icon: LucideIcon }[] = [
+  { id: "overview", label: "Overview", icon: LayoutDashboard },
+  { id: "campaigns", label: "Campaigns", icon: Target },
+  { id: "leads", label: "Prospect database", icon: Users },
+  { id: "activity", label: "Discovery activity", icon: Activity },
+  { id: "providers", label: "Data providers", icon: Network },
+];
+
+function Badge({
+  children,
+  tone = "neutral",
+}: {
+  children: React.ReactNode;
+  tone?: string;
+}) {
+  return <span className={`badge ${tone}`}>{children}</span>;
+}
+
+function MetricCard({
+  label,
+  value,
+  detail,
+  icon: Icon,
+  tone,
+}: {
+  label: string;
+  value: string | number;
+  detail: string;
+  icon: LucideIcon;
+  tone: string;
 }) {
   return (
-    <div className="stat-card">
-      <div className={`stat-icon ${tone}`}><Icon size={18} /></div>
-      <div className="stat-label">{label}</div>
-      <div className="stat-value">{value}</div>
-      <div className="stat-detail">{detail}</div>
-    </div>
+    <article className="metric-card">
+      <div className="metric-top">
+        <div className={`metric-icon ${tone}`}><Icon size={19} /></div>
+        <span className="metric-detail-icon"><TrendingUp size={14} /></span>
+      </div>
+      <div className="metric-label">{label}</div>
+      <div className="metric-value">{value.toLocaleString()}</div>
+      <div className="metric-foot">{detail}</div>
+    </article>
   );
 }
 
-function Pill({ children, tone = "neutral" }: { children: React.ReactNode; tone?: string }) {
-  return <span className={`pill ${tone}`}>{children}</span>;
+function initials(value: string) {
+  return value.trim().split(/\s+/).slice(0, 2).map((part) => part[0]).join("").toUpperCase();
 }
 
-export default function DashboardPage() {
+function formatDate(value?: string) {
+  if (!value) return "Recently";
+  const date = new Date(value);
+  if (Number.isNaN(date.getTime())) return "Recently";
+  return date.toLocaleString(undefined, {
+    month: "short",
+    day: "numeric",
+    hour: "numeric",
+    minute: "2-digit",
+  });
+}
+
+function statusTone(status: string) {
+  if (status === "completed" || status === "qualified" || status === "success") return "green";
+  if (status === "failed" || status === "error") return "red";
+  if (status === "running" || status === "queued" || status === "partial") return "blue";
+  if (status === "needs_review") return "amber";
+  return "neutral";
+}
+
+function DashboardWorkspace() {
+  const { user, logout } = useRingoAuth();
   const [health, setHealth] = useState<"checking" | "online" | "offline">("checking");
   const [error, setError] = useState("");
   const [campaigns, setCampaigns] = useState<Campaign[]>([]);
   const [activeId, setActiveId] = useState<number | null>(null);
   const [leads, setLeads] = useState<Lead[]>([]);
   const [jobs, setJobs] = useState<Job[]>([]);
-  const [summary, setSummary] = useState<Summary>({ campaigns: 0, leads: 0, qualified: 0, needs_review: 0, with_email: 0, with_phone: 0, recent_jobs: [] });
+  const [providers, setProviders] = useState<Provider[]>([]);
+  const [summary, setSummary] = useState<Summary>({
+    campaigns: 0, leads: 0, qualified: 0, needs_review: 0,
+    with_email: 0, with_phone: 0, recent_jobs: [],
+  });
+
+  const [activeView, setActiveView] = useState<View>("overview");
   const [search, setSearch] = useState("");
-  const [statusFilter, setStatusFilter] = useState("all");
+  const [statusFilter, setStatusFilter] = useState("active");
+  const [selectedLead, setSelectedLead] = useState<number | null>(null);
   const [showCreate, setShowCreate] = useState(false);
   const [saving, setSaving] = useState(false);
   const [running, setRunning] = useState(false);
+  const [refreshing, setRefreshing] = useState(false);
+  const [exporting, setExporting] = useState(false);
+  const [mobileMenu, setMobileMenu] = useState(false);
   const [searchLocations, setSearchLocations] = useState("");
-  const [campaignForm, setCampaignForm] = useState({ name: "", industry: "HVAC", location: "Houston, TX, USA", description: "" });
+  const [discoveryLimit, setDiscoveryLimit] = useState(50);
+  const [customDiscoveryLimit, setCustomDiscoveryLimit] = useState(false);
+  const [campaignForm, setCampaignForm] = useState({
+    name: "",
+    industry: "Information Technology",
+    location: "United States",
+    country: "United States",
+    description: "",
+    states: "",
+    cities: "",
+    zip_codes: "",
+    industries: "",
+    sub_industries: "",
+    keywords: "",
+    excluded_keywords: "",
+    require_website: false,
+    decision_maker_departments: "Executive\nTechnology",
+    decision_maker_titles: "",
+    max_decision_makers_per_company: "3",
+  });
 
   const refreshOverview = useCallback(async () => {
     try {
-      const [healthData, campaignData, summaryData] = await Promise.all([
-        api<{ status: string }>("/health"), api<Campaign[]>("/campaigns"), api<Summary>("/dashboard/summary"),
+      const [healthData, campaignData, summaryData, providerData] = await Promise.all([
+        api<{ status: string }>("/health"),
+        api<Campaign[]>("/campaigns"),
+        api<Summary>("/dashboard/summary"),
+        api<{ providers: Provider[] }>("/providers"),
       ]);
+
       setHealth(healthData.status === "ok" ? "online" : "offline");
       setCampaigns(campaignData);
       setSummary(summaryData);
+      setProviders(providerData.providers || []);
       setError("");
+
       setActiveId((current) => current ?? campaignData[0]?.id ?? null);
     } catch (err) {
       setHealth("offline");
-      setError(err instanceof Error ? err.message : "Could not connect to the local API.");
+      setError(err instanceof Error ? err.message : "Could not connect to the API.");
     }
   }, []);
 
   const refreshCampaign = useCallback(async (id: number) => {
     try {
       const [leadData, jobData] = await Promise.all([
-        api<Lead[]>(`/campaigns/${id}/leads?limit=150`), api<Job[]>(`/campaigns/${id}/jobs`),
+        api<Lead[]>(`/campaigns/${id}/leads?limit=500`),
+        api<Job[]>(`/campaigns/${id}/jobs`),
       ]);
       setLeads(leadData);
       setJobs(jobData);
     } catch (err) {
-      setError(err instanceof Error ? err.message : "Could not load this campaign.");
+      setError(err instanceof Error ? err.message : "Could not load campaign data.");
     }
   }, []);
 
-  useEffect(() => { void refreshOverview(); }, [refreshOverview]);
-  useEffect(() => { if (activeId !== null) void refreshCampaign(activeId); else setLeads([]); }, [activeId, refreshCampaign]);
+  useEffect(() => {
+    void refreshOverview();
+  }, [refreshOverview]);
+
+  useEffect(() => {
+    if (activeId !== null) void refreshCampaign(activeId);
+    else {
+      setLeads([]);
+      setJobs([]);
+    }
+  }, [activeId, refreshCampaign]);
+
   useEffect(() => {
     const timer = window.setInterval(() => {
       void refreshOverview();
       if (activeId !== null) void refreshCampaign(activeId);
-    }, 5000);
+    }, 8000);
+
     return () => window.clearInterval(timer);
   }, [activeId, refreshOverview, refreshCampaign]);
 
-  const activeCampaign = campaigns.find((campaign) => campaign.id === activeId) || null;
-  const activeJob = jobs.find((job) => job.status === "running" || job.status === "queued") || null;
-  const filteredLeads = useMemo(() => leads.filter((lead) => {
-    const matchesSearch = `${lead.company_name} ${lead.city || ""} ${lead.industry || ""}`.toLowerCase().includes(search.toLowerCase());
-    const matchesStatus = statusFilter === "all" || lead.status === statusFilter;
-    return matchesSearch && matchesStatus;
-  }), [leads, search, statusFilter]);
+  const activeCampaign = campaigns.find((item) => item.id === activeId) || null;
 
-  async function createCampaign(event: React.FormEvent) {
+  const activeJob = jobs.find(
+    (job) => job.status === "running" || job.status === "queued"
+  ) || null;
+
+  const filteredLeads = useMemo(() => {
+    return leads.filter((lead) => {
+      const peopleText = (lead.decision_makers || [])
+        .map((person) => `${person.name || ""} ${person.title || ""}`)
+        .join(" ");
+
+      const haystack = [
+        lead.company_name, lead.city, lead.region, lead.country,
+        lead.industry, peopleText,
+      ].join(" ").toLowerCase();
+
+      const matchesSearch = haystack.includes(search.toLowerCase());
+      const matchesStatus = statusFilter === "active"
+        ? lead.status !== "company_only"
+        : statusFilter === "all" || lead.status === statusFilter;
+
+      return matchesSearch && matchesStatus;
+    });
+  }, [leads, search, statusFilter]);
+
+  const peopleCount = leads.reduce(
+    (total, lead) => total + (lead.decision_makers?.length || 0), 0
+  );
+
+  async function refreshAll() {
+    setRefreshing(true);
+    await refreshOverview();
+    if (activeId !== null) await refreshCampaign(activeId);
+    setRefreshing(false);
+  }
+
+  async function createCampaign(event: FormEvent) {
     event.preventDefault();
-    setSaving(true); setError("");
+    setSaving(true);
+    setError("");
+
     try {
-      const created = await api<Campaign>("/campaigns", { method: "POST", body: JSON.stringify(campaignForm) });
+      const splitLines = (value: string) =>
+        value.split(/\r?\n/).map((item) => item.trim()).filter(Boolean);
+
+      const targeting = {
+        country: campaignForm.country.trim() || null,
+        states: splitLines(campaignForm.states),
+        cities: splitLines(campaignForm.cities),
+        zip_codes: splitLines(campaignForm.zip_codes),
+        industries: splitLines(campaignForm.industries),
+        sub_industries: splitLines(campaignForm.sub_industries),
+        keywords: splitLines(campaignForm.keywords),
+        excluded_keywords: splitLines(campaignForm.excluded_keywords),
+        require_website: campaignForm.require_website,
+        decision_maker_departments: splitLines(
+          campaignForm.decision_maker_departments
+        ),
+        decision_maker_titles: splitLines(
+          campaignForm.decision_maker_titles
+        ),
+        max_decision_makers_per_company: Math.max(
+          1,
+          Math.min(10, Number(campaignForm.max_decision_makers_per_company) || 3)
+        ),
+      };
+
+      const payload = {
+        name: campaignForm.name.trim(),
+        industry: campaignForm.industry,
+        location: campaignForm.country.trim() || campaignForm.location,
+        description: campaignForm.description,
+        targeting,
+      };
+
+      const created = await api<Campaign>("/campaigns", {
+        method: "POST",
+        body: JSON.stringify(payload),
+      });
+
       await refreshOverview();
-      setActiveId(created.id); setShowCreate(false);
-      setCampaignForm({ name: "", industry: "HVAC", location: "Houston, TX, USA", description: "" });
-    } catch (err) { setError(err instanceof Error ? err.message : "Could not create campaign."); }
-    finally { setSaving(false); }
+      setActiveId(created.id);
+      setActiveView("leads");
+      setShowCreate(false);
+
+      setCampaignForm({
+        name: "",
+        industry: "Information Technology",
+        location: "United States",
+        country: "United States",
+        description: "",
+        states: "",
+        cities: "",
+        zip_codes: "",
+        industries: "",
+        sub_industries: "",
+        keywords: "",
+        excluded_keywords: "",
+        require_website: false,
+        decision_maker_departments: "Executive\nTechnology",
+        decision_maker_titles: "",
+        max_decision_makers_per_company: "3",
+      });
+    } catch (err) {
+      setError(err instanceof Error ? err.message : "Could not create campaign.");
+    } finally {
+      setSaving(false);
+    }
   }
 
   async function runDiscovery() {
     if (!activeId) return;
-    setRunning(true); setError("");
+
+    if (
+      !Number.isInteger(discoveryLimit) ||
+      discoveryLimit < 1 ||
+      discoveryLimit > 1000
+    ) {
+      setError("Lead limit must be a whole number between 1 and 1,000.");
+      return;
+    }
+
+    setRunning(true);
+    setError("");
+
     try {
       const locations = searchLocations
-        .split(/\\r?\\n/)
+        .split(/\r?\n/)
         .map((value) => value.trim())
         .filter(Boolean);
 
@@ -149,85 +411,951 @@ export default function DashboardPage() {
 
       await api<Job>(`/campaigns/${activeId}/runs`, {
         method: "POST",
-        body: JSON.stringify({ limit: 50, locations }),
+        body: JSON.stringify({
+          limit: discoveryLimit,
+          locations,
+        }),
       });
-      await refreshCampaign(activeId); await refreshOverview();
-    } catch (err) { setError(err instanceof Error ? err.message : "Could not start discovery."); }
-    finally { setRunning(false); }
+
+      setActiveView("activity");
+      await refreshCampaign(activeId);
+      await refreshOverview();
+    } catch (err) {
+      setError(err instanceof Error ? err.message : "Could not start discovery.");
+    } finally {
+      setRunning(false);
+    }
   }
+
+  async function exportLeads() {
+    if (!activeId) return;
+    setExporting(true);
+    try {
+      await ringoDownload(`/campaigns/${activeId}/export.csv`, `ringo-campaign-${activeId}.csv`);
+    } catch (err) {
+      setError(err instanceof Error ? err.message : "Could not export campaign CSV.");
+    } finally {
+      setExporting(false);
+    }
+  }
+
+  const pageTitles: Record<View, { title: string; subtitle: string }> = {
+    overview: {
+      title: "Your intelligence at a glance",
+      subtitle: "Discover companies, identify decision-makers and build a stronger pipeline.",
+    },
+    campaigns: {
+      title: "Campaign workspace",
+      subtitle: "Organize your ideal customer profiles and discovery targets.",
+    },
+    leads: {
+      title: "Prospect database",
+      subtitle: "Review discovered companies, contact details and decision-makers.",
+    },
+    activity: {
+      title: "Discovery activity",
+      subtitle: "Track discovery jobs, provider performance and enrichment results.",
+    },
+    providers: {
+      title: "Data infrastructure",
+      subtitle: "Monitor the sources powering your prospect discovery workflow.",
+    },
+    access: {
+      title: "Access management",
+      subtitle: "Control who can enter the private RINGO Scraper workspace.",
+    },
+  };
+
+  const currentPage = pageTitles[activeView];
 
   return (
     <main className="app-shell">
-      <aside className="sidebar">
-        <div className="brand-lockup"><div className="brand-mark">R</div><div><div className="brand-name">RINGO</div><div className="brand-product">LEAD INTELLIGENCE</div></div></div>
-        <div className="workspace-label">WORKSPACE</div>
-        <button className="nav-link active"><LayoutDashboard size={17} /> Overview</button>
-        <button className="nav-link" onClick={() => setShowCreate(true)}><Target size={17} /> Campaigns <span className="nav-count">{campaigns.length}</span></button>
-        <button className="nav-link" onClick={() => setStatusFilter("qualified")}><Users size={17} /> Qualified leads</button>
-        <button className="nav-link" onClick={() => setStatusFilter("needs_review")}><ListFilter size={17} /> Review queue</button>
-        <div className="sidebar-divider" />
-        <div className="workspace-label">MANAGE</div>
-        <button className="nav-link"><RadioTower size={17} /> Data providers</button>
-        <button className="nav-link"><BarChart3 size={17} /> Reports</button>
-        <button className="nav-link"><Settings2 size={17} /> Settings</button>
-        <div className="sidebar-bottom">
-          <div className="plan-card"><div className="plan-icon"><Sparkles size={16} /></div><div className="plan-title">Built for better prospecting</div><div className="plan-copy">One workspace for discovery, enrichment and qualification.</div></div>
-          <div className="profile-row"><div className="avatar">R</div><div className="profile-copy"><strong>RINGO Agency</strong><span>Local workspace</span></div><ChevronDown size={15} className="muted-icon" /></div>
+      {mobileMenu && <button className="mobile-scrim" onClick={() => setMobileMenu(false)} aria-label="Close navigation" />}
+
+      <aside className={`sidebar ${mobileMenu ? "mobile-open" : ""}`}>
+        <div className="brand-lockup">
+          <div className="brand-logo-frame"><Image src="/ringo-logo.png" alt="RINGO logo" width={56} height={56} priority /></div>
+          <div>
+            <div className="brand-name">RINGO<span>.</span></div>
+            <div className="brand-product">SALES INTELLIGENCE</div>
+          </div>
+          <button className="mobile-close" onClick={() => setMobileMenu(false)} aria-label="Close menu"><X size={19} /></button>
+        </div>
+
+        <div className="workspace-switcher">
+          <div className="workspace-avatar">R</div>
+          <div className="workspace-meta">
+            <strong>RINGO Agency</strong>
+            <span>Local workspace</span>
+          </div>
+          <ChevronDown size={15} />
+        </div>
+
+        <div className="nav-section-label">WORKSPACE</div>
+        <nav className="main-nav">
+          {navItems.map(({ id, label, icon: Icon }) => (
+            <button
+              key={id}
+              className={`nav-link ${activeView === id ? "active" : ""}`}
+              onClick={() => {
+                setActiveView(id);
+                setMobileMenu(false);
+              }}
+            >
+              <Icon size={18} strokeWidth={1.9} />
+              <span>{label}</span>
+              {id === "campaigns" && <span className="nav-count">{campaigns.length}</span>}
+              {id === "leads" && <span className="nav-count">{summary.leads}</span>}
+            </button>
+          ))}
+        </nav>
+
+        <div className="nav-section-label manage-label">MANAGE</div>
+        <nav className="main-nav">
+          <button className="nav-link" onClick={() => { setActiveView("providers"); setMobileMenu(false); }}>
+            <RadioTower size={18} strokeWidth={1.9} /><span>Integrations</span>
+          </button>
+          <button className="nav-link" onClick={() => { setActiveView("activity"); setMobileMenu(false); }}>
+            <BarChart3 size={18} strokeWidth={1.9} /><span>Reports & activity</span>
+          </button>
+          {user.role === "owner" && (
+            <button className={`nav-link ${activeView === "access" ? "active" : ""}`} onClick={() => { setActiveView("access"); setMobileMenu(false); }}>
+              <ShieldCheck size={18} strokeWidth={1.9} /><span>Access management</span>
+            </button>
+          )}
+        </nav>
+
+        <div className="sidebar-spacer" />
+
+        <div className="sidebar-callout">
+          <div className="callout-glow" />
+          <div className="callout-icon"><Sparkles size={17} /></div>
+          <strong>Prospecting, in focus.</strong>
+          <p>One clear view of companies, people and every discovery run.</p>
+          <button onClick={() => setActiveView("providers")}>Explore providers <ArrowUpRight size={14} /></button>
+        </div>
+
+        <div className="sidebar-profile">
+          <div className="profile-avatar">{initials(user.display_name)}</div>
+          <div className="profile-info">
+            <strong>{user.display_name}</strong>
+            <span>{user.role === "owner" ? "Founder" : user.role === "cofounder" ? "Co-founder" : "Member"}</span>
+          </div>
+          <button className="profile-menu" onClick={() => void logout()} aria-label="Sign out" title="Sign out"><LogOut size={17} /></button>
         </div>
       </aside>
 
       <section className="main-area">
-        <header className="topbar"><div className="breadcrumb">Workspace <span>/</span> <strong>Overview</strong></div><div className="topbar-actions"><div className={`connection-state ${health}`}><span className="status-dot" /> API {health === "online" ? "Connected" : health === "checking" ? "Checking" : "Offline"}</div><button className="icon-button" aria-label="Help"><CircleHelp size={18} /></button><button className="icon-button" aria-label="Notifications"><Bell size={18} /></button><div className="top-avatar">RA</div></div></header>
+        <header className="topbar">
+          <div className="topbar-left">
+            <button className="mobile-menu-button" onClick={() => setMobileMenu(true)} aria-label="Open menu"><Menu size={20} /></button>
+            <div className="breadcrumb"><span>Workspace</span><ChevronRight size={14} /><strong>{currentPage.title}</strong></div>
+          </div>
+
+          <div className="topbar-right">
+            <div className={`connection-pill ${health}`}>
+              <span className="connection-dot" />
+              {health === "online" ? "API connected" : health === "checking" ? "Connecting" : "API offline"}
+            </div>
+            <button className="top-icon-button" onClick={() => void refreshAll()} aria-label="Refresh data">
+              <RefreshCw size={17} className={refreshing ? "spin" : ""} />
+            </button>
+            <button className="top-icon-button" aria-label="Help"><CircleHelp size={18} /></button>
+            <button className="top-icon-button notification-button" aria-label="Notifications"><Bell size={18} /><i /></button>
+            <div className="top-avatar">{initials(user.display_name)}</div>
+          </div>
+        </header>
+
         <div className="page-content">
-          <div className="page-heading"><div><div className="eyebrow">INTELLIGENCE OVERVIEW</div><h1>Find your next best customer.</h1><p>Discover local businesses, build richer prospect profiles, and keep every campaign organized.</p></div><button className="button button-primary" onClick={() => setShowCreate(true)}><Plus size={17} /> New campaign</button></div>
+          {error && (
+            <div className="alert">
+              <XCircle size={17} />
+              <span>{error}</span>
+              <button onClick={() => setError("")} aria-label="Dismiss error"><X size={16} /></button>
+            </div>
+          )}
 
-          {error && <div className="alert"><XCircle size={17} /><span>{error}</span><button onClick={() => setError("")} aria-label="Dismiss"><XCircle size={15} /></button></div>}
-          {health === "offline" && <div className="connection-banner"><Database size={18} /><div><strong>Connect the local API to get started</strong><span>Start the backend at 127.0.0.1:8000, then refresh this page. Your CRM is not connected or modified.</span></div></div>}
+          {health === "offline" && (
+            <div className="offline-banner">
+              <Database size={19} />
+              <div><strong>Backend connection unavailable</strong><span>Start the RINGO API at 127.0.0.1:8000 and refresh the workspace.</span></div>
+            </div>
+          )}
 
-          <div className="stats-grid">
-            <StatCard label="Total prospects" value={summary.leads.toLocaleString()} detail="Across all campaigns" icon={Building2} />
-            <StatCard label="Qualified leads" value={summary.qualified.toLocaleString()} detail="Score 75 and above" icon={CheckCircle2} tone="blue" />
-            <StatCard label="Need review" value={summary.needs_review.toLocaleString()} detail="Worth a closer look" icon={Clock3} tone="amber" />
-            <StatCard label="With email" value={summary.with_email.toLocaleString()} detail="Public business emails found" icon={Mail} tone="blue" />
-            <StatCard label="With phone" value={summary.with_phone.toLocaleString()} detail="Public business numbers found" icon={Phone} tone="violet" />
-            <StatCard label="Campaigns" value={summary.campaigns.toLocaleString()} detail="Active workspaces" icon={Target} tone="violet" />
+          <div className="page-heading">
+            <div>
+              <div className="eyebrow"><span className="eyebrow-dot" /> RINGO WORKSPACE <span className="eyebrow-divider">/</span> {activeView.toUpperCase()}</div>
+              <h1>{currentPage.title}</h1>
+              <p>{currentPage.subtitle}</p>
+            </div>
+            <div className="heading-actions">
+              <button className="button button-secondary" onClick={() => void refreshAll()}><RefreshCw size={16} /> Refresh</button>
+              {activeView !== "access" && <button className="button button-primary" onClick={() => setShowCreate(true)}><Plus size={17} /> New campaign</button>}
+            </div>
           </div>
 
-          <div className="content-grid">
-            <section className="panel campaign-panel">
-              <div className="panel-header"><div><div className="panel-kicker">YOUR PIPELINE</div><h2>Campaigns</h2></div><button className="text-action" onClick={() => setShowCreate(true)}>Create new <ArrowUpRight size={14} /></button></div>
-              {campaigns.length === 0 ? <div className="empty-state"><div className="empty-icon"><Target size={22} /></div><strong>No campaigns yet</strong><span>Start with an industry and target location.</span><button className="button button-dark" onClick={() => setShowCreate(true)}><Plus size={15} /> Create first campaign</button></div> : <div className="campaign-list">{campaigns.map((campaign) => <button key={campaign.id} className={`campaign-item ${campaign.id === activeId ? "selected" : ""}`} onClick={() => setActiveId(campaign.id)}><div className="campaign-avatar">{campaign.name.slice(0, 1).toUpperCase()}</div><div className="campaign-info"><strong>{campaign.name}</strong><span>{campaign.industry} <i>·</i> {campaign.location}</span></div><span className="campaign-lead-count">{campaign.id === activeId ? leads.length : "—"}</span></button>)}</div>}
-            </section>
+          {activeView === "overview" && (
+            <>
+              <section className="welcome-banner">
+                <div className="welcome-copy">
+                  <Badge tone="welcome"><Sparkles size={12} /> PROSPECTING WORKSPACE</Badge>
+                  <h2>Better prospects.<br /><span>Better conversations.</span></h2>
+                  <p>Build your pipeline with company discovery and decision-maker intelligence, all in one place.</p>
+                  <div className="welcome-actions">
+                    <button className="button button-white" onClick={() => setShowCreate(true)}><Plus size={16} /> Create campaign</button>
+                    <button className="welcome-text-button" onClick={() => setActiveView("leads")}>Explore prospects <ArrowRight size={15} /></button>
+                  </div>
+                </div>
+                <div className="welcome-art" aria-hidden="true">
+                  <div className="art-orbit orbit-one" />
+                  <div className="art-orbit orbit-two" />
+                  <div className="art-ring ring-one" />
+                  <div className="art-ring ring-two" />
+                  <div className="art-core"><Network size={43} /></div>
+                  <div className="art-node node-one"><Building2 size={19} /></div>
+                  <div className="art-node node-two"><Users size={19} /></div>
+                  <div className="art-node node-three"><Target size={18} /></div>
+                  <div className="art-node node-four"><Zap size={18} /></div>
+                </div>
+                <div className="welcome-footer"><span><span className="live-pulse" /> YOUR WORKSPACE IS {health === "online" ? "CONNECTED" : "SYNCING"}</span><span>LOCAL ENVIRONMENT <ShieldCheck size={13} /></span></div>
+              </section>
 
-            <section className="panel activity-panel">
-              <div className="panel-header"><div><div className="panel-kicker">DISCOVERY ACTIVITY</div><h2>Latest runs</h2></div><Pill tone={activeJob ? "blue" : "neutral"}>{activeJob ? "In progress" : "Live updates"}</Pill></div>
-              {summary.recent_jobs.length === 0 ? <div className="activity-empty"><div className="activity-graphic"><Activity size={22} /></div><strong>Your activity will appear here</strong><span>Run a campaign to see provider results and discovery progress.</span></div> : <div className="activity-list">{summary.recent_jobs.slice(0, 5).map((job) => <div className="activity-item" key={job.id}><div className={`activity-status ${job.status}`}><Activity size={15} /></div><div className="activity-details"><strong>Discovery run #{job.id}</strong><span>{job.discovered_count} discovered · {job.inserted_count} new · {job.updated_count} updated</span></div><Pill tone={job.status === "completed" ? "green" : job.status === "failed" ? "red" : "blue"}>{job.status}</Pill></div>)}</div>}
-            </section>
-          </div>
+              <section className="metrics-grid">
+                <MetricCard label="Total prospects" value={summary.leads} detail="Companies in your database" icon={Building2} tone="blue" />
+                <MetricCard label="Qualified leads" value={summary.qualified} detail="Meeting your score threshold" icon={CheckCircle2} tone="green" />
+                <MetricCard label="Need review" value={summary.needs_review} detail="Ready for human review" icon={Clock3} tone="amber" />
+                <MetricCard label="Decision-makers" value={peopleCount} detail="People identified in this campaign" icon={Users} tone="violet" />
+              </section>
 
-          <section className="panel leads-panel">
-            <div className="panel-header leads-heading"><div><div className="panel-kicker">PROSPECT DATABASE</div><h2>{activeCampaign ? activeCampaign.name : "Lead directory"}</h2><p>{activeCampaign ? `${activeCampaign.industry} · ${activeCampaign.location}` : "Select a campaign to view discovered prospects."}</p></div><div className="lead-actions">
-              <div style={{ display: "flex", flexDirection: "column", gap: 4, minWidth: 220 }}>
-                <span style={{ fontSize: 11, fontWeight: 600 }}>SEARCH LOCATIONS (ONE PER LINE)</span>
-                <textarea
-                  aria-label="Search locations, one per line"
-                  rows={2}
-                  placeholder={activeCampaign ? `Default: ${activeCampaign.location}` : "Enter one city per line"}
-                  value={searchLocations}
-                  onChange={(event) => setSearchLocations(event.target.value)}
-                  style={{ width: 230, padding: 8, border: "1px solid #d1d5db", borderRadius: 7, font: "inherit", resize: "vertical" }}
-                />
+              <div className="overview-grid">
+                <section className="surface-panel discovery-panel">
+                  <div className="section-heading">
+                    <div><div className="section-kicker">QUICK ACTION</div><h2>Start a discovery run</h2><p>Choose a campaign and let RINGO find matching companies.</p></div>
+                    <div className="heading-icon blue"><Zap size={19} /></div>
+                  </div>
+
+                  <label className="field-label">SELECT CAMPAIGN</label>
+                  <div className="select-wrap">
+                    <Target size={17} />
+                    <select value={activeId ?? ""} onChange={(event) => setActiveId(event.target.value ? Number(event.target.value) : null)}>
+                      <option value="">Choose a campaign</option>
+                      {campaigns.map((campaign) => <option key={campaign.id} value={campaign.id}>{campaign.name}</option>)}
+                    </select>
+                    <ChevronDown size={15} />
+                  </div>
+
+                  <div className="discovery-fields">
+                    <label className="discovery-field">
+                      <span className="field-label">COMPANY LIMIT</span>
+                      <div className="input-with-icon">
+                        <Layers3 size={16} />
+                        <select
+                          value={customDiscoveryLimit ? "custom" : String(discoveryLimit)}
+                          onChange={(event) => {
+                            const selected = event.target.value;
+                            if (selected === "custom") {
+                              setCustomDiscoveryLimit(true);
+                            } else {
+                              setCustomDiscoveryLimit(false);
+                              setDiscoveryLimit(Number(selected));
+                            }
+                          }}
+                        >
+                          <option value={4}>4 companies</option>
+                          <option value={50}>50 companies</option>
+                          <option value={100}>100 companies</option>
+                          <option value={500}>500 companies</option>
+                          <option value={1000}>1,000 companies</option>
+                          <option value="custom">Custom amount</option>
+                        </select>
+                        <ChevronDown size={14} />
+                      </div>
+                      {customDiscoveryLimit && (
+                        <div className="input-with-icon custom-limit-input">
+                          <Layers3 size={16} />
+                          <input
+                            aria-label="Custom company limit"
+                            type="number"
+                            min={1}
+                            max={1000}
+                            step={1}
+                            value={discoveryLimit}
+                            onChange={(event) => setDiscoveryLimit(Number(event.target.value))}
+                            placeholder="Enter 1–1,000"
+                          />
+                        </div>
+                      )}
+                      <small className="builder-help">
+                        Maximum companies requested. Actual results depend on provider coverage and campaign filters.
+                      </small>
+                    </label>
+                    <label className="discovery-field">
+                      <span className="field-label">ADDITIONAL LOCATIONS</span>
+                      <div className="input-with-icon"><MapPin size={16} /><input value={searchLocations} onChange={(event) => setSearchLocations(event.target.value)} placeholder={activeCampaign?.location || "Optional locations"} /></div>
+                    </label>
+                  </div>
+
+                  <div className="discovery-foot">
+                    <span><ShieldCheck size={14} /> Uses configured providers and free search features.</span>
+                    <button className="button button-primary" disabled={!activeId || running || !!activeJob || health !== "online"} onClick={() => void runDiscovery()}>
+                      {running || activeJob ? <LoaderCircle size={16} className="spin" /> : <Zap size={16} />}
+                      {activeJob ? "Run in progress" : "Run discovery"}
+                    </button>
+                  </div>
+                  {activeJob && <div className="inline-progress"><span /> Discovery job #{activeJob.id} is running. Your workspace will refresh automatically.</div>}
+                </section>
+
+                <section className="surface-panel activity-panel">
+                  <div className="section-heading">
+                    <div><div className="section-kicker">RECENT ACTIVITY</div><h2>Latest discovery runs</h2><p>Your campaign activity, updated automatically.</p></div>
+                    <button className="round-action" onClick={() => setActiveView("activity")} aria-label="View all activity"><ArrowUpRight size={17} /></button>
+                  </div>
+                  {summary.recent_jobs.length === 0 ? (
+                    <div className="empty-activity"><div className="empty-visual"><Activity size={22} /></div><strong>No discovery runs yet</strong><span>Your latest activity will appear here.</span></div>
+                  ) : (
+                    <div className="compact-jobs">
+                      {summary.recent_jobs.slice(0, 4).map((job) => (
+                        <div className="compact-job" key={job.id}>
+                          <div className={`job-icon ${job.status}`}><Activity size={16} /></div>
+                          <div className="job-copy"><strong>Discovery run #{job.id}</strong><span>{job.discovered_count} companies Â· {formatDate(job.created_at)}</span></div>
+                          <Badge tone={statusTone(job.status)}>{job.status}</Badge>
+                        </div>
+                      ))}
+                    </div>
+                  )}
+                  <button className="panel-bottom-link" onClick={() => setActiveView("activity")}>View all activity <ArrowRight size={14} /></button>
+                </section>
               </div>
-              <button className="button button-quiet" disabled={!activeId || leads.length === 0} onClick={() => window.open(`${API}/api/campaigns/${activeId}/export.csv`, "_blank")}><ArrowDownToLine size={16} /> Export CSV</button><button className="button button-primary" disabled={!activeId || running || !!activeJob} onClick={() => void runDiscovery()}>{running || activeJob ? <LoaderCircle size={16} className="spin" /> : <Zap size={16} />} {activeJob ? "Discovering…" : "Run discovery"}</button></div></div>
-            <div className="table-toolbar"><div className="search-box"><Search size={16} /><input placeholder="Search companies, city or industry" value={search} onChange={(event) => setSearch(event.target.value)} /></div><div className="toolbar-filters"><div className="filter-select"><Filter size={15} /><select value={statusFilter} onChange={(event) => setStatusFilter(event.target.value)}><option value="all">All statuses</option><option value="qualified">Qualified</option><option value="needs_review">Needs review</option><option value="company_only">Company only</option></select></div><span className="row-count">{filteredLeads.length} prospects</span></div></div>
-            <div className="table-wrap"><table><thead><tr><th>COMPANY</th><th>LOCATION</th><th>CONTACT DETAILS</th><th>SOURCE</th><th>SCORE</th><th>STATUS</th></tr></thead><tbody>{filteredLeads.length === 0 ? <tr><td colSpan={6}><div className="table-empty"><div className="table-empty-icon"><Globe2 size={20} /></div><strong>{activeCampaign ? "No prospects found yet" : "Choose a campaign"}</strong><span>{activeCampaign ? "Run discovery to start finding businesses that match this campaign." : "Create or select a campaign to review its prospects."}</span></div></td></tr> : filteredLeads.map((lead) => <tr key={lead.id}><td><div className="company-cell"><div className="company-avatar">{lead.company_name.slice(0, 1).toUpperCase()}</div><div><strong>{lead.company_name}</strong><span>{lead.website ? <a href={lead.website.startsWith("http") ? lead.website : `https://${lead.website}`} target="_blank" rel="noreferrer">{lead.website.replace(/^https?:\/\//, "").replace(/^www\./, "")}</a> : "Website not found"}</span></div></div></td><td><div className="location-cell"><MapPin size={14} /><span>{[lead.city, lead.region, lead.country].filter(Boolean).join(", ") || lead.address || "—"}</span></div></td><td><div className="contact-cell">{lead.emails[0] ? <span>{lead.emails[0]}</span> : <span className="missing">No email</span>}{lead.phones[0] ? <span>{lead.phones[0]}</span> : <span className="missing">No phone</span>}</div></td><td><span className="source-label">{lead.source_names[0] || "—"}</span></td><td><div className="score-cell"><div className="score-track"><span style={{ width: `${lead.score}%` }} /></div><strong>{lead.score}</strong></div></td><td><Pill tone={lead.status === "qualified" ? "green" : lead.status === "needs_review" ? "amber" : "neutral"}>{lead.status.replaceAll("_", " ")}</Pill></td></tr>)}</tbody></table></div>
-            <div className="table-footer"><span>Lead qualification is explainable and based only on available evidence.</span><span><ShieldCheck size={14} /> RINGO SCRAPER · LOCAL WORKSPACE</span></div>
-          </section>
-          <footer className="page-footer"><span>RINGO SCRAPER <b>v0.1.0</b></span><span>Independent application · RINGO CRM remains untouched</span></footer>
+
+              <div className="bottom-grid">
+                <section className="surface-panel campaign-overview">
+                  <div className="section-heading">
+                    <div><div className="section-kicker">YOUR PIPELINE</div><h2>Recent campaigns</h2><p>Choose a campaign to explore its prospect records.</p></div>
+                    <button className="text-link" onClick={() => setActiveView("campaigns")}>All campaigns <ArrowUpRight size={15} /></button>
+                  </div>
+                  {campaigns.length === 0 ? (
+                    <div className="empty-activity"><div className="empty-visual"><Target size={22} /></div><strong>No campaigns created</strong><span>Create a campaign to get started.</span></div>
+                  ) : (
+                    <div className="campaign-rows">
+                      {campaigns.slice(0, 5).map((campaign) => (
+                        <button className={`campaign-row ${activeId === campaign.id ? "selected" : ""}`} key={campaign.id} onClick={() => { setActiveId(campaign.id); setActiveView("leads"); }}>
+                          <div className="campaign-initial">{initials(campaign.name)}</div>
+                          <div className="campaign-row-copy"><strong>{campaign.name}</strong><span>{campaign.industry} <i>Â·</i> {campaign.location}</span></div>
+                          <Badge tone={campaign.status === "active" ? "green" : "neutral"}>{campaign.status}</Badge>
+                          <ChevronRight size={16} className="row-chevron" />
+                        </button>
+                      ))}
+                    </div>
+                  )}
+                </section>
+
+                <section className="surface-panel health-panel">
+                  <div className="section-heading">
+                    <div><div className="section-kicker">SYSTEM STATUS</div><h2>Data infrastructure</h2><p>Connected sources powering your workspace.</p></div>
+                    <button className="round-action" onClick={() => setActiveView("providers")} aria-label="View providers"><ArrowUpRight size={17} /></button>
+                  </div>
+                  <div className="health-summary"><div className="health-number">{providers.filter((provider) => provider.configured).length}<span> / {providers.length}</span></div><span>Providers configured</span></div>
+                  <div className="provider-mini-list">
+                    {providers.slice(0, 4).map((provider) => (
+                      <div className="provider-mini" key={provider.name}>
+                        <span className={`provider-dot ${provider.configured ? "on" : ""}`} />
+                        <span>{provider.name}</span>
+                        <strong>{provider.configured ? "Ready" : "Not configured"}</strong>
+                      </div>
+                    ))}
+                  </div>
+                </section>
+              </div>
+            </>
+          )}
+
+          {activeView === "campaigns" && (
+            <section className="view-section">
+              <div className="view-toolbar">
+                <div><span className="result-caption">{campaigns.length} CAMPAIGNS IN WORKSPACE</span><h2>All campaigns</h2></div>
+                <button className="button button-primary" onClick={() => setShowCreate(true)}><Plus size={16} /> Create campaign</button>
+              </div>
+              {campaigns.length === 0 ? (
+                <div className="large-empty"><div className="empty-visual"><Target size={25} /></div><h3>Your pipeline starts here</h3><p>Create your first campaign to begin finding companies.</p><button className="button button-primary" onClick={() => setShowCreate(true)}><Plus size={16} /> New campaign</button></div>
+              ) : (
+                <div className="campaign-card-grid">
+                  {campaigns.map((campaign) => {
+                    return (
+                      <article className={`campaign-card ${activeId === campaign.id ? "current" : ""}`} key={campaign.id}>
+                        <div className="campaign-card-top"><div className="campaign-card-icon"><Building2 size={21} /></div><Badge tone={campaign.status === "active" ? "green" : "neutral"}>{campaign.status}</Badge></div>
+                        <h3>{campaign.name}</h3>
+                        <p>{campaign.description || "Company discovery and prospect intelligence campaign."}</p>
+                        <div className="campaign-card-meta"><span><BriefcaseBusiness size={14} /> {campaign.industry}</span><span><MapPin size={14} /> {campaign.location}</span></div>
+                        <div className="campaign-card-bottom"><span>{campaign.id === activeId ? leads.length : "â€”"} prospects in selected view</span><button onClick={() => { setActiveId(campaign.id); setActiveView("leads"); }}>Open campaign <ArrowRight size={14} /></button></div>
+                      </article>
+                    );
+                  })}
+                </div>
+              )}
+            </section>
+          )}
+
+          {activeView === "leads" && (
+            <section className="surface-panel leads-surface">
+              <div className="leads-titlebar">
+                <div><div className="section-kicker">COMPANY & CONTACT INTELLIGENCE</div><h2>{activeCampaign?.name || "Prospect directory"}</h2><p>{activeCampaign ? `${activeCampaign.industry} Â· ${activeCampaign.location}` : "Select a campaign to see prospects."}</p></div>
+                <div className="leads-title-actions">
+                  <button className="button button-secondary" disabled={!activeId || leads.length === 0 || exporting} onClick={() => void exportLeads()}>{exporting ? <LoaderCircle size={16} className="spin" /> : <ArrowDownToLine size={16} />} {exporting ? "Exporting" : "Export CSV"}</button>
+                  <button className="button button-primary" disabled={!activeId || running || !!activeJob || health !== "online"} onClick={() => void runDiscovery()}>{running || activeJob ? <LoaderCircle size={16} className="spin" /> : <Zap size={16} />}{activeJob ? "Running" : "Discover leads"}</button>
+                </div>
+              </div>
+
+              <div className="lead-summary-strip">
+                <div><span>COMPANIES</span><strong>{leads.length}</strong></div>
+                <div><span>DECISION-MAKERS</span><strong>{peopleCount}</strong></div>
+                <div><span>QUALIFIED</span><strong>{leads.filter((lead) => lead.status === "qualified").length}</strong></div>
+                <div><span>WITH EMAIL</span><strong>{leads.filter((lead) => lead.emails?.length > 0).length}</strong></div>
+              </div>
+
+              <div className="table-toolbar">
+                <div className="search-box"><Search size={16} /><input placeholder="Search companies, people or job titles..." value={search} onChange={(event) => setSearch(event.target.value)} /></div>
+                <div className="toolbar-controls">
+                  <div className="filter-box"><SlidersHorizontal size={15} /><select value={statusFilter} onChange={(event) => setStatusFilter(event.target.value)}><option value="active">Active prospects</option><option value="all">All statuses</option><option value="qualified">Qualified</option><option value="needs_review">Needs review</option><option value="company_only">Company only</option></select><ChevronDown size={14} /></div>
+                  <span className="result-count">{filteredLeads.length} results</span>
+                </div>
+              </div>
+
+              <div className="table-wrap">
+                <table className="lead-table">
+                  <thead><tr><th>COMPANY</th><th>LOCATION</th><th>DECISION-MAKERS</th><th>CONTACT INFO</th><th>SCORE</th><th>STATUS</th></tr></thead>
+                  <tbody>
+                    {filteredLeads.length === 0 ? (
+                      <tr><td colSpan={6}><div className="large-empty table-empty"><div className="empty-visual"><Globe2 size={23} /></div><h3>No prospects found</h3><p>{activeCampaign ? "Run discovery to find companies matching this campaign." : "Select or create a campaign to begin."}</p></div></td></tr>
+                    ) : filteredLeads.map((lead) => (
+                      <FragmentLead
+                        key={lead.id}
+                        lead={lead}
+                        expanded={selectedLead === lead.id}
+                        onToggle={() => setSelectedLead((current) => current === lead.id ? null : lead.id)}
+                      />
+                    ))}
+                  </tbody>
+                </table>
+              </div>
+              <div className="table-footer"><span>Prospect information is sourced from configured providers and public company pages.</span><span><ShieldCheck size={14} /> RINGO WORKSPACE</span></div>
+            </section>
+          )}
+
+          {activeView === "activity" && (
+            <section className="surface-panel activity-page">
+              <div className="view-toolbar">
+                <div><span className="result-caption">JOB HISTORY</span><h2>Discovery runs</h2><p>Review provider results and enrichment details for your campaigns.</p></div>
+                <Badge tone="blue">{jobs.length} runs in selected campaign</Badge>
+              </div>
+              {!activeCampaign ? (
+                <div className="large-empty"><h3>Select a campaign</h3><p>Choose a campaign to view its discovery history.</p></div>
+              ) : jobs.length === 0 ? (
+                <div className="large-empty"><div className="empty-visual"><Activity size={23} /></div><h3>No runs yet</h3><p>Your campaign discovery activity will show up here.</p></div>
+              ) : (
+                <div className="job-history">
+                  {jobs.map((job) => (
+                    <article className="history-card" key={job.id}>
+                      <div className="history-head">
+                        <div className={`history-icon ${job.status}`}><Activity size={18} /></div>
+                        <div className="history-title"><strong>Discovery run #{job.id}</strong><span><CalendarDays size={13} /> {formatDate(job.created_at)}</span></div>
+                        <Badge tone={statusTone(job.status)}>{job.status}</Badge>
+                      </div>
+                      <div className="history-stats">
+                        <div><span>Discovered</span><strong>{job.discovered_count}</strong></div>
+                        <div><span>New</span><strong>{job.inserted_count}</strong></div>
+                        <div><span>Updated</span><strong>{job.updated_count}</strong></div>
+                        <div><span>Requested</span><strong>{job.requested_limit ?? "â€”"}</strong></div>
+                      </div>
+                      {job.providers_used?.length > 0 && <div className="history-providers"><span>COMPANY SOURCES</span>{job.providers_used.map((provider) => <Badge key={provider}>{provider}</Badge>)}</div>}
+                      {job.provider_logs?.length > 0 && (
+                        <div className="provider-log-list">
+                          {job.provider_logs.map((log, index) => (
+                            <div className="provider-log" key={`${job.id}-${log.provider}-${index}`}>
+                              <span className={`log-dot ${statusTone(log.status)}`} />
+                              <strong>{log.provider}</strong>
+                              <Badge tone={statusTone(log.status)}>{log.status}</Badge>
+                              <span className="log-description">{log.people_found !== undefined ? `${log.people_found} people found` : log.found !== undefined ? `${log.found} companies found` : log.enriched !== undefined ? `${log.enriched} websites enriched` : log.message || "Provider completed"}</span>
+                            </div>
+                          ))}
+                        </div>
+                      )}
+                      {job.error_message && <div className="job-error"><XCircle size={14} /> {job.error_message}</div>}
+                    </article>
+                  ))}
+                </div>
+              )}
+            </section>
+          )}
+
+          {activeView === "providers" && (
+            <section className="view-section">
+              <div className="providers-intro"><div><div className="section-kicker">CONNECTED SERVICES</div><h2>Powering your prospect intelligence</h2><p>RINGO combines company discovery, public website enrichment and professional contact search.</p></div><div className="providers-counter"><Network size={20} /><strong>{providers.filter((provider) => provider.configured).length}/{providers.length}</strong><span>Configured</span></div></div>
+              <div className="provider-card-grid">
+                {providers.map((provider, index) => {
+                  const descriptions: Record<string, string> = {
+                    "Geoapify": "Company discovery using geographic and business-place data.",
+                    "Foursquare Places": "Business and place discovery using the Foursquare Places API.",
+                    "GetProspect People Search": "Professional decision-maker search with company matching and LinkedIn profile URLs.",
+                    "OpenStreetMap / Overpass": "Open geographic business discovery using public mapping data.",
+                  };
+                  const Icon = provider.name.includes("GetProspect") ? Users : provider.name.includes("Geoapify") ? Globe2 : provider.name.includes("Foursquare") ? Building2 : Database;
+                  return (
+                    <article className="provider-card" key={provider.name}>
+                      <div className="provider-card-head"><div className={`provider-logo provider-${index}`}><Icon size={22} /></div><Badge tone={provider.configured ? "green" : "neutral"}>{provider.configured ? "Connected" : "Not configured"}</Badge></div>
+                      <h3>{provider.name}</h3>
+                      <p>{descriptions[provider.name] || "Connected data provider for the RINGO discovery workflow."}</p>
+                      <div className="provider-card-bottom"><span><span className={`provider-dot ${provider.configured ? "on" : ""}`} />{provider.configured ? "Ready to use" : "Credential required"}</span>{provider.name.includes("GetProspect") && <Badge tone="blue">People search</Badge>}</div>
+                    </article>
+                  );
+                })}
+              </div>
+              <div className="provider-notice"><ShieldCheck size={18} /><div><strong>Credential safety</strong><p>Provider credentials are kept in the backend environment. RINGO&apos;s frontend does not receive API keys. GetProspect is configured for search only; paid email and phone enrichment are not enabled by this integration.</p></div></div>
+            </section>
+          )}
+
+          {activeView === "access" && user.role === "owner" && <AccessManagement />}
+
+          <footer className="page-footer"><span><strong>RINGO</strong> SCRAPER <i>v0.1.0</i></span><span>Independent workspace <b>Â·</b> RINGO CRM remains untouched</span></footer>
         </div>
       </section>
 
-      {showCreate && <div className="modal-backdrop" onMouseDown={(event) => { if (event.target === event.currentTarget) setShowCreate(false); }}><form className="modal-card" onSubmit={createCampaign}><div className="modal-heading"><div><div className="panel-kicker">NEW WORKSPACE</div><h2>Create campaign</h2><p>Define the businesses you want to discover.</p></div><button type="button" className="icon-button" onClick={() => setShowCreate(false)} aria-label="Close"><XCircle size={19} /></button></div><label>Campaign name<input required minLength={2} placeholder="e.g. Houston HVAC" value={campaignForm.name} onChange={(e) => setCampaignForm({ ...campaignForm, name: e.target.value })} /></label><div className="form-row"><label>Industry<select value={campaignForm.industry} onChange={(e) => setCampaignForm({ ...campaignForm, industry: e.target.value })}><option>HVAC</option><option>Plumbing</option><option>Roofing</option><option>Electrical</option><option>Landscaping</option><option>IT Services</option><option>Construction</option><option>Other</option></select></label><label>Target location<input required placeholder="City, state, country" value={campaignForm.location} onChange={(e) => setCampaignForm({ ...campaignForm, location: e.target.value })} /></label></div><label>Description <span className="optional">OPTIONAL</span><textarea rows={3} placeholder="Ideal company profile, service area or notes…" value={campaignForm.description} onChange={(e) => setCampaignForm({ ...campaignForm, description: e.target.value })} /></label><div className="modal-note"><MapPin size={15} /><span>Discovery uses configured data providers. Results and field coverage vary by provider and location.</span></div><div className="modal-actions"><button type="button" className="button button-quiet" onClick={() => setShowCreate(false)}>Cancel</button><button type="submit" className="button button-primary" disabled={saving || health !== "online"}>{saving ? <LoaderCircle size={16} className="spin" /> : <Plus size={16} />} Create campaign</button></div></form></div>}
+      {showCreate && (
+        <div
+          className="modal-backdrop"
+          onMouseDown={(event) => {
+            if (event.target === event.currentTarget) setShowCreate(false);
+          }}
+        >
+          <form
+            className="modal-card modal-card-wide"
+            onSubmit={createCampaign}
+          >
+            <div className="modal-heading">
+              <div>
+                <div className="section-kicker">ADVANCED PROSPECTING</div>
+                <h2>Create a campaign</h2>
+                <p>Define exactly which companies and decision-makers RINGO should find.</p>
+              </div>
+              <button
+                type="button"
+                className="modal-close"
+                onClick={() => setShowCreate(false)}
+                aria-label="Close"
+              >
+                <X size={19} />
+              </button>
+            </div>
+
+            <div className="campaign-builder-grid">
+              <section className="builder-section">
+                <div className="builder-section-heading">
+                  <span className="builder-step">01</span>
+                  <div>
+                    <h3>Campaign information</h3>
+                    <p>Give your prospecting campaign a name and purpose.</p>
+                  </div>
+                </div>
+
+                <label className="form-label">
+                  Campaign name
+                  <input
+                    required
+                    minLength={2}
+                    placeholder="e.g. Texas Healthcare Prospects"
+                    value={campaignForm.name}
+                    onChange={(event) => setCampaignForm({
+                      ...campaignForm,
+                      name: event.target.value,
+                    })}
+                  />
+                </label>
+
+                <div className="builder-field-grid">
+                  <label className="form-label">
+                    Primary industry
+                    <select
+                      value={campaignForm.industry}
+                      onChange={(event) => setCampaignForm({
+                        ...campaignForm,
+                        industry: event.target.value,
+                      })}
+                    >
+                      <option>Information Technology</option>
+                      <option>Software</option>
+                      <option>IT Services</option>
+                      <option>Healthcare</option>
+                      <option>Financial Services</option>
+                      <option>FinTech</option>
+                      <option>Real Estate</option>
+                      <option>E-commerce</option>
+                      <option>Manufacturing</option>
+                      <option>Construction</option>
+                      <option>Logistics</option>
+                      <option>HVAC</option>
+                      <option>Plumbing</option>
+                      <option>Roofing</option>
+                      <option>Electrical</option>
+                      <option>Other</option>
+                    </select>
+                  </label>
+
+                  <label className="form-label">
+                    Country
+                    <input
+                      required
+                      placeholder="United States"
+                      value={campaignForm.country}
+                      onChange={(event) => setCampaignForm({
+                        ...campaignForm,
+                        country: event.target.value,
+                        location: event.target.value,
+                      })}
+                    />
+                  </label>
+                </div>
+
+                <label className="form-label">
+                  Campaign description
+                  <span className="optional-label">OPTIONAL</span>
+                  <textarea
+                    rows={3}
+                    placeholder="Describe your ideal customer profile, services or target market..."
+                    value={campaignForm.description}
+                    onChange={(event) => setCampaignForm({
+                      ...campaignForm,
+                      description: event.target.value,
+                    })}
+                  />
+                </label>
+              </section>
+
+              <section className="builder-section">
+                <div className="builder-section-heading">
+                  <span className="builder-step">02</span>
+                  <div>
+                    <h3>Geographic targeting</h3>
+                    <p>Search specific US states, cities and postal codes.</p>
+                  </div>
+                </div>
+
+                <label className="form-label">
+                  States
+                  <textarea
+                    rows={3}
+                    placeholder={"Texas\nCalifornia\nFlorida"}
+                    value={campaignForm.states}
+                    onChange={(event) => setCampaignForm({
+                      ...campaignForm,
+                      states: event.target.value,
+                    })}
+                  />
+                  <span className="builder-help">Enter one state per line. Multiple states are supported.</span>
+                </label>
+
+                <label className="form-label">
+                  Cities
+                  <textarea
+                    rows={3}
+                    placeholder={"Austin\nDallas\nHouston"}
+                    value={campaignForm.cities}
+                    onChange={(event) => setCampaignForm({
+                      ...campaignForm,
+                      cities: event.target.value,
+                    })}
+                  />
+                  <span className="builder-help">
+                    One city per line. With multiple states, include the state:
+                    Austin, Texas.
+                  </span>
+                </label>
+
+                <label className="form-label">
+                  ZIP / postal codes
+                  <textarea
+                    rows={2}
+                    placeholder={"78701\n75201\n77002"}
+                    value={campaignForm.zip_codes}
+                    onChange={(event) => setCampaignForm({
+                      ...campaignForm,
+                      zip_codes: event.target.value,
+                    })}
+                  />
+                  <span className="builder-help">
+                    When targeting multiple states, include the state beside each ZIP code.
+                  </span>
+                </label>
+              </section>
+
+              <section className="builder-section">
+                <div className="builder-section-heading">
+                  <span className="builder-step">03</span>
+                  <div>
+                    <h3>Industry and keyword targeting</h3>
+                    <p>Expand your search beyond a single industry.</p>
+                  </div>
+                </div>
+
+                <label className="form-label">
+                  Target industries
+                  <textarea
+                    rows={3}
+                    placeholder={"Healthcare\nFinTech\nReal Estate"}
+                    value={campaignForm.industries}
+                    onChange={(event) => setCampaignForm({
+                      ...campaignForm,
+                      industries: event.target.value,
+                    })}
+                  />
+                  <span className="builder-help">
+                    One industry per line. Leave blank to use the primary industry.
+                  </span>
+                </label>
+
+                <label className="form-label">
+                  Sub-industries
+                  <textarea
+                    rows={2}
+                    placeholder={"Medical Software\nHealthcare Technology"}
+                    value={campaignForm.sub_industries}
+                    onChange={(event) => setCampaignForm({
+                      ...campaignForm,
+                      sub_industries: event.target.value,
+                    })}
+                  />
+                </label>
+
+                <label className="form-label">
+                  Include prospect keywords (optional)
+                  <textarea
+                    rows={2}
+                    placeholder={"SaaS\nCustom software\nAutomation"}
+                    value={campaignForm.keywords}
+                    onChange={(event) => setCampaignForm({
+                      ...campaignForm,
+                      keywords: event.target.value,
+                    })}
+                  />
+                  <span className="builder-help">
+                    Optional strict filter: at least one term must appear in the company&apos;s name, website, industry, or description. Use terms describing the prospect, not your product or offer. Leave blank when industry targeting is enough.
+                  </span>
+                </label>
+
+                <label className="form-label">
+                  Exclude prospect keywords (optional)
+                  <textarea
+                    rows={2}
+                    placeholder={"Recruitment\nWeb hosting"}
+                    value={campaignForm.excluded_keywords}
+                    onChange={(event) => setCampaignForm({
+                      ...campaignForm,
+                      excluded_keywords: event.target.value,
+                    })}
+                  />
+                  <span className="builder-help">
+                    Any excluded term found in the company&apos;s name, website, industry, or description removes that company.
+                  </span>
+                </label>
+              </section>
+
+              <section className="builder-section">
+                <div className="builder-section-heading">
+                  <span className="builder-step">04</span>
+                  <div>
+                    <h3>Company qualification</h3>
+                    <p>Control the minimum information required for a prospect.</p>
+                  </div>
+                </div>
+
+                <label className="builder-checkbox">
+                  <input
+                    type="checkbox"
+                    checked={campaignForm.require_website}
+                    onChange={(event) => setCampaignForm({
+                      ...campaignForm,
+                      require_website: event.target.checked,
+                    })}
+                  />
+                  <span>
+                    <strong>Require a company website</strong>
+                    <small>Exclude discovered companies without a website URL.</small>
+                  </span>
+                </label>
+
+                <div className="builder-info">
+                  This checks for a website URL. It does not yet independently verify
+                  that the domain is the company&apos;s official website.
+                </div>
+
+                <div className="builder-info builder-info-muted">
+                  Employee count, company type and geographic radius are not active
+                  filters yet because the current discovery sources do not reliably
+                  supply the data needed to enforce them.
+                </div>
+              </section>
+
+              <section className="builder-section builder-section-full">
+                <div className="builder-section-heading">
+                  <span className="builder-step">05</span>
+                  <div>
+                    <h3>Decision-maker targeting</h3>
+                    <p>Choose which people RINGO should find inside each company.</p>
+                  </div>
+                </div>
+
+                <div className="builder-field-grid">
+                  <label className="form-label">
+                    Departments
+                    <textarea
+                      rows={4}
+                      placeholder={"Executive\nSales\nTechnology\nEngineering"}
+                      value={campaignForm.decision_maker_departments}
+                      onChange={(event) => setCampaignForm({
+                        ...campaignForm,
+                        decision_maker_departments: event.target.value,
+                      })}
+                    />
+                    <span className="builder-help">
+                      Supported: executive, sales, business development, technology,
+                      engineering, marketing, operations, finance and product.
+                    </span>
+                  </label>
+
+                  <label className="form-label">
+                    Specific job titles
+                    <textarea
+                      rows={4}
+                      placeholder={"CEO\nFounder\nCTO\nIT Director\nVP of Engineering"}
+                      value={campaignForm.decision_maker_titles}
+                      onChange={(event) => setCampaignForm({
+                        ...campaignForm,
+                        decision_maker_titles: event.target.value,
+                      })}
+                    />
+                    <span className="builder-help">
+                      One title per line. Custom titles are combined with selected departments.
+                    </span>
+                  </label>
+                </div>
+
+                <label className="form-label builder-contact-limit">
+                  Maximum decision-makers per company
+                  <select
+                    value={campaignForm.max_decision_makers_per_company}
+                    onChange={(event) => setCampaignForm({
+                      ...campaignForm,
+                      max_decision_makers_per_company: event.target.value,
+                    })}
+                  >
+                    <option value="1">1 person</option>
+                    <option value="2">2 people</option>
+                    <option value="3">3 people</option>
+                    <option value="5">5 people</option>
+                    <option value="10">10 people</option>
+                  </select>
+                </label>
+
+                <div className="builder-info">
+                  Decision-maker searches use GetProspect People Search. Results
+                  depend on available profiles and the provider&apos;s search coverage.
+                  Paid email and phone enrichment are not enabled.
+                </div>
+              </section>
+            </div>
+
+            <div className="modal-note">
+              <ShieldCheck size={16} />
+              <span>
+                RINGO saves these targeting settings with the campaign and uses
+                supported filters during discovery. One search run supports up to
+                100 location/industry combinations.
+              </span>
+            </div>
+
+            <div className="modal-actions">
+              <button
+                type="button"
+                className="button button-secondary"
+                onClick={() => setShowCreate(false)}
+              >
+                Cancel
+              </button>
+              <button
+                type="submit"
+                className="button button-primary"
+                disabled={saving || health !== "online"}
+              >
+                {saving
+                  ? <LoaderCircle size={16} className="spin" />
+                  : <Plus size={16} />}
+                Create campaign
+              </button>
+            </div>
+          </form>
+        </div>
+      )}
     </main>
+  );
+}
+
+export default function DashboardPage() {
+  return (
+    <RingoAuthGate>
+      <DashboardWorkspace />
+    </RingoAuthGate>
+  );
+}
+
+function FragmentLead({
+  lead,
+  expanded,
+  onToggle,
+}: {
+  lead: Lead;
+  expanded: boolean;
+  onToggle: () => void;
+}) {
+  const people = lead.decision_makers || [];
+  const website = lead.website
+    ? (lead.website.startsWith("http") ? lead.website : `https://${lead.website}`)
+    : null;
+
+  return (
+    <>
+      <tr className={`lead-row ${expanded ? "expanded" : ""}`}>
+        <td>
+          <div className="company-cell">
+            <div className="company-avatar">{initials(lead.company_name)}</div>
+            <div className="company-copy">
+              <button onClick={onToggle} className="company-name-button">{lead.company_name}<ChevronRight size={13} /></button>
+              {website ? <a href={website} target="_blank" rel="noreferrer">{website.replace(/^https?:\/\//, "").replace(/^www\./, "")} <ExternalLink size={11} /></a> : <span>Website not found</span>}
+            </div>
+          </div>
+        </td>
+        <td><div className="location-cell"><MapPin size={14} /><span>{[lead.city, lead.region, lead.country].filter(Boolean).join(", ") || lead.address || "â€”"}</span></div></td>
+        <td><button className="people-count-button" onClick={onToggle}><Users size={15} /><strong>{people.length}</strong><span>{people.length === 1 ? "person" : "people"}</span><ChevronDown size={13} /></button></td>
+        <td><div className="contact-cell">{lead.emails?.[0] ? <span><Mail size={12} />{lead.emails[0]}</span> : <span className="missing">No email</span>}{lead.phones?.[0] ? <span><Phone size={12} />{lead.phones[0]}</span> : <span className="missing">No phone</span>}</div></td>
+        <td><div className="score-cell"><div className="score-track"><span style={{ width: `${Math.max(0, Math.min(100, lead.score))}%` }} /></div><strong>{lead.score}</strong></div></td>
+        <td><Badge tone={statusTone(lead.status)}>{lead.status.replaceAll("_", " ")}</Badge></td>
+      </tr>
+      {expanded && (
+        <tr className="detail-row"><td colSpan={6}>
+          <div className="lead-detail">
+            <div className="detail-heading"><div><span className="section-kicker">CONTACT INTELLIGENCE</span><h3>Decision-makers at {lead.company_name}</h3></div><Badge tone={people.length ? "green" : "neutral"}>{people.length} identified</Badge></div>
+            {people.length === 0 ? <div className="no-people">No decision-makers have been identified for this company yet.</div> : (
+              <div className="people-grid">
+                {people.map((person, index) => (
+                  <div className="person-card" key={`${person.name}-${index}`}>
+                    <div className="person-avatar">{initials(person.name || "Unknown")}</div>
+                    <div className="person-info"><strong>{person.name || "Unknown contact"}</strong><span>{person.title || "Title not available"}</span><small>{person.location || person.source_name || "Source available"}</small></div>
+                    {person.linkedin_url ? <a className="linkedin-link" href={person.linkedin_url} target="_blank" rel="noreferrer">LinkedIn <ExternalLink size={12} /></a> : <span className="linkedin-missing">No profile URL</span>}
+                  </div>
+                ))}
+              </div>
+            )}
+            <div className="detail-sources"><span>SOURCES</span>{(lead.source_names || []).map((source) => <Badge key={source}>{source}</Badge>)}</div>
+          </div>
+        </td></tr>
+      )}
+    </>
   );
 }

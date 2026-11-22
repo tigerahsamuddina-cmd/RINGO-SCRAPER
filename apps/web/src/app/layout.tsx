@@ -3,7 +3,12 @@ import "./globals.css";
 
 export const metadata: Metadata = {
   title: "RINGO SCRAPER | Lead Intelligence",
-  description: "Discover, enrich, and qualify business prospects for RINGO Agency.",
+  description: "Discover, enrich, and qualify business prospects in the private RINGO workspace.",
+  icons: {
+    icon: "/ringo-logo.png",
+    shortcut: "/ringo-logo.png",
+    apple: "/ringo-logo.png",
+  },
 };
 
 export default function RootLayout({ children }: Readonly<{ children: React.ReactNode }>) {

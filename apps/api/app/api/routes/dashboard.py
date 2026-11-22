@@ -6,8 +6,13 @@ from sqlalchemy.orm import Session
 from app.db.session import get_db
 from app.models import Campaign, DiscoveryJob, Lead
 from app.schemas.entities import DashboardSummary, JobRead
+from app.services.auth import get_current_user
 
-router = APIRouter(prefix="/dashboard", tags=["dashboard"])
+router = APIRouter(
+    prefix="/dashboard",
+    tags=["dashboard"],
+    dependencies=[Depends(get_current_user)],
+)
 
 
 @router.get("/summary", response_model=DashboardSummary)

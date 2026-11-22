@@ -13,17 +13,26 @@ class Settings(BaseSettings):
 
     geoapify_api_key: str = ""
     foursquare_api_key: str = ""
+    getprospect_api_key: str = ""
+    getprospect_cache_ttl_days: int = 30
 
     osm_user_agent: str = "RINGO-SCRAPER/0.1 (local business discovery; configure contact email)"
     nominatim_url: str = "https://nominatim.openstreetmap.org/search"
     overpass_url: str = "https://overpass-api.de/api/interpreter"
     provider_timeout_seconds: float = 25.0
+    overpass_request_timeout_seconds: float = 35.0
     provider_min_interval_seconds: float = 1.1
     website_enrichment_enabled: bool = True
     website_enrichment_max_leads: int = 12
     website_enrichment_timeout_seconds: float = 8.0
+    website_enrichment_user_agent: str = "Mozilla/5.0 (compatible; RINGO-SCRAPER/1.0)"
+    website_enrichment_cache_ttl_days: int = 30
     discovery_default_limit: int = 50
-    discovery_max_limit: int = 200
+    discovery_max_limit: int = 1000
+    auth_session_ttl_days: int = 7
+    auth_cookie_secure: bool = False
+    auth_session_cookie_name: str = "ringo_session"
+    auth_csrf_cookie_name: str = "ringo_csrf"
 
     model_config = SettingsConfigDict(env_file=".env", env_file_encoding="utf-8", extra="ignore")
 

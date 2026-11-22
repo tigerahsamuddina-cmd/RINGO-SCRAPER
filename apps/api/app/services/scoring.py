@@ -3,6 +3,10 @@ from __future__ import annotations
 import re
 from urllib.parse import urlsplit
 
+from app.services.enrichment import filter_business_emails
+from app.services.normalization import has_valid_phone
+from app.services.decision_makers import relevant_decision_makers
+
 
 IT_SERVICE_TERMS = (
     "managed it",
@@ -36,10 +40,10 @@ EDUCATION_TERMS = (
 
 
 def assess_industry_match(lead: dict, target_industry: str) -> bool:
-    """Apply conservative relevance checks to IT-services campaigns."""
+    """Verify relevance for supported commercial service industries."""
 
     original_match = bool(lead.get("industry_match"))
-    target = (target_industry or "").lower()
+    target = str(target_industry or "").casefold()
 
     target_words = set(re.findall(r"[a-z0-9]+", target))
 
@@ -57,40 +61,171 @@ def assess_industry_match(lead: dict, target_industry: str) -> bool:
         )
     )
 
-    if not is_it_campaign:
+    # Preserve the existing conservative IT-services rules.
+    if is_it_campaign:
+        name = str(lead.get("company_name") or "").casefold()
+        description = str(lead.get("description") or "").casefold()
+        website = str(lead.get("website") or "").strip().lower()
+        domain = (urlsplit(
+            website if "://" in website else "https://" + website
+        ).hostname or "").lower()
+
+        if domain.endswith(".edu"):
+            return False
+
+        if any(term in name or term in description for term in EDUCATION_TERMS):
+            return False
+
+        if description:
+            if any(term in description for term in IT_SERVICE_TERMS):
+                return True
+            return False
+
+        return False
+
+    # Identify the service industry being targeted.
+    if (
+        "hvac" in target_words
+        or "air conditioning" in target
+        or ("heating" in target and "cooling" in target)
+    ):
+        industry_key = "hvac"
+    elif "plumbing" in target or "plumber" in target_words:
+        industry_key = "plumbing"
+    elif "roofing" in target or "roofer" in target_words:
+        industry_key = "roofing"
+    elif "electrical" in target or "electrician" in target:
+        industry_key = "electrical"
+    else:
+        # Preserve existing behavior for industries without dedicated rules.
         return original_match
 
-    name = (lead.get("company_name") or "").lower()
-    description = (lead.get("description") or "").lower()
-    website = (lead.get("website") or "").strip().lower()
-    domain = (urlsplit(
-        website if "://" in website else "https://" + website
-    ).hostname or "").lower()
+    name = str(lead.get("company_name") or "").casefold()
+    industry = str(lead.get("industry") or "").casefold()
+    description = str(lead.get("description") or "").casefold()
 
-    # Institutional education IT departments are not commercial IT prospects.
-    if domain.endswith(".edu"):
+    supplier_terms = (
+        "supply",
+        "supplies",
+        "wholesale",
+        "distributor",
+        "distributors",
+        "parts supplier",
+        "parts store",
+        "equipment supplier",
+        "equipment distributor",
+        "supply house",
+        "building materials",
+    )
+
+    # A business primarily identified as a supplier should not qualify
+    # unless its description also provides positive service evidence.
+    supplier_evidence = any(
+        term in f"{name} {industry}"
+        for term in supplier_terms
+    )
+
+    rules = {
+        "hvac": {
+            "industry": (
+                "hvac",
+                "hvac_service",
+                "air conditioning contractor",
+                "heating, ventilating and air conditioning contractor",
+                "mechanical contractor",
+            ),
+            "service": (
+                "hvac",
+                "air conditioning",
+                "air conditioner repair",
+                "ac repair",
+                "heating and cooling",
+                "heating services",
+                "cooling services",
+                "furnace repair",
+                "heat pump",
+                "duct cleaning",
+            ),
+        },
+        "plumbing": {
+            "industry": (
+                "plumbing",
+                "plumber",
+                "plumbing_service",
+            ),
+            "service": (
+                "plumbing",
+                "plumber",
+                "drain cleaning",
+                "sewer repair",
+                "pipe repair",
+                "water heater repair",
+                "plumbing installation",
+            ),
+        },
+        "roofing": {
+            "industry": (
+                "roofing",
+                "roofer",
+            ),
+            "service": (
+                "roofing",
+                "roofer",
+                "roof repair",
+                "roof replacement",
+                "roof installation",
+                "shingle installation",
+                "roof inspection",
+            ),
+        },
+        "electrical": {
+            "industry": (
+                "electrical",
+                "electrician",
+                "electrical_service",
+            ),
+            "service": (
+                "electrician",
+                "electrical contractor",
+                "electrical services",
+                "electrical repair",
+                "residential wiring",
+                "commercial wiring",
+                "electrical installation",
+                "panel upgrade",
+            ),
+        },
+    }
+
+    selected_rules = rules[industry_key]
+
+    service_description = any(
+        term in description
+        for term in selected_rules["service"]
+    )
+
+    if supplier_evidence and not service_description:
         return False
 
-    if any(term in name or term in description for term in EDUCATION_TERMS):
-        return False
+    industry_match = any(
+        term in industry
+        for term in selected_rules["industry"]
+    )
 
-    # A published description is stronger evidence than a broad map category.
-    if description:
-        if any(term in description for term in IT_SERVICE_TERMS):
-            return True
+    name_match = any(
+        term in name
+        for term in selected_rules["service"]
+    )
 
-        # Avoid treating unrelated product companies as IT service providers.
-        return False
-
-    # A broad provider category is insufficient without supporting evidence.
-    # Keep unverifiable companies out of the qualified prospect pool.
-    return False
+    return industry_match or name_match or service_description
 
 
 def score_lead(
     lead: dict,
     target_industry: str,
     target_location: str,
+    decision_maker_titles: list[str] | None = None,
+    decision_maker_departments: list[str] | None = None,
 ) -> tuple[int, str, list[str]]:
     """Score lead completeness and relevance without inventing verification."""
 
@@ -107,18 +242,31 @@ def score_lead(
     else:
         notes.append("No company website found")
 
-    if lead.get("phones"):
+    if has_valid_phone(
+        lead.get("phones"),
+        default_region=lead.get("country"),
+    ):
         score += 10
     else:
-        notes.append("No public business phone found")
+        notes.append(
+            "No public business phone found or number failed validation"
+        )
 
-    if lead.get("emails"):
+    if filter_business_emails(lead.get("emails")):
         score += 15
     else:
-        notes.append("No public business email found")
+        notes.append("No valid public business email found")
 
-    if lead.get("decision_makers"):
+    relevant_people = relevant_decision_makers(
+        lead.get("decision_makers") or [],
+        preferred_titles=decision_maker_titles,
+        preferred_departments=decision_maker_departments,
+    )
+
+    if relevant_people:
         score += 25
+    elif lead.get("decision_makers"):
+        notes.append("No decision-maker matching the requested role was identified")
     else:
         notes.append("No decision-maker identified")
 
@@ -136,7 +284,7 @@ def score_lead(
     if not industry_match:
         score = min(score, 44)
         status = "company_only"
-    elif score >= 75 and not lead.get("decision_makers"):
+    elif score >= 75 and not relevant_people:
         status = "needs_review"
     elif score >= 75:
         status = "qualified"
@@ -146,3 +294,68 @@ def score_lead(
         status = "company_only"
 
     return min(score, 100), status, notes
+
+def lead_priority_key(
+    lead: dict,
+    target_industry: str,
+    target_location: str,
+) -> tuple:
+    """Return a deterministic ranking key for prospect selection.
+
+    The existing explainable lead score remains the primary ranking.
+    Independent provider coverage is used as a tie-breaker.
+    """
+
+    score, _, _ = score_lead(
+        lead,
+        target_industry,
+        target_location,
+    )
+
+    source_names = {
+        str(source).strip().casefold()
+        for source in (lead.get("source_names") or [])
+        if source and str(source).strip()
+    }
+
+    decision_makers = [
+        person
+        for person in (lead.get("decision_makers") or [])
+        if isinstance(person, dict)
+    ]
+
+    return (
+        -score,
+        -len(source_names),
+        -len(decision_makers),
+        str(lead.get("company_name") or "").casefold(),
+        str(lead.get("website") or "").casefold(),
+    )
+
+
+def select_top_candidates(
+    candidates: dict[str, dict],
+    target_industry: str,
+    target_location: str,
+    limit: int,
+) -> dict[str, dict]:
+    """Select the highest-priority unique candidates deterministically."""
+
+    try:
+        maximum = max(0, int(limit))
+    except (TypeError, ValueError):
+        maximum = 0
+
+    if maximum == 0 or not candidates:
+        return {}
+
+    ranked = sorted(
+        candidates.items(),
+        key=lambda item: lead_priority_key(
+            item[1],
+            target_industry,
+            target_location,
+        ),
+    )
+
+    return dict(ranked[:maximum])

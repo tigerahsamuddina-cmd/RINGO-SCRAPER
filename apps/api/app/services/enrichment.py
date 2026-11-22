@@ -4,14 +4,25 @@ import ipaddress
 import json
 import re
 import socket
+import unicodedata
+from datetime import datetime, timedelta, timezone
 from concurrent.futures import ThreadPoolExecutor, as_completed
+from html import unescape
 from html.parser import HTMLParser
 from urllib.parse import unquote, urljoin, urlsplit
 
 import httpx
+from email_validator import EmailNotValidError, validate_email
+from sqlalchemy import select
+from sqlalchemy.orm import Session
 
 from app.core.config import settings
+from app.models.entities import WebsiteEnrichmentCache
 from app.services.normalization import dedupe_phones
+from app.services.decision_makers import (
+    merge_decision_makers,
+    person_identity_key,
+)
 
 
 EMAIL_PATTERN = re.compile(
@@ -33,12 +44,24 @@ BLOCKED_EMAIL_LOCAL = re.compile(
 
 
 def is_valid_business_email(value: str) -> bool:
-    email = (value or "").strip().lower()
+    """Validate address syntax and domain structure, not deliverability."""
 
-    if not EMAIL_PATTERN.fullmatch(email):
+    email = (value or "").strip()
+
+    if not email:
         return False
 
-    local, domain = email.rsplit("@", 1)
+    try:
+        validated = validate_email(
+            email,
+            check_deliverability=False,
+            allow_smtputf8=False,
+        )
+    except EmailNotValidError:
+        return False
+
+    normalized = validated.normalized.strip().lower()
+    local, domain = normalized.rsplit("@", 1)
 
     if BLOCKED_EMAIL_LOCAL.search(local):
         return False
@@ -84,8 +107,8 @@ DECISION_TITLE_PATTERN = re.compile(
 
 
 PERSON_NAME_PATTERN = re.compile(
-    r"^[A-Z?-??-?][A-Za-z?-??-??-?'?.-]{1,30}"
-    r"(?:\s+(?:[A-Z?-??-?][A-Za-z?-??-??-?'?.-]{1,30}"
+    r"^[^\W\d_][\w'.-]{1,30}"
+    r"(?:\s+(?:[^\W\d_][\w'.-]{1,30}"
     r"|de|van|von|del|da|dos)){1,3}$"
 )
 
@@ -95,6 +118,24 @@ MAX_PHONES = 5
 MAX_DECISION_MAKERS = 10
 MAX_PAGES_PER_WEBSITE = 5
 MAX_CANDIDATE_LINKS = 150
+MAX_SITEMAP_DOCUMENTS = 3
+MAX_SITEMAP_URLS = 150
+MAX_SITEMAP_BYTES = 1_000_000
+
+
+COMMON_COMPANY_PATHS = (
+    "/leadership",
+    "/our-team",
+    "/team",
+    "/about/leadership",
+    "/executive-team",
+    "/management",
+    "/company/team",
+    "/about-us",
+    "/about",
+    "/contact",
+)
+
 
 
 LEADERSHIP_PATH_PATTERN = re.compile(
@@ -306,7 +347,7 @@ def _extract_decision_makers(json_documents, page_url):
             ).strip()
 
             if name and title and DECISION_TITLE_PATTERN.search(title):
-                people[name.casefold()] = {
+                person = {
                     "name": name,
                     "title": title,
                     "source": "public_company_website_jsonld",
@@ -316,6 +357,8 @@ def _extract_decision_makers(json_documents, page_url):
                         node.get("sameAs") or []
                     ),
                 }
+
+                people[person_identity_key(person)] = person
 
         for key, value in node.items():
             role = inherited_role
@@ -331,7 +374,7 @@ def _extract_decision_makers(json_documents, page_url):
         except (ValueError, TypeError):
             continue
 
-    return list(people.values())[:MAX_DECISION_MAKERS]
+    return merge_decision_makers(people.values())
 
 
 _NON_PERSON_NAME_TERMS = {
@@ -485,7 +528,7 @@ def _extract_decision_makers_from_blocks(blocks, page_url):
                 title_parts.append(title_part)
                 seen_titles.add(key)
 
-        people[name.casefold()] = {
+        person = {
             "name": name,
             "title": " / ".join(title_parts),
             "source": "public_company_website_html",
@@ -494,46 +537,22 @@ def _extract_decision_makers_from_blocks(blocks, page_url):
             "linkedin_url": None,
         }
 
-    return list(people.values())[:MAX_DECISION_MAKERS]
+        people[person_identity_key(person)] = person
+
+    return merge_decision_makers(people.values())
 
 
 
 
 def _merge_decision_makers(*groups):
-    merged = {}
-
-    for group in groups:
-        for person in group or []:
-            name = str(person.get("name", "")).strip()
-
-            if not name:
-                continue
-
-            key = name.casefold()
-            current = merged.get(key)
-
-            if current is None:
-                merged[key] = dict(person)
-                continue
-
-            if float(person.get("confidence", 0)) > float(
-                current.get("confidence", 0)
-            ):
-                merged[key].update(person)
-
-            if not merged[key].get("linkedin_url") and person.get(
-                "linkedin_url"
-            ):
-                merged[key]["linkedin_url"] = person["linkedin_url"]
-
-    return sorted(
-        merged.values(),
-        key=lambda person: float(person.get("confidence", 0)),
-        reverse=True,
-    )[:MAX_DECISION_MAKERS]
+    return merge_decision_makers(*groups)
 
 
-def _parse_page(page_url: str, html: str) -> dict:
+def _parse_page(
+    page_url: str,
+    html: str,
+    default_region: str | None = None,
+) -> dict:
     parser = WebsiteParser()
     parser.feed(html)
 
@@ -547,7 +566,10 @@ def _parse_page(page_url: str, html: str) -> dict:
         ]
     )
 
-    phones = dedupe_phones(parser.telephones)
+    phones = dedupe_phones(
+        parser.telephones,
+        default_region=default_region,
+    )
     candidates = {}
 
     # Inspect a larger set of homepage links.
@@ -698,6 +720,305 @@ def _fetch_html(client, url):
     return result[0] if result else None
 
 
+def _candidate_contact_urls(base_url, discovered_urls):
+    """Combine discovered company pages with same-host fallback routes."""
+
+    candidates = []
+    seen = set()
+
+    def add_candidate(url):
+        try:
+            url = str(url).split("#", 1)[0]
+            parsed = urlsplit(url)
+
+            if (
+                parsed.scheme not in ("http", "https")
+                or not parsed.hostname
+                or not _same_host(base_url, url)
+            ):
+                return
+
+            normalized_path = parsed.path.rstrip("/") or "/"
+            key = (
+                parsed.hostname.casefold(),
+                normalized_path.casefold(),
+            )
+
+            base_parsed = urlsplit(base_url)
+            base_path = base_parsed.path.rstrip("/") or "/"
+
+            if (
+                parsed.hostname.casefold() == (
+                    base_parsed.hostname or ""
+                ).casefold()
+                and normalized_path.casefold() == base_path.casefold()
+            ):
+                return
+
+            if key not in seen:
+                seen.add(key)
+                candidates.append(url)
+
+        except (TypeError, ValueError):
+            return
+
+    # Preserve the existing parser's priority order for discovered links.
+    for url in discovered_urls or []:
+        add_candidate(url)
+
+    # Fall back to commonly used public company page paths.
+    for path in COMMON_COMPANY_PATHS:
+        add_candidate(urljoin(base_url, path))
+
+    return candidates
+
+
+
+
+_SITEMAP_LOC_PATTERN = re.compile(
+    r"<loc\b[^>]*>\s*(.*?)\s*</loc>",
+    re.IGNORECASE | re.DOTALL,
+)
+
+
+def _fetch_public_text_with_final_url(client, url, base_url):
+    """Safely fetch bounded robots.txt and sitemap documents."""
+
+    current_url = str(url)
+    visited = set()
+    redirect_statuses = {301, 302, 303, 307, 308}
+
+    for redirect_count in range(6):
+        if not _is_public_url(current_url):
+            return None
+
+        if not _same_host(base_url, current_url):
+            return None
+
+        try:
+            request_key = str(httpx.URL(current_url))
+
+            if request_key in visited:
+                return None
+
+            visited.add(request_key)
+
+            with client.stream("GET", current_url) as response:
+                if response.status_code in redirect_statuses:
+                    location = response.headers.get("location")
+
+                    if not location or redirect_count >= 5:
+                        return None
+
+                    next_url = urljoin(str(response.url), location)
+
+                    if not _same_host(base_url, next_url):
+                        return None
+
+                    if (
+                        urlsplit(current_url).scheme == "https"
+                        and urlsplit(next_url).scheme != "https"
+                    ):
+                        return None
+
+                    current_url = next_url
+                    continue
+
+                if response.status_code != 200:
+                    return None
+
+                content_type = response.headers.get(
+                    "content-type", ""
+                ).split(";", 1)[0].strip().lower()
+
+                allowed = {
+                    "text/plain",
+                    "application/xml",
+                    "text/xml",
+                    "application/octet-stream",
+                }
+
+                if content_type not in allowed and not content_type.endswith("+xml"):
+                    return None
+
+                chunks = []
+                total = 0
+
+                for chunk in response.iter_bytes():
+                    total += len(chunk)
+
+                    if total > MAX_SITEMAP_BYTES:
+                        return None
+
+                    chunks.append(chunk)
+
+                document = b"".join(chunks).decode(
+                    "utf-8-sig",
+                    errors="replace",
+                )
+
+                return document, str(response.url)
+
+        except (
+            httpx.HTTPError,
+            OSError,
+            UnicodeError,
+            ValueError,
+        ):
+            return None
+
+    return None
+
+
+def _extract_sitemap_locations(document):
+    """Extract sitemap loc values without processing external entities."""
+
+    locations = []
+
+    for match in _SITEMAP_LOC_PATTERN.finditer(document):
+        value = match.group(1).strip()
+
+        if value.startswith("<![CDATA[") and value.endswith("]]>"):
+            value = value[9:-3].strip()
+
+        value = unescape(value).strip()
+
+        if value:
+            locations.append(value)
+
+    return locations
+
+
+def _discover_sitemap_urls(client, base_url):
+    """Find same-host leadership/contact pages using bounded sitemaps."""
+
+    robots_result = _fetch_public_text_with_final_url(
+        client,
+        urljoin(base_url, "/robots.txt"),
+        base_url,
+    )
+
+    sitemap_queue = []
+    queued = set()
+
+    def queue_sitemap(value):
+        candidate = urljoin(base_url, value)
+
+        try:
+            parsed = urlsplit(candidate)
+
+            if (
+                parsed.scheme not in ("http", "https")
+                or not parsed.hostname
+                or not _same_host(base_url, candidate)
+            ):
+                return
+
+            key = str(httpx.URL(candidate))
+
+            if key not in queued and len(sitemap_queue) < 20:
+                queued.add(key)
+                sitemap_queue.append(candidate)
+
+        except (TypeError, ValueError):
+            return
+
+    if robots_result:
+        robots_text, _ = robots_result
+
+        for line in robots_text.splitlines():
+            match = re.match(
+                r"^\s*Sitemap\s*:\s*(\S+)",
+                line,
+                re.IGNORECASE,
+            )
+
+            if match:
+                queue_sitemap(match.group(1))
+
+    if not sitemap_queue:
+        queue_sitemap("/sitemap.xml")
+
+    pages = []
+    page_seen = set()
+    documents_fetched = 0
+
+    while (
+        sitemap_queue
+        and documents_fetched < MAX_SITEMAP_DOCUMENTS
+        and len(pages) < MAX_SITEMAP_URLS
+    ):
+        sitemap_url = sitemap_queue.pop(0)
+        documents_fetched += 1
+
+        result = _fetch_public_text_with_final_url(
+            client,
+            sitemap_url,
+            base_url,
+        )
+
+        if not result:
+            continue
+
+        document, final_url = result
+
+        if not _same_host(base_url, final_url):
+            continue
+
+        locations = _extract_sitemap_locations(document)
+
+        if re.search(r"<sitemapindex\b", document, re.IGNORECASE):
+            for location in locations:
+                queue_sitemap(location)
+            continue
+
+        for location in locations:
+            if len(pages) >= MAX_SITEMAP_URLS:
+                break
+
+            try:
+                page_url = urljoin(final_url, location)
+                parsed = urlsplit(page_url)
+
+                if (
+                    parsed.scheme not in ("http", "https")
+                    or not parsed.hostname
+                    or not _same_host(base_url, page_url)
+                ):
+                    continue
+
+                if not (
+                    CONTACT_PATH_PATTERN.search(parsed.path)
+                    or LEADERSHIP_PATH_PATTERN.search(parsed.path)
+                ):
+                    continue
+
+                key = (
+                    parsed.hostname.casefold(),
+                    parsed.path.rstrip("/").casefold(),
+                )
+
+                if key in page_seen:
+                    continue
+
+                page_seen.add(key)
+                pages.append(page_url)
+
+            except (TypeError, ValueError):
+                continue
+
+    pages.sort(
+        key=lambda url: (
+            0 if LEADERSHIP_PATH_PATTERN.search(
+                urlsplit(url).path
+            ) else 1,
+            url.casefold(),
+        )
+    )
+
+    return pages[:MAX_SITEMAP_URLS]
+
+
 def _enrich_one(candidate):
     website = _normalize_website(candidate.get("website"))
 
@@ -705,7 +1026,7 @@ def _enrich_one(candidate):
         return None
 
     headers = {
-        "User-Agent": settings.osm_user_agent,
+        "User-Agent": settings.website_enrichment_user_agent,
         "Accept": "text/html,application/xhtml+xml",
     }
 
@@ -725,9 +1046,23 @@ def _enrich_one(candidate):
             return None
 
         homepage, final_website = homepage_result
-        data = _parse_page(final_website, homepage)
+        data = _parse_page(
+            final_website,
+            homepage,
+            default_region=candidate.get("country"),
+        )
 
-        page_urls = data.pop("contact_urls", [])
+        discovered_urls = data.pop("contact_urls", [])
+
+        sitemap_urls = _discover_sitemap_urls(
+            client,
+            final_website,
+        )
+
+        page_urls = _candidate_contact_urls(
+            final_website,
+            discovered_urls + sitemap_urls,
+        )
         data.pop("contact_url", None)
 
         visited = {final_website}
@@ -751,7 +1086,15 @@ def _enrich_one(candidate):
                 continue
 
             page_html, final_page_url = page_result
-            page_data = _parse_page(final_page_url, page_html)
+
+            if not _same_host(final_website, final_page_url):
+                continue
+
+            page_data = _parse_page(
+                final_page_url,
+                page_html,
+                default_region=candidate.get("country"),
+            )
 
             data["emails"] = sorted(
                 set(data["emails"] + page_data["emails"])
@@ -772,107 +1115,280 @@ def _enrich_one(candidate):
         return data
 
 
-def enrich_candidates(candidates: list[dict]) -> dict:
-    """Enrich a bounded number of leads from publicly available company pages."""
+
+
+def _website_cache_identity(candidate):
+    """Build normalized domain and company identity."""
+    website = _normalize_website(candidate.get("website"))
+
+    if not website:
+        return None
+
+    try:
+        domain = (urlsplit(website).hostname or "").casefold().strip(".")
+    except ValueError:
+        return None
+
+    if domain.startswith("www."):
+        domain = domain[4:]
+
+    name = unicodedata.normalize(
+        "NFKD", str(candidate.get("company_name") or "")
+    )
+    name = name.encode("ascii", "ignore").decode("ascii")
+    tokens = re.findall(r"[a-z0-9]+", name.casefold())
+
+    suffixes = {
+        "inc", "incorporated", "llc", "ltd", "limited",
+        "corp", "corporation", "company", "co", "plc",
+        "gmbh", "pty", "sarl",
+    }
+
+    while tokens and tokens[-1] in suffixes:
+        tokens.pop()
+
+    company_key = " ".join(tokens)
+
+    if not domain or not company_key:
+        return None
+
+    return domain, company_key
+
+
+def _cache_payload(result, default_region: str | None = None):
+    return {
+        "emails": filter_business_emails(result.get("emails") or []),
+        "phones": dedupe_phones(
+            result.get("phones") or [],
+            default_region=default_region,
+        ),
+        "decision_makers": [
+            dict(person)
+            for person in (result.get("decision_makers") or [])
+            if isinstance(person, dict) and person.get("name")
+        ][:MAX_DECISION_MAKERS],
+        "description": result.get("description") or None,
+    }
+
+
+def _apply_website_result(candidate, result):
+    existing_emails = candidate.get("emails") or []
+    candidate["emails"] = filter_business_emails(
+        existing_emails + (result.get("emails") or [])
+    )
+
+    candidate["phones"] = dedupe_phones(
+        (candidate.get("phones") or []) + (result.get("phones") or []),
+        default_region=candidate.get("country"),
+    )
+
+    people = []
+    seen = set()
+
+    for person in (
+        (candidate.get("decision_makers") or [])
+        + (result.get("decision_makers") or [])
+    ):
+        if not isinstance(person, dict):
+            continue
+
+        name = str(person.get("name") or "").strip()
+        title = str(person.get("title") or "").strip()
+        linkedin = str(person.get("linkedin_url") or "").strip().casefold()
+
+        key = linkedin.rstrip("/") if linkedin else (
+            f"{name.casefold()}|{title.casefold()}"
+        )
+
+        if name and key not in seen:
+            seen.add(key)
+            people.append(dict(person))
+
+    candidate["decision_makers"] = people[:MAX_DECISION_MAKERS]
+
+    if not candidate.get("description") and result.get("description"):
+        candidate["description"] = result["description"]
+
+    has_data = bool(
+        result.get("emails")
+        or result.get("phones")
+        or result.get("decision_makers")
+        or result.get("description")
+    )
+
+    if has_data:
+        candidate["source_names"] = list(dict.fromkeys(
+            (candidate.get("source_names") or []) + ["Company Website"]
+        ))
+
+        website = _normalize_website(candidate.get("website"))
+        if website:
+            candidate["source_urls"] = list(dict.fromkeys(
+                (candidate.get("source_urls") or []) + [website]
+            ))
+
+    return has_data
+
+
+def enrich_candidates(
+    candidates: list[dict],
+    *,
+    db: Session | None = None,
+) -> dict:
+    """Enrich public company websites with optional persistent caching."""
 
     report = {
         "attempted": 0,
         "enriched": 0,
         "errors": 0,
         "skipped": 0,
+        "cache_hits": 0,
+        "cache_misses": 0,
+        "cache_saved": 0,
+        "network_attempted": 0,
     }
 
     if not settings.website_enrichment_enabled:
         report["skipped"] = len(candidates)
         return report
 
-    eligible = [
-        item for item in candidates
-        if item.get("website")
-    ]
+    eligible = [item for item in candidates if item.get("website")]
 
-    maximum = max(0, settings.website_enrichment_max_leads)
+    try:
+        maximum = max(0, int(settings.website_enrichment_max_leads))
+    except (TypeError, ValueError):
+        maximum = 12
+
     selected = eligible[:maximum]
-
     report["attempted"] = len(selected)
     report["skipped"] = len(candidates) - len(selected)
 
     if not selected:
         return report
 
-    with ThreadPoolExecutor(max_workers=4) as executor:
+    try:
+        ttl_days = int(
+            getattr(settings, "website_enrichment_cache_ttl_days", 30)
+        )
+    except (TypeError, ValueError):
+        ttl_days = 30
+
+    cache_enabled = db is not None and ttl_days > 0
+
+    groups = {}
+
+    for index, candidate in enumerate(selected):
+        identity = _website_cache_identity(candidate)
+        group_key = identity or ("__uncacheable__", str(index))
+        groups.setdefault(group_key, []).append(candidate)
+
+    now = datetime.now(timezone.utc)
+    pending = []
+
+    for group_key, group_candidates in groups.items():
+        identity = (
+            group_key if group_key[0] != "__uncacheable__" else None
+        )
+
+        cached = None
+
+        if cache_enabled and identity:
+            cached = db.scalar(
+                select(WebsiteEnrichmentCache).where(
+                    WebsiteEnrichmentCache.domain == identity[0],
+                    WebsiteEnrichmentCache.company_key == identity[1],
+                )
+            )
+
+        if cached is not None:
+            expiry = cached.expires_at
+            if expiry.tzinfo is None:
+                expiry = expiry.replace(tzinfo=timezone.utc)
+
+            if expiry > now:
+                report["cache_hits"] += 1
+                result = {
+                    "emails": cached.emails or [],
+                    "phones": cached.phones or [],
+                    "decision_makers": cached.decision_makers or [],
+                    "description": cached.description,
+                }
+
+                for candidate in group_candidates:
+                    if _apply_website_result(candidate, result):
+                        report["enriched"] += 1
+
+                continue
+
+        if cache_enabled and identity:
+            report["cache_misses"] += 1
+
+        pending.append((identity, group_candidates, cached))
+
+    if not pending:
+        return report
+
+    report["network_attempted"] = len(pending)
+
+    # HTTP runs in workers; all SQLAlchemy operations remain on this thread.
+    with ThreadPoolExecutor(max_workers=min(4, len(pending))) as executor:
         futures = {
-            executor.submit(_enrich_one, candidate): candidate
-            for candidate in selected
+            executor.submit(_enrich_one, group[1][0]): group
+            for group in pending
         }
 
         for future in as_completed(futures):
-            candidate = futures[future]
+            identity, group_candidates, cached = futures[future]
 
             try:
                 result = future.result()
-
-                if not result:
-                    report["errors"] += 1
-                    continue
-
-                for field in ("emails", "phones", "decision_makers"):
-                    existing = candidate.get(field) or []
-                    incoming = result.get(field) or []
-
-                    if field == "phones":
-                        candidate[field] = dedupe_phones(
-                            existing + incoming
-                        )
-
-                    elif field == "emails":
-                        candidate[field] = list(
-                            dict.fromkeys(existing + incoming)
-                        )
-
-                    else:
-                        people = existing + incoming
-                        seen = set()
-                        unique = []
-
-                        for person in people:
-                            key = (
-                                person.get("name", "").casefold(),
-                                person.get("title", "").casefold(),
-                            )
-
-                            if key not in seen:
-                                seen.add(key)
-                                unique.append(person)
-
-                        candidate[field] = unique[:MAX_DECISION_MAKERS]
-
-                if not candidate.get("description") and result.get("description"):
-                    candidate["description"] = result["description"]
-
-                if (
-                    result.get("emails")
-                    or result.get("phones")
-                    or result.get("decision_makers")
-                    or result.get("description")
-                ):
-                    candidate["source_names"] = list(
-                        dict.fromkeys(
-                            candidate.get("source_names", [])
-                            + ["Company Website"]
-                        )
-                    )
-
-                    candidate["source_urls"] = list(
-                        dict.fromkeys(
-                            candidate.get("source_urls", [])
-                            + [_normalize_website(candidate["website"])]
-                        )
-                    )
-
-                    report["enriched"] += 1
-
             except Exception:
                 report["errors"] += 1
+                continue
+
+            # A failed homepage fetch must not be cached.
+            if result is None or not isinstance(result, dict):
+                report["errors"] += 1
+                continue
+
+            payload = _cache_payload(
+                result,
+                default_region=group_candidates[0].get("country"),
+            )
+
+            for candidate in group_candidates:
+                if _apply_website_result(candidate, payload):
+                    report["enriched"] += 1
+
+            # Empty results are cached only when the website fetched
+            # successfully and returned a valid parsed result.
+            if cache_enabled and identity:
+                fetched_at = datetime.now(timezone.utc)
+                expires_at = fetched_at + timedelta(days=ttl_days)
+
+                if cached is None:
+                    cached = WebsiteEnrichmentCache(
+                        domain=identity[0],
+                        company_key=identity[1],
+                        emails=payload["emails"],
+                        phones=payload["phones"],
+                        decision_makers=payload["decision_makers"],
+                        description=payload["description"],
+                        fetched_at=fetched_at,
+                        expires_at=expires_at,
+                    )
+                    db.add(cached)
+                else:
+                    cached.emails = payload["emails"]
+                    cached.phones = payload["phones"]
+                    cached.decision_makers = payload["decision_makers"]
+                    cached.description = payload["description"]
+                    cached.fetched_at = fetched_at
+                    cached.expires_at = expires_at
+
+                report["cache_saved"] += 1
+
+    if cache_enabled and report["cache_saved"]:
+        db.flush()
 
     return report

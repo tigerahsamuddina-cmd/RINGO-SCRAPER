@@ -1,4 +1,10 @@
-from app.db.session import SessionLocal
+import pytest
+from sqlalchemy import create_engine, select
+from sqlalchemy.orm import sessionmaker
+
+from app.db.session import Base, SessionLocal
+from app.models.entities import WebsiteEnrichmentCache
+import app.services.enrichment as website_enrichment
 from app.models import Campaign, DiscoveryJob, Lead
 from app.services.providers.base import DiscoveryResult
 import app.services.discovery as discovery
@@ -13,6 +19,16 @@ class FakeProvider:
         if self.error:
             raise RuntimeError(self.error)
         return self.results[:limit]
+
+
+@pytest.fixture(autouse=True)
+def mock_overture_provider(monkeypatch):
+    class EmptyOverture(FakeProvider):
+        name = "Overture Maps"
+        results = []
+        error = None
+
+    monkeypatch.setattr(discovery, "OvertureProvider", EmptyOverture)
 
 
 def test_cross_provider_duplicates_merge_and_phones_dedupe(monkeypatch):
@@ -171,7 +187,7 @@ def test_all_providers_run_after_limit_and_enrich_existing_lead(monkeypatch):
         assert job.status == "completed"
         assert job.discovered_count == 1
         assert job.inserted_count == 1
-        assert job.providers_used == ["A", "B", "C"]
+        assert job.providers_used == ["A", "B", "C", "Overture Maps"]
 
         assert len(leads) == 1
         assert "info@acme.example" in leads[0].emails
@@ -283,3 +299,929 @@ def test_successful_empty_provider_completes_run_despite_fallback_errors(monkeyp
         assert job.error_message is None
         assert any(log["status"] == "success" for log in job.provider_logs)
         assert any(log["status"] == "error" for log in job.provider_logs)
+
+
+def test_saved_targeting_drives_discovery(monkeypatch):
+    class TargetingProvider:
+        name = "Targeting Geoapify"
+        calls = []
+
+        def search(self, industry, location, limit):
+            self.calls.append((industry, location))
+
+            city = location.split(",")[0]
+
+            return [
+                DiscoveryResult(
+                    company_name=f"{industry} Prospect {city}",
+                    website=f"https://{industry.lower()}-{city.lower()}.example",
+                    industry=industry,
+                    city=city,
+                    description="Prospect business",
+                    source_name=self.name,
+                    industry_match=True,
+                    location_match=True,
+                ),
+                DiscoveryResult(
+                    company_name=f"{industry} Prospect Without Website {city}",
+                    website=None,
+                    industry=industry,
+                    city=city,
+                    description="Prospect business",
+                    source_name=self.name,
+                    industry_match=True,
+                    location_match=True,
+                ),
+                DiscoveryResult(
+                    company_name=f"{industry} Competitor Prospect {city}",
+                    website=f"https://competitor-{industry.lower()}-{city.lower()}.example",
+                    industry=industry,
+                    city=city,
+                    description="Prospect competitor",
+                    source_name=self.name,
+                    industry_match=True,
+                    location_match=True,
+                ),
+            ][:limit]
+
+    class EmptyOSM:
+        name = "Empty OSM"
+
+        def search(self, industry, location, limit):
+            return []
+
+    TargetingProvider.calls = []
+
+    monkeypatch.setattr(discovery.settings, "geoapify_api_key", "test-key")
+    monkeypatch.setattr(discovery.settings, "foursquare_api_key", "")
+    monkeypatch.setattr(discovery.settings, "getprospect_api_key", "")
+    monkeypatch.setattr(discovery, "GeoapifyProvider", TargetingProvider)
+    monkeypatch.setattr(discovery, "OpenStreetMapProvider", EmptyOSM)
+    monkeypatch.setattr(
+        discovery,
+        "enrich_candidates",
+        lambda candidates, **kwargs: {
+            "attempted": 0,
+            "enriched": 0,
+            "errors": 0,
+            "skipped": 0,
+        },
+    )
+
+    targeting = {
+        "country": "United States",
+        "states": ["Texas"],
+        "cities": ["Austin", "Dallas"],
+        "zip_codes": ["78701"],
+        "industries": ["Healthcare", "FinTech"],
+        "keywords": ["prospect"],
+        "excluded_keywords": ["competitor"],
+        "require_website": True,
+        "max_decision_makers_per_company": 3,
+    }
+
+    with SessionLocal() as db:
+        campaign = Campaign(
+            name="Saved targeting test",
+            industry="General",
+            location="United States",
+            targeting=targeting,
+        )
+        db.add(campaign)
+        db.flush()
+
+        job = DiscoveryJob(
+            campaign_id=campaign.id,
+            requested_limit=20,
+        )
+        db.add(job)
+        db.commit()
+        job_id = job.id
+
+    discovery.run_discovery_job(job_id, SessionLocal)
+
+    with SessionLocal() as db:
+        job = db.get(DiscoveryJob, job_id)
+        leads = db.query(Lead).filter(
+            Lead.campaign_id == job.campaign_id
+        ).all()
+
+        assert job.status == "completed"
+        assert job.discovered_count == 6
+        assert len(leads) == 6
+
+        assert len(TargetingProvider.calls) == 6
+        assert {call[0] for call in TargetingProvider.calls} == {
+            "Healthcare", "FinTech"
+        }
+        assert {call[1] for call in TargetingProvider.calls} == {
+            "Austin, Texas, United States",
+            "Dallas, Texas, United States",
+            "78701, Texas, United States",
+        }
+
+        assert all(lead.website for lead in leads)
+        assert all("Competitor" not in lead.company_name for lead in leads)
+        assert all("Without Website" not in lead.company_name for lead in leads)
+
+        filter_log = next(
+            log for log in job.provider_logs
+            if log.get("provider") == "Campaign Target Filters"
+        )
+        assert filter_log["missing_website"] == 6
+        assert filter_log["excluded_keyword"] == 6
+
+def test_later_provider_stronger_candidate_wins_campaign_limit(monkeypatch):
+    weak = DiscoveryResult(
+        company_name="Weak HVAC Directory Listing",
+        website="https://weak-hvac.example",
+        city="Houston",
+        source_name="Weak Directory",
+        industry_match=False,
+        location_match=False,
+    )
+
+    strong = DiscoveryResult(
+        company_name="Strong HVAC Company",
+        website="https://strong-hvac.example",
+        city="Houston",
+        phones=["281-555-0199"],
+        emails=["sales@strong-hvac.example"],
+        description="HVAC installation, repair and maintenance services.",
+        source_name="Strong Directory",
+        industry_match=True,
+        location_match=True,
+    )
+
+    class ProviderA(FakeProvider):
+        name = "A"
+        results = [weak]
+        error = None
+
+    class ProviderB(FakeProvider):
+        name = "B"
+        results = [strong]
+        error = None
+
+    class ProviderC(FakeProvider):
+        name = "C"
+        results = []
+        error = None
+
+    monkeypatch.setattr(
+        discovery.settings,
+        "geoapify_api_key",
+        "test-geo-key",
+    )
+    monkeypatch.setattr(
+        discovery.settings,
+        "foursquare_api_key",
+        "test-fsq-key",
+    )
+    monkeypatch.setattr(
+        discovery.settings,
+        "getprospect_api_key",
+        "test-getprospect-key",
+    )
+    monkeypatch.setattr(
+        discovery,
+        "GeoapifyProvider",
+        ProviderA,
+    )
+    monkeypatch.setattr(
+        discovery,
+        "FoursquareProvider",
+        ProviderB,
+    )
+    monkeypatch.setattr(
+        discovery,
+        "OpenStreetMapProvider",
+        ProviderC,
+    )
+
+    getprospect_candidates = []
+
+    class FakeGetProspectProvider:
+        def enrich_candidates(self, candidates, **kwargs):
+            getprospect_candidates.extend(
+                candidate["company_name"]
+                for candidate in candidates
+            )
+
+            return {
+                "attempted": len(candidates),
+                "companies_matched": 0,
+                "people_found": 0,
+                "errors": 0,
+                "skipped": 0,
+                "cache_hits": 0,
+                "cache_misses": 0,
+                "api_requests": 0,
+            }
+
+    monkeypatch.setattr(
+        discovery,
+        "GetProspectProvider",
+        FakeGetProspectProvider,
+    )
+
+    monkeypatch.setattr(
+        discovery,
+        "enrich_candidates",
+        lambda candidates, **kwargs: {
+            "attempted": 0,
+            "enriched": 0,
+            "errors": 0,
+            "skipped": 0,
+        },
+    )
+
+    with SessionLocal() as db:
+        campaign = Campaign(
+            name="Provider quality ranking integration",
+            industry="HVAC",
+            location="Houston, TX",
+        )
+        db.add(campaign)
+        db.flush()
+
+        job = DiscoveryJob(
+            campaign_id=campaign.id,
+            requested_limit=1,
+        )
+        db.add(job)
+        db.commit()
+        job_id = job.id
+        campaign_id = campaign.id
+
+    discovery.run_discovery_job(job_id, SessionLocal)
+
+    with SessionLocal() as db:
+        job = db.get(DiscoveryJob, job_id)
+
+        leads = db.query(Lead).filter(
+            Lead.campaign_id == campaign_id
+        ).all()
+
+        assert job.status == "completed"
+
+        # Both providers contributed before the campaign limit was applied.
+        assert job.discovered_count == 2
+
+        # Only one company was selected and inserted.
+        assert job.inserted_count == 1
+        assert job.updated_count == 0
+        assert len(leads) == 1
+
+        # The stronger result from Provider B wins.
+        assert leads[0].company_name == "Strong HVAC Company"
+        assert leads[0].score >= 70
+
+        # GetProspect receives only the selected company.
+        assert getprospect_candidates == ["Strong HVAC Company"]
+
+        assert job.providers_used == [
+            "A",
+            "B",
+            "C",
+            "Overture Maps",
+        ]
+
+def test_website_cache_persists_across_discovery_campaigns(monkeypatch):
+    monkeypatch.setattr(discovery.settings, "geoapify_api_key", "")
+    monkeypatch.setattr(discovery.settings, "foursquare_api_key", "")
+    monkeypatch.setattr(discovery.settings, "getprospect_api_key", "")
+
+    monkeypatch.setattr(
+        website_enrichment.settings,
+        "website_enrichment_enabled",
+        True,
+    )
+    monkeypatch.setattr(
+        website_enrichment.settings,
+        "website_enrichment_max_leads",
+        12,
+    )
+    monkeypatch.setattr(
+        website_enrichment.settings,
+        "website_enrichment_cache_ttl_days",
+        30,
+    )
+
+    company = DiscoveryResult(
+        company_name="Acme HVAC",
+        website="https://acme-cache.example",
+        city="Houston",
+        description="HVAC installation and maintenance services.",
+        source_name="Website Cache Test Provider",
+        industry_match=True,
+        location_match=True,
+    )
+
+    class WebsiteProvider(FakeProvider):
+        name = "Website Cache Test Provider"
+        results = [company]
+        error = None
+
+    monkeypatch.setattr(
+        discovery,
+        "OpenStreetMapProvider",
+        WebsiteProvider,
+    )
+
+    crawl_calls = []
+
+    def fake_website_crawl(candidate):
+        crawl_calls.append(candidate["company_name"])
+
+        return {
+            "emails": ["owner@acme-cache.example"],
+            "phones": ["2815550199"],
+            "decision_makers": [{
+                "name": "Jane Smith",
+                "title": "Owner",
+                "linkedin_url": None,
+                "confidence": 0.95,
+                "source": "public_company_website_html",
+            }],
+            "description": "HVAC installation and maintenance services.",
+        }
+
+    monkeypatch.setattr(
+        website_enrichment,
+        "_enrich_one",
+        fake_website_crawl,
+    )
+
+    engine = create_engine("sqlite:///:memory:")
+    Base.metadata.create_all(engine)
+    test_session_factory = sessionmaker(bind=engine)
+
+    def create_job(campaign_name):
+        with test_session_factory() as db:
+            campaign = Campaign(
+                name=campaign_name,
+                industry="HVAC",
+                location="Houston, TX",
+            )
+            db.add(campaign)
+            db.flush()
+
+            job = DiscoveryJob(
+                campaign_id=campaign.id,
+                requested_limit=5,
+            )
+            db.add(job)
+            db.commit()
+
+            return job.id, campaign.id
+
+    first_job_id, first_campaign_id = create_job("Cache Campaign One")
+
+    discovery.run_discovery_job(
+        first_job_id,
+        test_session_factory,
+    )
+
+    with test_session_factory() as db:
+        first_job = db.get(DiscoveryJob, first_job_id)
+        first_lead = db.scalar(
+            select(Lead).where(
+                Lead.campaign_id == first_campaign_id
+            )
+        )
+
+        assert first_job.status == "completed"
+        assert first_lead is not None
+        assert first_lead.emails == ["owner@acme-cache.example"]
+        assert first_lead.decision_makers[0]["name"] == "Jane Smith"
+
+        first_cache_log = next(
+            log for log in first_job.provider_logs
+            if log.get("provider") == "Company Website Enrichment"
+        )
+
+        assert first_cache_log["cache_saved"] == 1
+        assert first_cache_log["network_attempted"] == 1
+
+    second_job_id, second_campaign_id = create_job("Cache Campaign Two")
+
+    discovery.run_discovery_job(
+        second_job_id,
+        test_session_factory,
+    )
+
+    with test_session_factory() as db:
+        second_job = db.get(DiscoveryJob, second_job_id)
+        second_lead = db.scalar(
+            select(Lead).where(
+                Lead.campaign_id == second_campaign_id
+            )
+        )
+
+        cache_records = db.scalars(
+            select(WebsiteEnrichmentCache)
+        ).all()
+
+        assert second_job.status == "completed"
+        assert second_lead is not None
+        assert second_lead.emails == ["owner@acme-cache.example"]
+        assert second_lead.decision_makers[0]["name"] == "Jane Smith"
+
+        second_cache_log = next(
+            log for log in second_job.provider_logs
+            if log.get("provider") == "Company Website Enrichment"
+        )
+
+        assert second_cache_log["cache_hits"] == 1
+        assert second_cache_log["network_attempted"] == 0
+        assert len(cache_records) == 1
+
+    # The website crawler must have run only during the first campaign.
+    assert crawl_calls == ["Acme HVAC"]
+
+    engine.dispose()
+
+
+def _run_identity_matching_campaign(monkeypatch, results_a, results_b, results_c=None):
+    class ProviderA(FakeProvider):
+        name = "Identity Provider A"
+        error = None
+
+    class ProviderB(FakeProvider):
+        name = "Identity Provider B"
+        error = None
+
+    class ProviderC(FakeProvider):
+        name = "Identity Provider C"
+        error = None
+
+    ProviderA.results = results_a
+    ProviderB.results = results_b
+    ProviderC.results = results_c or []
+
+    monkeypatch.setattr(discovery.settings, "geoapify_api_key", "test-geo-key")
+    monkeypatch.setattr(discovery.settings, "foursquare_api_key", "test-fsq-key")
+    monkeypatch.setattr(discovery.settings, "getprospect_api_key", "")
+    monkeypatch.setattr(discovery.settings, "website_enrichment_enabled", False)
+
+    monkeypatch.setattr(discovery, "GeoapifyProvider", ProviderA)
+    monkeypatch.setattr(discovery, "FoursquareProvider", ProviderB)
+    monkeypatch.setattr(discovery, "OpenStreetMapProvider", ProviderC)
+
+    with SessionLocal() as db:
+        campaign = Campaign(
+            name="Cross-provider identity test",
+            industry="HVAC",
+            location="Austin, Texas, USA",
+        )
+        db.add(campaign)
+        db.flush()
+
+        job = DiscoveryJob(
+            campaign_id=campaign.id,
+            requested_limit=20,
+        )
+        db.add(job)
+        db.commit()
+
+        campaign_id = campaign.id
+        job_id = job.id
+
+    discovery.run_discovery_job(job_id, SessionLocal)
+
+    with SessionLocal() as db:
+        job = db.get(DiscoveryJob, job_id)
+
+        leads = db.scalars(
+            select(Lead).where(Lead.campaign_id == campaign_id)
+        ).all()
+
+        result = {
+            "status": job.status,
+            "discovered_count": job.discovered_count,
+            "inserted_count": job.inserted_count,
+            "updated_count": job.updated_count,
+            "leads": [
+                {
+                    "company_name": lead.company_name,
+                    "website": lead.website,
+                    "domain": lead.domain,
+                    "city": lead.city,
+                    "phones": lead.phones,
+                    "emails": lead.emails,
+                    "source_names": lead.source_names,
+                }
+                for lead in leads
+            ],
+        }
+
+        campaign = db.get(Campaign, campaign_id)
+        if campaign is not None:
+            db.delete(campaign)
+            db.commit()
+
+    return result
+
+
+def test_missing_website_matches_company_with_domain(monkeypatch):
+    without_website = DiscoveryResult(
+        company_name="ABC Heating LLC",
+        city="Austin",
+        phones=["+1 512 555 0100"],
+        source_name="No Website Source",
+        industry_match=True,
+        location_match=True,
+    )
+
+    with_website = DiscoveryResult(
+        company_name="ABC Heating",
+        website="https://www.abcheating.example/about",
+        city="Austin",
+        emails=["info@abcheating.example"],
+        source_name="Website Source",
+        industry_match=True,
+        location_match=True,
+    )
+
+    result = _run_identity_matching_campaign(
+        monkeypatch,
+        [without_website],
+        [with_website],
+    )
+
+    assert result["status"] == "completed"
+    assert result["discovered_count"] == 1
+    assert result["inserted_count"] == 1
+    assert len(result["leads"]) == 1
+
+    lead = result["leads"][0]
+
+    assert lead["website"] == "https://www.abcheating.example/about"
+    assert lead["domain"] == "abcheating.example"
+    assert lead["phones"] == ["+1 512 555 0100"]
+    assert lead["emails"] == ["info@abcheating.example"]
+    assert set(lead["source_names"]) == {
+        "No Website Source",
+        "Website Source",
+    }
+
+
+def test_same_company_name_and_city_with_different_domains_stays_separate(monkeypatch):
+    first = DiscoveryResult(
+        company_name="ABC Heating LLC",
+        website="https://abc-heating-one.example",
+        city="Austin",
+        source_name="Provider A",
+        industry_match=True,
+        location_match=True,
+    )
+
+    second = DiscoveryResult(
+        company_name="ABC Heating",
+        website="https://abc-heating-two.example",
+        city="Austin",
+        source_name="Provider B",
+        industry_match=True,
+        location_match=True,
+    )
+
+    result = _run_identity_matching_campaign(
+        monkeypatch,
+        [first],
+        [second],
+    )
+
+    assert result["status"] == "completed"
+    assert result["discovered_count"] == 2
+    assert len(result["leads"]) == 2
+    assert {
+        lead["domain"] for lead in result["leads"]
+    } == {
+        "abc-heating-one.example",
+        "abc-heating-two.example",
+    }
+
+
+def test_ambiguous_no_website_candidate_is_not_merged_into_different_domains(monkeypatch):
+    first = DiscoveryResult(
+        company_name="ABC Heating",
+        website="https://abc-heating-one.example",
+        city="Austin",
+        source_name="Provider A",
+        industry_match=True,
+        location_match=True,
+    )
+
+    second = DiscoveryResult(
+        company_name="ABC Heating LLC",
+        website="https://abc-heating-two.example",
+        city="Austin",
+        source_name="Provider B",
+        industry_match=True,
+        location_match=True,
+    )
+
+    ambiguous = DiscoveryResult(
+        company_name="ABC Heating",
+        city="Austin",
+        phones=["+1 512 555 0100"],
+        source_name="Provider C",
+        industry_match=True,
+        location_match=True,
+    )
+
+    result = _run_identity_matching_campaign(
+        monkeypatch,
+        [first],
+        [second],
+        [ambiguous],
+    )
+
+    assert result["status"] == "completed"
+    assert result["discovered_count"] == 3
+    assert len(result["leads"]) == 3
+
+    ambiguous_leads = [
+        lead for lead in result["leads"]
+        if lead["website"] is None
+    ]
+
+    assert len(ambiguous_leads) == 1
+    assert ambiguous_leads[0]["phones"] == ["+1 512 555 0100"]
+    assert ambiguous_leads[0]["source_names"] == ["Provider C"]
+
+
+def test_existing_lead_without_website_is_updated_by_later_discovery(monkeypatch):
+    class MutableProvider(FakeProvider):
+        name = "Mutable Identity Provider"
+        results = []
+        error = None
+
+    class EmptyProvider(FakeProvider):
+        results = []
+        error = None
+
+    monkeypatch.setattr(discovery.settings, "geoapify_api_key", "test-key")
+    monkeypatch.setattr(discovery.settings, "foursquare_api_key", "")
+    monkeypatch.setattr(discovery.settings, "getprospect_api_key", "")
+    monkeypatch.setattr(discovery.settings, "website_enrichment_enabled", False)
+
+    monkeypatch.setattr(discovery, "GeoapifyProvider", MutableProvider)
+    monkeypatch.setattr(discovery, "OpenStreetMapProvider", EmptyProvider)
+
+    first = DiscoveryResult(
+        company_name="North Austin Heating LLC",
+        city="Austin",
+        phones=["+1 512 555 0100"],
+        source_name="Initial Provider",
+        industry_match=True,
+        location_match=True,
+    )
+
+    MutableProvider.results = [first]
+
+    with SessionLocal() as db:
+        campaign = Campaign(
+            name="Existing lead identity update",
+            industry="HVAC",
+            location="Austin, Texas, USA",
+        )
+        db.add(campaign)
+        db.flush()
+
+        first_job = DiscoveryJob(
+            campaign_id=campaign.id,
+            requested_limit=10,
+        )
+        db.add(first_job)
+        db.commit()
+
+        campaign_id = campaign.id
+        first_job_id = first_job.id
+
+    discovery.run_discovery_job(first_job_id, SessionLocal)
+
+    second = DiscoveryResult(
+        company_name="North Austin Heating",
+        website="https://northaustinheating.example",
+        city="Austin",
+        emails=["info@northaustinheating.example"],
+        source_name="Later Provider",
+        industry_match=True,
+        location_match=True,
+    )
+
+    MutableProvider.results = [second]
+
+    with SessionLocal() as db:
+        second_job = DiscoveryJob(
+            campaign_id=campaign_id,
+            requested_limit=10,
+        )
+        db.add(second_job)
+        db.commit()
+        second_job_id = second_job.id
+
+    discovery.run_discovery_job(second_job_id, SessionLocal)
+
+    with SessionLocal() as db:
+        second_job = db.get(DiscoveryJob, second_job_id)
+
+        leads = db.scalars(
+            select(Lead).where(Lead.campaign_id == campaign_id)
+        ).all()
+
+        assert second_job.status == "completed"
+        assert second_job.inserted_count == 0
+        assert second_job.updated_count == 1
+
+        assert len(leads) == 1
+        assert leads[0].website == "https://northaustinheating.example"
+        assert leads[0].domain == "northaustinheating.example"
+        assert leads[0].emails == ["info@northaustinheating.example"]
+        assert set(leads[0].source_names) == {
+            "Initial Provider",
+            "Later Provider",
+        }
+
+        campaign = db.get(Campaign, campaign_id)
+        if campaign is not None:
+            db.delete(campaign)
+            db.commit()
+
+
+
+def test_leads_are_persisted_before_next_provider_runs(monkeypatch):
+    first = DiscoveryResult(
+        company_name="Incremental Save HVAC",
+        website="https://incremental-save.example",
+        city="Houston",
+        source_name="Provider A",
+        industry_match=True,
+        location_match=True,
+    )
+
+    class ProviderA(FakeProvider):
+        name = "Provider A"
+        results = [first]
+        error = None
+
+    class ProviderB(FakeProvider):
+        name = "Provider B"
+        results = []
+        error = None
+
+        def search(self, industry, location, limit):
+            with SessionLocal() as check_db:
+                saved = check_db.query(Lead).filter(
+                    Lead.company_name == "Incremental Save HVAC"
+                ).first()
+
+                assert saved is not None, (
+                    "Provider A's lead must be committed before Provider B starts."
+                )
+
+            return []
+
+    class ProviderC(FakeProvider):
+        name = "Provider C"
+        results = []
+        error = None
+
+    monkeypatch.setattr(discovery.settings, "geoapify_api_key", "test-geo-key")
+    monkeypatch.setattr(discovery.settings, "foursquare_api_key", "test-fsq-key")
+    monkeypatch.setattr(discovery, "GeoapifyProvider", ProviderA)
+    monkeypatch.setattr(discovery, "FoursquareProvider", ProviderB)
+    monkeypatch.setattr(discovery, "OpenStreetMapProvider", ProviderC)
+
+    with SessionLocal() as db:
+        campaign = Campaign(
+            name="Incremental persistence test",
+            industry="HVAC",
+            location="Houston, TX",
+        )
+        db.add(campaign)
+        db.flush()
+
+        job = DiscoveryJob(
+            campaign_id=campaign.id,
+            requested_limit=5,
+        )
+        db.add(job)
+        db.commit()
+        job_id = job.id
+
+    discovery.run_discovery_job(job_id, SessionLocal)
+
+    with SessionLocal() as db:
+        job = db.get(DiscoveryJob, job_id)
+        leads = db.query(Lead).filter(
+            Lead.campaign_id == job.campaign_id
+        ).all()
+
+        assert job.status == "completed"
+        assert job.inserted_count == 1
+        assert len(leads) == 1
+
+
+def test_supplier_industry_match_is_recalculated_and_persisted(monkeypatch):
+    supplier = DiscoveryResult(
+        company_name="Aces AC Supply",
+        website="https://aces-supply.example",
+        industry="Heating, Ventilating and Air Conditioning Contractor",
+        city="Austin",
+        source_name="Provider A",
+        industry_match=True,
+        location_match=True,
+    )
+
+    campaign_id_holder = {}
+
+    class ProviderA(FakeProvider):
+        name = "Provider A"
+        results = [supplier]
+        error = None
+
+    class ProviderB(FakeProvider):
+        name = "Provider B"
+        results = []
+        error = None
+
+        def search(self, industry, location, limit):
+            # Provider A's incremental save must already contain
+            # the classifier's result, not the provider's raw True.
+            with SessionLocal() as check_db:
+                saved = check_db.scalar(
+                    select(Lead).where(
+                        Lead.campaign_id == campaign_id_holder["id"],
+                        Lead.company_name == "Aces AC Supply",
+                    )
+                )
+
+                assert saved is not None, (
+                    "Provider A's lead must be saved before Provider B starts."
+                )
+                assert saved.industry_match is False, (
+                    "Supplier classification must be persisted as False "
+                    "during incremental saving."
+                )
+
+            return []
+
+    class ProviderC(FakeProvider):
+        name = "Provider C"
+        results = []
+        error = None
+
+    monkeypatch.setattr(discovery.settings, "geoapify_api_key", "test-geo-key")
+    monkeypatch.setattr(discovery.settings, "foursquare_api_key", "test-fsq-key")
+    monkeypatch.setattr(discovery, "GeoapifyProvider", ProviderA)
+    monkeypatch.setattr(discovery, "FoursquareProvider", ProviderB)
+    monkeypatch.setattr(discovery, "OpenStreetMapProvider", ProviderC)
+
+    with SessionLocal() as db:
+        campaign = Campaign(
+            name="Industry persistence regression",
+            industry="HVAC",
+            location="Austin, TX",
+            targeting={
+                "industries": ["HVAC"],
+                "sub_industries": ["Repairing ACs"],
+            },
+        )
+        db.add(campaign)
+        db.flush()
+
+        job = DiscoveryJob(
+            campaign_id=campaign.id,
+            requested_limit=5,
+        )
+        db.add(job)
+        db.commit()
+
+        campaign_id = campaign.id
+        job_id = job.id
+        campaign_id_holder["id"] = campaign_id
+
+    try:
+        discovery.run_discovery_job(job_id, SessionLocal)
+
+        with SessionLocal() as db:
+            job = db.get(DiscoveryJob, job_id)
+            leads = db.scalars(
+                select(Lead).where(Lead.campaign_id == campaign_id)
+            ).all()
+
+            assert job.status == "completed", job.error_message
+            assert len(leads) == 1
+            assert leads[0].company_name == "Aces AC Supply"
+            assert leads[0].industry_match is False
+            assert leads[0].status == "company_only"
+
+    finally:
+        with SessionLocal() as db:
+            campaign = db.get(Campaign, campaign_id)
+            if campaign is not None:
+                db.delete(campaign)
+                db.commit()

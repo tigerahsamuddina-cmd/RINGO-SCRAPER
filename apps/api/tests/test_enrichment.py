@@ -1,4 +1,17 @@
+import httpx
+from urllib.parse import urlsplit
+
+import app.services.enrichment as enrichment
 from app.services.enrichment import _parse_page, _is_public_url
+
+from datetime import datetime, timedelta, timezone
+
+from sqlalchemy import create_engine, select
+from sqlalchemy.orm import sessionmaker
+
+from app.db.session import Base
+from app.models.entities import WebsiteEnrichmentCache
+
 
 
 def test_company_website_extracts_public_contacts_and_executives():
@@ -19,10 +32,10 @@ def test_company_website_extracts_public_contacts_and_executives():
       </script>
     </head>
     <body>
-      <a href="mailto:info@acme.test">Email us</a>
+      <a href="mailto:info@acme-validation.com">Email us</a>
       <a href="tel:+17135550100">Call us</a>
       <a href="/contact-us">Contact</a>
-      <p>Contact sales@acme.test for business services.</p>
+      <p>Contact sales@acme-validation.com for business services.</p>
     </body>
     </html>
     """
@@ -32,8 +45,8 @@ def test_company_website_extracts_public_contacts_and_executives():
         html,
     )
 
-    assert "info@acme.test" in result["emails"]
-    assert "sales@acme.test" in result["emails"]
+    assert "info@acme-validation.com" in result["emails"]
+    assert "sales@acme-validation.com" in result["emails"]
     assert "+17135550100" in result["phones"]
     assert result["description"] == "Managed IT services in Houston"
     assert result["decision_makers"][0]["name"] == "Jane Smith"
@@ -63,3 +76,457 @@ def test_website_enrichment_rejects_local_and_non_http_urls():
     assert not _is_public_url("file:///etc/passwd")
     assert not _is_public_url("javascript:alert(1)")
     assert not _is_public_url("http://192.168.1.1")
+
+def test_html_leadership_extracts_unicode_person_names():
+    html = """
+    <html>
+    <body>
+        <h2>Jos\u00e9 O'Connor</h2>
+        <p>Chief Executive Officer</p>
+
+        <h2>Jean-Luc Picard</h2>
+        <p>Founder</p>
+    </body>
+    </html>
+    """
+
+    result = _parse_page("https://acme.test/team", html)
+
+    names = {
+        person["name"]
+        for person in result["decision_makers"]
+    }
+
+    assert "Jos\u00e9 O'Connor" in names
+    assert "Jean-Luc Picard" in names
+
+
+def test_enrich_one_uses_common_leadership_paths(monkeypatch):
+    requests = []
+    request_user_agents = []
+
+    homepage = """
+    <html>
+    <body>
+        <h1>Acme</h1>
+        <p>Welcome to our company.</p>
+    </body>
+    </html>
+    """
+
+    leadership = """
+    <html>
+    <body>
+        <h2>Jane Smith</h2>
+        <p>CEO</p>
+    </body>
+    </html>
+    """
+
+    def handler(request):
+        requests.append(request.url.path)
+        request_user_agents.append(request.headers.get('user-agent'))
+
+        if request.url.path == "/":
+            return httpx.Response(
+                200,
+                headers={"content-type": "text/html; charset=utf-8"},
+                text=homepage,
+                request=request,
+            )
+
+        if request.url.path == "/leadership":
+            return httpx.Response(
+                200,
+                headers={"content-type": "text/html; charset=utf-8"},
+                text=leadership,
+                request=request,
+            )
+
+        return httpx.Response(404, request=request)
+
+    real_client = httpx.Client
+
+    def mock_client(*args, **kwargs):
+        kwargs["transport"] = httpx.MockTransport(handler)
+        return real_client(*args, **kwargs)
+
+    monkeypatch.setattr(
+        enrichment.httpx,
+        "Client",
+        mock_client,
+    )
+
+    # Keep the test independent of external DNS and network access.
+    monkeypatch.setattr(
+        enrichment,
+        "_is_public_url",
+        lambda url: True,
+    )
+
+    result = enrichment._enrich_one({
+        "website": "https://acme.test",
+    })
+
+    assert "/leadership" in requests
+    assert request_user_agents
+    assert all(
+        agent == enrichment.settings.website_enrichment_user_agent
+        for agent in request_user_agents
+    )
+    assert "Jane Smith" in {
+        person["name"]
+        for person in result["decision_makers"]
+    }
+
+    metadata_requests = {
+        "/robots.txt",
+        "/sitemap.xml",
+    }
+    page_requests = [
+        path for path in requests
+        if path not in metadata_requests
+        and not path.endswith(".xml")
+    ]
+    assert len(page_requests) <= enrichment.MAX_PAGES_PER_WEBSITE
+
+
+def test_candidate_contact_urls_keep_discovered_links_first():
+    result = enrichment._candidate_contact_urls(
+        "https://acme.test",
+        [
+            "https://acme.test/contact",
+            "https://external.test/team",
+        ],
+    )
+
+    assert result[0] == "https://acme.test/contact"
+    assert all(
+        enrichment._same_host("https://acme.test", url)
+        for url in result
+    )
+
+    paths = {
+        urlsplit(url).path
+        for url in result
+    }
+
+    assert "/leadership" in paths
+    assert "/our-team" in paths
+
+def _website_cache_test_database():
+    engine = create_engine("sqlite:///:memory:")
+    Base.metadata.create_all(engine)
+    return engine, sessionmaker(bind=engine)
+
+
+def _enable_website_cache(monkeypatch):
+    monkeypatch.setattr(enrichment.settings, "website_enrichment_enabled", True)
+    monkeypatch.setattr(enrichment.settings, "website_enrichment_max_leads", 12)
+    monkeypatch.setattr(enrichment.settings, "website_enrichment_cache_ttl_days", 30)
+
+
+def test_website_cache_reuses_results_across_sessions(monkeypatch):
+    _enable_website_cache(monkeypatch)
+    calls = []
+
+    def fake_enrich(candidate):
+        calls.append(candidate["company_name"])
+        return {
+            "emails": ["owner@acme-validation.com"],
+            "phones": ["2815550100"],
+            "decision_makers": [{
+                "name": "Jane Smith",
+                "title": "CEO",
+                "confidence": 0.84,
+            }],
+            "description": "HVAC company services.",
+        }
+
+    monkeypatch.setattr(enrichment, "_enrich_one", fake_enrich)
+    engine, factory = _website_cache_test_database()
+
+    first = {
+        "company_name": "Acme LLC",
+        "website": "https://www.acme.test",
+        "emails": [],
+        "phones": [],
+        "decision_makers": [],
+    }
+
+    with factory() as db:
+        report1 = enrichment.enrich_candidates([first], db=db)
+        db.commit()
+
+    assert report1["cache_saved"] == 1
+    assert report1["network_attempted"] == 1
+
+    second = {
+        "company_name": "ACME",
+        "website": "https://acme.test/about",
+        "emails": [],
+        "phones": [],
+        "decision_makers": [],
+    }
+
+    with factory() as db:
+        report2 = enrichment.enrich_candidates([second], db=db)
+
+    assert calls == ["Acme LLC"]
+    assert report2["cache_hits"] == 1
+    assert report2["network_attempted"] == 0
+    assert second["emails"] == ["owner@acme-validation.com"]
+    assert second["decision_makers"][0]["name"] == "Jane Smith"
+
+    engine.dispose()
+
+
+def test_website_cache_stores_successful_empty_results(monkeypatch):
+    _enable_website_cache(monkeypatch)
+    calls = []
+
+    def fake_enrich(candidate):
+        calls.append(candidate["company_name"])
+        return {
+            "emails": [],
+            "phones": [],
+            "decision_makers": [],
+            "description": None,
+        }
+
+    monkeypatch.setattr(enrichment, "_enrich_one", fake_enrich)
+    engine, factory = _website_cache_test_database()
+
+    for _ in range(2):
+        candidate = {
+            "company_name": "No Contacts HVAC",
+            "website": "https://nocontacts.test",
+            "decision_makers": [],
+        }
+
+        with factory() as db:
+            report = enrichment.enrich_candidates([candidate], db=db)
+            db.commit()
+
+    assert len(calls) == 1
+    assert report["cache_hits"] == 1
+    assert report["network_attempted"] == 0
+    assert report["enriched"] == 0
+
+    engine.dispose()
+
+
+def test_website_cache_refreshes_expired_entries(monkeypatch):
+    _enable_website_cache(monkeypatch)
+    calls = []
+
+    def fake_enrich(candidate):
+        calls.append(candidate["company_name"])
+        return {
+            "emails": ["new@refresh-validation.com"],
+            "phones": [],
+            "decision_makers": [],
+            "description": "Updated company information.",
+        }
+
+    monkeypatch.setattr(enrichment, "_enrich_one", fake_enrich)
+    engine, factory = _website_cache_test_database()
+
+    candidate = {
+        "company_name": "Refresh HVAC",
+        "website": "https://refresh.test",
+        "decision_makers": [],
+    }
+
+    with factory() as db:
+        enrichment.enrich_candidates([candidate], db=db)
+        db.commit()
+
+    with factory() as db:
+        record = db.scalar(select(WebsiteEnrichmentCache))
+        record.expires_at = datetime.now(timezone.utc) - timedelta(days=1)
+        db.commit()
+
+    refreshed = {
+        "company_name": "Refresh HVAC",
+        "website": "https://refresh.test",
+        "decision_makers": [],
+    }
+
+    with factory() as db:
+        report = enrichment.enrich_candidates([refreshed], db=db)
+        db.commit()
+
+    assert len(calls) == 2
+    assert report["cache_misses"] == 1
+    assert report["network_attempted"] == 1
+    assert report["cache_saved"] == 1
+    assert refreshed["emails"] == ["new@refresh-validation.com"]
+
+    engine.dispose()
+
+
+def test_website_fetch_failures_are_not_cached(monkeypatch):
+    _enable_website_cache(monkeypatch)
+    calls = []
+
+    def failed_fetch(candidate):
+        calls.append(candidate["company_name"])
+        return None
+
+    monkeypatch.setattr(enrichment, "_enrich_one", failed_fetch)
+    engine, factory = _website_cache_test_database()
+
+    for _ in range(2):
+        candidate = {
+            "company_name": "Unavailable Website",
+            "website": "https://unavailable.test",
+            "decision_makers": [],
+        }
+
+        with factory() as db:
+            report = enrichment.enrich_candidates([candidate], db=db)
+            db.commit()
+
+    with factory() as db:
+        records = db.scalars(select(WebsiteEnrichmentCache)).all()
+
+    assert len(calls) == 2
+    assert report["errors"] == 1
+    assert report["cache_saved"] == 0
+    assert records == []
+
+    engine.dispose()
+
+
+def test_sitemap_discovery_follows_robots_sitemap_index(monkeypatch):
+    requests = []
+
+    documents = {
+        "/robots.txt": (
+            "User-agent: *\n"
+            "Allow: /\n"
+            "Sitemap: https://acme.test/sitemap-index.xml\n"
+        ),
+        "/sitemap-index.xml": """
+            <sitemapindex>
+              <sitemap>
+                <loc>https://acme.test/team-sitemap.xml</loc>
+              </sitemap>
+            </sitemapindex>
+        """,
+        "/team-sitemap.xml": """
+            <urlset>
+              <url><loc>https://acme.test/leadership</loc></url>
+              <url><loc>https://acme.test/about/team</loc></url>
+              <url><loc>https://acme.test/products</loc></url>
+              <url><loc>https://external.test/leadership</loc></url>
+            </urlset>
+        """,
+    }
+
+    def handler(request):
+        requests.append(request.url.path)
+
+        if request.url.path not in documents:
+            return httpx.Response(404, request=request)
+
+        content_type = (
+            "text/plain"
+            if request.url.path == "/robots.txt"
+            else "application/xml"
+        )
+
+        return httpx.Response(
+            200,
+            headers={"content-type": content_type},
+            text=documents[request.url.path],
+            request=request,
+        )
+
+    monkeypatch.setattr(
+        enrichment,
+        "_is_public_url",
+        lambda url: True,
+    )
+
+    with httpx.Client(
+        transport=httpx.MockTransport(handler),
+        follow_redirects=False,
+    ) as client:
+        urls = enrichment._discover_sitemap_urls(
+            client,
+            "https://acme.test",
+        )
+
+    paths = {urlsplit(url).path for url in urls}
+
+    assert "/leadership" in paths
+    assert "/about/team" in paths
+    assert "/products" not in paths
+    assert all("external.test" not in url for url in urls)
+
+    assert "/robots.txt" in requests
+    assert "/sitemap-index.xml" in requests
+    assert "/team-sitemap.xml" in requests
+
+
+def test_sitemap_discovery_respects_document_limit(monkeypatch):
+    requests = []
+
+    def handler(request):
+        path = request.url.path
+        requests.append(path)
+
+        if path == "/robots.txt":
+            return httpx.Response(
+                200,
+                headers={"content-type": "text/plain"},
+                text="Sitemap: https://acme.test/index.xml",
+                request=request,
+            )
+
+        if path == "/index.xml":
+            body = """
+                <sitemapindex>
+                  <sitemap><loc>https://acme.test/map1.xml</loc></sitemap>
+                  <sitemap><loc>https://acme.test/map2.xml</loc></sitemap>
+                  <sitemap><loc>https://acme.test/map3.xml</loc></sitemap>
+                </sitemapindex>
+            """
+            return httpx.Response(
+                200,
+                headers={"content-type": "application/xml"},
+                text=body,
+                request=request,
+            )
+
+        if path in {"/map1.xml", "/map2.xml", "/map3.xml"}:
+            return httpx.Response(
+                200,
+                headers={"content-type": "application/xml"},
+                text="<urlset></urlset>",
+                request=request,
+            )
+
+        return httpx.Response(404, request=request)
+
+    monkeypatch.setattr(
+        enrichment,
+        "_is_public_url",
+        lambda url: True,
+    )
+
+    with httpx.Client(
+        transport=httpx.MockTransport(handler),
+        follow_redirects=False,
+    ) as client:
+        enrichment._discover_sitemap_urls(
+            client,
+            "https://acme.test",
+        )
+
+    xml_requests = [path for path in requests if path.endswith(".xml")]
+
+    assert len(xml_requests) == enrichment.MAX_SITEMAP_DOCUMENTS
+    assert "/map3.xml" not in requests

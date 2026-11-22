@@ -1,8 +1,12 @@
 from __future__ import annotations
 
+import math
 import re
 import time
+from datetime import datetime, timezone
+from email.utils import parsedate_to_datetime
 from threading import Lock
+
 import httpx
 from app.core.config import settings
 from app.services.providers.base import DiscoveryResult
@@ -29,26 +33,99 @@ class OpenStreetMapProvider:
     _geocode_lock = Lock()
     _last_geocode_request = 0.0
 
-    def _request(self, client: httpx.Client, method: str, url: str, **kwargs) -> httpx.Response:
+    RETRYABLE_STATUS_CODES = frozenset({408, 429, 500, 502, 503, 504})
+    MAX_REQUEST_ATTEMPTS = 2
+    MAX_RETRY_DELAY_SECONDS = 10.0
+
+    @staticmethod
+    def _retry_delay(
+        attempt: int,
+        response: httpx.Response | None = None,
+    ) -> float:
+        """Calculate a bounded retry delay, honoring Retry-After when valid."""
+
+        fallback = min((2 ** attempt) * 2.0, 10.0)
+
+        if response is None:
+            return fallback
+
+        retry_after = response.headers.get("Retry-After")
+
+        if not retry_after:
+            return fallback
+
+        try:
+            delay = float(retry_after)
+        except (TypeError, ValueError):
+            try:
+                retry_at = parsedate_to_datetime(retry_after)
+
+                if retry_at.tzinfo is None:
+                    retry_at = retry_at.replace(tzinfo=timezone.utc)
+
+                delay = (
+                    retry_at - datetime.now(timezone.utc)
+                ).total_seconds()
+            except (TypeError, ValueError, OverflowError):
+                return fallback
+
+        if not math.isfinite(delay):
+            return fallback
+
+        return min(
+            max(delay, 0.0),
+            OpenStreetMapProvider.MAX_RETRY_DELAY_SECONDS,
+        )
+
+    def _request(
+        self,
+        client: httpx.Client,
+        method: str,
+        url: str,
+        **kwargs,
+    ) -> httpx.Response:
         last_error: Exception | None = None
-        for attempt in range(3):
+
+        for attempt in range(self.MAX_REQUEST_ATTEMPTS):
             try:
                 response = client.request(method, url, **kwargs)
-                if response.status_code in (429, 502, 503, 504):
-                    if attempt < 2:
-                        retry_after = response.headers.get("Retry-After")
-                        wait = float(retry_after) if retry_after and retry_after.isdigit() else (2 ** attempt) * 2
-                        time.sleep(min(wait, 10))
-                        continue
+
+                if (
+                    response.status_code in self.RETRYABLE_STATUS_CODES
+                    and attempt + 1 < self.MAX_REQUEST_ATTEMPTS
+                ):
+                    time.sleep(self._retry_delay(attempt, response))
+                    continue
+
                 response.raise_for_status()
                 return response
-            except (httpx.TimeoutException, httpx.HTTPStatusError, httpx.NetworkError) as exc:
+
+            except (
+                httpx.TimeoutException,
+                httpx.HTTPStatusError,
+                httpx.NetworkError,
+            ) as exc:
                 last_error = exc
-                if isinstance(exc, httpx.HTTPStatusError) and exc.response.status_code not in (429, 502, 503, 504):
+
+                if (
+                    isinstance(exc, httpx.HTTPStatusError)
+                    and exc.response.status_code
+                    not in self.RETRYABLE_STATUS_CODES
+                ):
                     raise
-                if attempt < 2:
-                    time.sleep((2 ** attempt) * 2)
-        raise RuntimeError(f"OpenStreetMap request failed after retries: {last_error}")
+
+                if attempt + 1 < self.MAX_REQUEST_ATTEMPTS:
+                    retry_response = (
+                        exc.response
+                        if isinstance(exc, httpx.HTTPStatusError)
+                        else None
+                    )
+
+                    time.sleep(self._retry_delay(attempt, retry_response))
+
+        raise RuntimeError(
+            f"OpenStreetMap request failed after retries: {last_error}"
+        )
 
     def _geocode(self, client: httpx.Client, location: str) -> dict:
         key = location.casefold().strip()
@@ -99,7 +176,7 @@ class OpenStreetMapProvider:
 
     def search(self, industry: str, location: str, limit: int) -> list[DiscoveryResult]:
         headers = {"User-Agent": settings.osm_user_agent, "Accept": "application/json"}
-        timeout = httpx.Timeout(settings.provider_timeout_seconds)
+        timeout = httpx.Timeout(min(settings.provider_timeout_seconds, 12.0))
         with httpx.Client(headers=headers, timeout=timeout, follow_redirects=False) as client:
             place = self._geocode(client, location)
 
@@ -120,7 +197,18 @@ class OpenStreetMapProvider:
 
             lat, lon = float(place["lat"]), float(place["lon"])
             query = self._query(lat, lon, industry, limit)
-            response = self._request(client, "POST", settings.overpass_url, data={"data": query})
+            overpass_timeout_seconds = max(
+                1.0,
+                min(float(settings.overpass_request_timeout_seconds), 90.0),
+            )
+
+            response = self._request(
+                client,
+                "POST",
+                settings.overpass_url,
+                data={"data": query},
+                timeout=httpx.Timeout(overpass_timeout_seconds),
+            )
             payload = response.json()
 
         results: list[DiscoveryResult] = []

@@ -47,7 +47,7 @@ def test_missing_decision_maker_prevents_qualified_status():
         "company_name": "Example Managed IT",
         "website": "https://example.com",
         "phones": ["+17135550100"],
-        "emails": ["info@example.com"],
+        "emails": ["info@example-managedit.com"],
         "decision_makers": [],
         "description": "Managed IT services and cybersecurity support.",
         "industry_match": True,
@@ -98,3 +98,92 @@ def test_hospitality_is_not_mistaken_for_it_campaign():
     }
 
     assert assess_industry_match(lead, "Hospitality")
+
+
+def test_hvac_accepts_confirmed_service_contractors():
+    leads = [
+        {
+            "company_name": "Alamo Austin Air Conditioning & Heating",
+            "industry": "hvac_service",
+            "industry_match": True,
+        },
+        {
+            "company_name": "Intelligent Air Services",
+            "industry": "HVAC",
+            "industry_match": True,
+        },
+    ]
+
+    assert all(
+        assess_industry_match(lead, "HVAC")
+        for lead in leads
+    )
+
+
+def test_hvac_rejects_equipment_supplier():
+    lead = {
+        "company_name": "Aces AC Supply",
+        "industry": "Heating, Ventilating and Air Conditioning Contractor",
+        "industry_match": True,
+    }
+
+    assert not assess_industry_match(lead, "HVAC")
+
+
+def test_hvac_rejects_unrelated_pharmacy():
+    lead = {
+        "company_name": "Allergy, Air & More",
+        "industry": "Pharmacy",
+        "industry_match": True,
+    }
+
+    assert not assess_industry_match(lead, "HVAC")
+
+
+def test_hvac_accepts_service_description():
+    lead = {
+        "company_name": "Austin Climate Solutions",
+        "industry": "Local Services",
+        "description": (
+            "HVAC installation, AC repair and heating maintenance."
+        ),
+        "industry_match": False,
+    }
+
+    assert assess_industry_match(lead, "HVAC")
+
+
+def test_plumbing_accepts_contractors_and_rejects_suppliers():
+    contractor = {
+        "company_name": "Houston Plumbing Services",
+        "industry": "Plumbing",
+        "industry_match": True,
+    }
+    supplier = {
+        "company_name": "Houston Plumbing Supply",
+        "industry": "Plumbing",
+        "industry_match": True,
+    }
+
+    assert assess_industry_match(contractor, "Plumbing")
+    assert not assess_industry_match(supplier, "Plumbing")
+
+
+def test_roofing_contractors_are_recognized():
+    lead = {
+        "company_name": "Austin Roofing Contractors",
+        "industry": "Roofing",
+        "industry_match": True,
+    }
+
+    assert assess_industry_match(lead, "Roofing")
+
+
+def test_electrical_contractors_are_recognized():
+    lead = {
+        "company_name": "Houston Electrical Services",
+        "industry": "Electrician",
+        "industry_match": True,
+    }
+
+    assert assess_industry_match(lead, "Electrical")

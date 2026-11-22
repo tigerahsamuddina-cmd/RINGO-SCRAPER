@@ -94,3 +94,21 @@ def test_geoapify_recognizes_it_office_category():
 
     assert "office.it" in INDUSTRY_TERMS["information technology"]
     assert "office.it" in INDUSTRY_TERMS["it services"]
+
+
+def test_geoapify_handles_numeric_company_names():
+    provider = GeoapifyProvider()
+
+    feature = {
+        "properties": {
+            "name": 12345,
+        }
+    }
+
+    result = provider._parse_feature(
+        feature,
+        "HVAC",
+        ("hvac",),
+    )
+
+    assert result is None

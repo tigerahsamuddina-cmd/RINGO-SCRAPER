@@ -38,7 +38,7 @@ def test_jsonld_extracts_cto_and_public_linkedin_profile():
     ava = next(person for person in people if person["name"] == "Ava Chen")
 
     assert ava["title"] == "Chief Technology Officer"
-    assert ava["linkedin_url"] == "https://www.linkedin.com/in/ava-chen/"
+    assert ava["linkedin_url"] == "https://www.linkedin.com/in/ava-chen"
     assert ava["confidence"] == 0.98
     assert ava["source_url"] == "https://example.test/leadership"
 
@@ -130,7 +130,13 @@ def test_enrichment_visits_multiple_pages_with_five_page_limit(monkeypatch):
     })
 
     assert result is not None
-    assert len(requested) == 5
+    # Sitemap metadata requests are separate from company-page crawling.
+    company_page_requests = [
+        page for page in requested
+        if page != "/robots.txt" and not page.lower().endswith(".xml")
+    ]
+
+    assert len(company_page_requests) == 5
     assert len(result["decision_makers"]) == 4
 
     names = {person["name"] for person in result["decision_makers"]}

@@ -3,10 +3,14 @@ from __future__ import annotations
 from contextlib import asynccontextmanager
 from fastapi import FastAPI
 from fastapi.middleware.cors import CORSMiddleware
-from app.api.routes import campaigns, dashboard, system
+from app.api.routes import auth, campaigns, dashboard, system
 from app.core.config import settings
 from app.db.session import Base, engine, SessionLocal
-from app.models import Campaign, DiscoveryJob, Lead  # noqa: F401 - registers models
+from app.db.migrations import run_migrations
+from app.models import (  # noqa: F401 - registers database models
+    Campaign, DiscoveryJob, Lead, User, UserSession, Invitation,
+    GetProspectSearchCache, WebsiteEnrichmentCache,
+)
 from sqlalchemy import select
 from datetime import datetime, timezone
 
@@ -14,6 +18,7 @@ from datetime import datetime, timezone
 @asynccontextmanager
 async def lifespan(app: FastAPI):
     Base.metadata.create_all(bind=engine)
+    run_migrations(engine)
     # A process restart cannot safely resume in-process background jobs.
     with SessionLocal() as db:
         stale_jobs = db.scalars(select(DiscoveryJob).where(DiscoveryJob.status.in_(["queued", "running"]))).all()
@@ -31,9 +36,10 @@ app.add_middleware(
     allow_origins=settings.cors_origins,
     allow_credentials=True,
     allow_methods=["GET", "POST", "PATCH", "DELETE", "OPTIONS"],
-    allow_headers=["Authorization", "Content-Type"],
+    allow_headers=["Authorization", "Content-Type", "X-CSRF-Token"],
 )
 app.include_router(system.router, prefix="/api")
+app.include_router(auth.router, prefix="/api")
 app.include_router(dashboard.router, prefix="/api")
 app.include_router(campaigns.router, prefix="/api")
 

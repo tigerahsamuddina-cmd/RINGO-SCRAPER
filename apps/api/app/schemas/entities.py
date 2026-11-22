@@ -5,11 +5,83 @@ from pydantic import BaseModel, ConfigDict, Field, field_validator
 from app.core.config import settings
 
 
+class CampaignTargeting(BaseModel):
+    """Structured campaign criteria persisted with each campaign."""
+
+    country: str | None = Field(default=None, max_length=120)
+    states: list[str] = Field(default_factory=list, max_length=50)
+    cities: list[str] = Field(default_factory=list, max_length=100)
+    zip_codes: list[str] = Field(default_factory=list, max_length=100)
+    radius_miles: int | None = Field(default=None, ge=1, le=100)
+
+    industries: list[str] = Field(default_factory=list, max_length=25)
+    sub_industries: list[str] = Field(default_factory=list, max_length=50)
+    keywords: list[str] = Field(default_factory=list, max_length=50)
+    excluded_keywords: list[str] = Field(default_factory=list, max_length=50)
+
+    company_sizes: list[str] = Field(default_factory=list, max_length=10)
+    company_types: list[str] = Field(default_factory=list, max_length=10)
+    require_website: bool = False
+
+    decision_maker_departments: list[str] = Field(default_factory=list, max_length=20)
+    decision_maker_titles: list[str] = Field(default_factory=list, max_length=50)
+    seniority_levels: list[str] = Field(default_factory=list, max_length=10)
+    max_decision_makers_per_company: int = Field(default=3, ge=1, le=10)
+
+    @field_validator(
+        "states",
+        "cities",
+        "zip_codes",
+        "industries",
+        "sub_industries",
+        "keywords",
+        "excluded_keywords",
+        "company_sizes",
+        "company_types",
+        "decision_maker_departments",
+        "decision_maker_titles",
+        "seniority_levels",
+        mode="before",
+    )
+    @classmethod
+    def normalize_lists(cls, values):
+        if values is None:
+            return []
+        if isinstance(values, str):
+            values = values.splitlines()
+
+        result = []
+        seen = set()
+
+        for raw in values:
+            value = str(raw).strip()
+            if not value:
+                continue
+            if len(value) > 180:
+                raise ValueError("Targeting entries must be 180 characters or fewer")
+
+            key = value.casefold()
+            if key not in seen:
+                result.append(value)
+                seen.add(key)
+
+        return result
+
+    @field_validator("country")
+    @classmethod
+    def normalize_country(cls, value):
+        if value is None:
+            return None
+        value = value.strip()
+        return value or None
+
+
 class CampaignCreate(BaseModel):
     name: str = Field(min_length=2, max_length=160)
     industry: str = Field(min_length=2, max_length=100)
     location: str = Field(min_length=2, max_length=180)
     description: str | None = Field(default=None, max_length=3000)
+    targeting: CampaignTargeting = Field(default_factory=CampaignTargeting)
 
     @field_validator("name", "industry", "location")
     @classmethod
@@ -27,13 +99,14 @@ class CampaignRead(BaseModel):
     industry: str
     location: str
     description: str | None
+    targeting: CampaignTargeting = Field(default_factory=CampaignTargeting)
     status: str
     created_at: datetime
 
 
 class DiscoveryRequest(BaseModel):
     limit: int = Field(default=settings.discovery_default_limit, ge=1, le=settings.discovery_max_limit)
-    locations: list[str] = Field(default_factory=list, max_length=10)
+    locations: list[str] = Field(default_factory=list, max_length=100)
 
     @field_validator("locations")
     @classmethod

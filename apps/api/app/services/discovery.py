@@ -10,14 +10,23 @@ from app.core.config import settings
 from app.services.normalization import (
     dedupe_phones,
     make_dedupe_key,
+    normalize_company,
     normalize_domain,
+    phone_region_from_country,
 )
-from app.services.scoring import score_lead, assess_industry_match
+from app.services.scoring import (
+    score_lead,
+    assess_industry_match,
+    select_top_candidates,
+)
 from app.services.enrichment import enrich_candidates, filter_business_emails
+from app.services.decision_makers import merge_decision_makers
+from app.services.getprospect import GetProspectProvider
 from app.services.providers import (
     GeoapifyProvider,
     FoursquareProvider,
     OpenStreetMapProvider,
+    OvertureProvider,
 )
 
 
@@ -33,7 +42,9 @@ def _merge_unique(old: list | None, new: list | None) -> list:
     return result
 
 
-def _candidate_dict(item) -> dict:
+def _candidate_dict(item, default_region=None) -> dict:
+    country = item.country or phone_region_from_country(default_region)
+
     return {
         "company_name": item.company_name,
         "website": item.website,
@@ -41,8 +52,11 @@ def _candidate_dict(item) -> dict:
         "address": item.address,
         "city": item.city,
         "region": item.region,
-        "country": item.country,
-        "phones": dedupe_phones(item.phones),
+        "country": country,
+        "phones": dedupe_phones(
+            item.phones,
+            default_region=country,
+        ),
         "emails": filter_business_emails(item.emails),
         "decision_makers": [],
         "description": item.description,
@@ -51,6 +65,414 @@ def _candidate_dict(item) -> dict:
         "industry_match": bool(item.industry_match),
         "location_match": bool(item.location_match),
     }
+
+
+
+
+def _unique_target_values(values) -> list[str]:
+    if not values:
+        return []
+
+    if isinstance(values, str):
+        values = [values]
+
+    result = []
+    seen = set()
+
+    for raw in values:
+        value = str(raw).strip()
+        key = value.casefold()
+
+        if value and key not in seen:
+            result.append(value)
+            seen.add(key)
+
+    return result
+
+
+def _build_campaign_search_locations(campaign) -> list[str]:
+    targeting = campaign.targeting or {}
+
+    country = str(targeting.get("country") or "").strip()
+    states = _unique_target_values(targeting.get("states"))
+    cities = _unique_target_values(targeting.get("cities"))
+    zip_codes = _unique_target_values(targeting.get("zip_codes"))
+
+    locations = []
+
+    if cities:
+        if len(states) > 1 and any("," not in city for city in cities):
+            raise ValueError(
+                "When selecting multiple states, enter each city with its "
+                "state, for example 'Austin, Texas'."
+            )
+
+        for city in cities:
+            value = city
+
+            if len(states) == 1 and "," not in value:
+                value = f"{value}, {states[0]}"
+
+            if country and country.casefold() not in value.casefold():
+                value = f"{value}, {country}"
+
+            locations.append(value)
+
+    elif states:
+        for state in states:
+            value = state
+
+            if country and country.casefold() not in value.casefold():
+                value = f"{value}, {country}"
+
+            locations.append(value)
+
+    for postal_code in zip_codes:
+        value = postal_code
+
+        if len(states) == 1:
+            value = f"{value}, {states[0]}"
+
+        if country and country.casefold() not in value.casefold():
+            value = f"{value}, {country}"
+
+        locations.append(value)
+
+    if not locations:
+        locations = [country or campaign.location]
+
+    locations = _unique_target_values(locations)
+
+    if len(locations) > 100:
+        raise ValueError("A campaign supports a maximum of 100 search locations.")
+
+    return locations
+
+
+def _campaign_search_industries(campaign) -> list[str]:
+    targeting = campaign.targeting or {}
+
+    selected = _unique_target_values(
+        targeting.get("industries") or [campaign.industry]
+    )
+
+    selected.extend(
+        value for value in _unique_target_values(
+            targeting.get("sub_industries")
+        )
+        if value.casefold() not in {item.casefold() for item in selected}
+    )
+
+    if not selected:
+        selected = [campaign.industry]
+
+    if len(selected) > 25:
+        raise ValueError("A campaign supports a maximum of 25 industry searches.")
+
+    return selected
+
+
+def _matches_campaign_keywords(candidate: dict, targeting: dict) -> bool:
+    evidence = " ".join(
+        str(candidate.get(field) or "")
+        for field in (
+            "company_name",
+            "website",
+            "industry",
+            "description",
+        )
+    ).casefold()
+
+    included = _unique_target_values(targeting.get("keywords"))
+    excluded = _unique_target_values(targeting.get("excluded_keywords"))
+
+    if included and not any(word.casefold() in evidence for word in included):
+        return False
+
+    if any(word.casefold() in evidence for word in excluded):
+        return False
+
+    return True
+
+
+
+
+def _persist_job_progress(db, job, logs, collected, providers_used):
+    """Persist live discovery progress so the dashboard can report it."""
+    job.provider_logs = [dict(entry) for entry in logs]
+    job.discovered_count = len(collected)
+    job.providers_used = list(providers_used)
+    db.commit()
+
+
+def _record_value(record, field):
+    if isinstance(record, dict):
+        return record.get(field)
+    return getattr(record, field, None)
+
+
+def _normalize_location_part(value):
+    return "".join(
+        character
+        for character in str(value or "").casefold()
+        if character.isalnum()
+    )
+
+
+def _location_identity(record):
+    city = _record_value(record, "city")
+    region = _record_value(record, "region")
+    country = _record_value(record, "country")
+
+    fallback = _record_value(record, "_search_location")
+
+    if fallback:
+        parts = [part.strip() for part in str(fallback).split(",")]
+
+        if len(parts) >= 2:
+            city = city or parts[0]
+            region = region or parts[1]
+
+            if len(parts) >= 3:
+                country = country or parts[2]
+
+    normalized_city = _normalize_location_part(city)
+
+    if not normalized_city:
+        return None
+
+    return (
+        normalized_city,
+        _normalize_location_part(region),
+        _normalize_location_part(country),
+    )
+
+
+def _candidate_match_rank(left, right):
+    """Return 2 for an exact-domain match, 1 for a safe fallback match, 0 otherwise."""
+
+    left_domain = (
+        normalize_domain(_record_value(left, "website"))
+        or _record_value(left, "domain")
+    )
+    right_domain = (
+        normalize_domain(_record_value(right, "website"))
+        or _record_value(right, "domain")
+    )
+
+    if left_domain and right_domain:
+        return 2 if left_domain == right_domain else 0
+
+    left_name = normalize_company(
+        str(_record_value(left, "company_name") or "")
+    )
+    right_name = normalize_company(
+        str(_record_value(right, "company_name") or "")
+    )
+
+    if not left_name or left_name != right_name:
+        return 0
+
+    left_location = _location_identity(left)
+    right_location = _location_identity(right)
+
+    if not left_location or not right_location:
+        return 0
+
+    if left_location[0] != right_location[0]:
+        return 0
+
+    for left_part, right_part in zip(
+        left_location[1:],
+        right_location[1:],
+    ):
+        if left_part and right_part and left_part != right_part:
+            return 0
+
+    return 1
+
+
+def _find_matching_candidate_key(collected, candidate):
+    """Only merge an unambiguous best match."""
+
+    matches = []
+
+    for key, current in collected.items():
+        rank = _candidate_match_rank(current, candidate)
+
+        if rank:
+            matches.append((rank, key))
+
+    if not matches:
+        return None
+
+    best_rank = max(rank for rank, _ in matches)
+    best_matches = [
+        key for rank, key in matches
+        if rank == best_rank
+    ]
+
+    return best_matches[0] if len(best_matches) == 1 else None
+
+
+def _merge_candidate_records(current, candidate):
+    current["phones"] = dedupe_phones(
+        current.get("phones", []) + candidate.get("phones", []),
+        default_region=current.get("country") or candidate.get("country"),
+    )
+
+    current["emails"] = filter_business_emails(
+        _merge_unique(
+            current.get("emails"),
+            candidate.get("emails"),
+        )
+    )
+
+    current["source_names"] = _merge_unique(
+        current.get("source_names"),
+        candidate.get("source_names"),
+    )
+
+    current["source_urls"] = _merge_unique(
+        current.get("source_urls"),
+        candidate.get("source_urls"),
+    )
+
+    current["decision_makers"] = merge_decision_makers(
+        current.get("decision_makers", []),
+        candidate.get("decision_makers", []),
+    )
+
+    current["industry_match"] = (
+        current.get("industry_match", False)
+        or candidate.get("industry_match", False)
+    )
+
+    current["location_match"] = (
+        current.get("location_match", False)
+        or candidate.get("location_match", False)
+    )
+
+    for field in (
+        "website",
+        "industry",
+        "address",
+        "city",
+        "region",
+        "country",
+        "description",
+    ):
+        if not current.get(field) and candidate.get(field):
+            current[field] = candidate[field]
+
+    if not current.get("_search_location"):
+        current["_search_location"] = candidate.get("_search_location")
+
+    return current
+
+
+def _find_existing_lead(db, campaign_id, key, candidate):
+    """Find an existing campaign lead without guessing between ambiguous companies."""
+
+    exact = db.scalar(
+        select(Lead).where(
+            Lead.campaign_id == campaign_id,
+            Lead.dedupe_key == key,
+        )
+    )
+
+    if exact is not None:
+        return exact
+
+    existing_leads = db.scalars(
+        select(Lead).where(Lead.campaign_id == campaign_id)
+    ).all()
+
+    matches = []
+
+    for lead in existing_leads:
+        rank = _candidate_match_rank(lead, candidate)
+
+        if rank:
+            matches.append((rank, lead))
+
+    if not matches:
+        return None
+
+    best_rank = max(rank for rank, _ in matches)
+    best_matches = [
+        lead for rank, lead in matches
+        if rank == best_rank
+    ]
+
+    return best_matches[0] if len(best_matches) == 1 else None
+
+
+def _persist_new_discovery_leads(
+    db, campaign, collected, saved_keys
+):
+    """Save newly discovered companies before external enrichment."""
+    added = False
+
+    for key, candidate in collected.items():
+        candidate["industry_match"] = assess_industry_match(
+            candidate,
+            campaign.industry,
+        )
+
+        if key in saved_keys:
+            continue
+
+        existing = _find_existing_lead(
+            db,
+            campaign.id,
+            key,
+            candidate,
+        )
+
+        if existing:
+            continue
+
+        score, status, notes = score_lead(
+            candidate,
+            campaign.industry,
+            campaign.location,
+        )
+
+        db.add(
+            Lead(
+                campaign_id=campaign.id,
+                dedupe_key=key,
+                company_name=candidate["company_name"],
+                website=candidate["website"],
+                domain=normalize_domain(candidate["website"]),
+                industry=candidate["industry"],
+                address=candidate["address"],
+                city=candidate["city"],
+                region=candidate["region"],
+                country=candidate["country"],
+                phones=candidate["phones"],
+                emails=candidate["emails"],
+                linkedin_url=None,
+                decision_makers=candidate["decision_makers"],
+                industry_match=candidate["industry_match"],
+                location_match=candidate["location_match"],
+                description=candidate["description"],
+                source_names=candidate["source_names"],
+                source_urls=candidate["source_urls"],
+                score=score,
+                status=status,
+                validation_notes=notes,
+            )
+        )
+
+        saved_keys.add(key)
+        added = True
+
+    if added:
+        db.commit()
+
+    return saved_keys
 
 
 def run_discovery_job(
@@ -79,23 +501,31 @@ def run_discovery_job(
         job.started_at = datetime.now(timezone.utc)
         db.commit()
 
-        # Normalize and deduplicate requested search locations.
-        locations = []
-        seen_locations = set()
+        targeting = campaign.targeting or {}
 
-        for raw_location in search_locations or [campaign.location]:
-            location = raw_location.strip()
-            if location and location.casefold() not in seen_locations:
-                locations.append(location)
-                seen_locations.add(location.casefold())
+        locations = (
+            _unique_target_values(search_locations)
+            if search_locations
+            else _build_campaign_search_locations(campaign)
+        )
 
         if not locations:
             locations = [campaign.location]
 
-        if len(locations) > 10:
-            raise ValueError("A discovery run supports a maximum of 10 locations")
+        if len(locations) > 100:
+            raise ValueError("A discovery run supports a maximum of 100 locations.")
 
-        # Initialize all configured discovery providers.
+        industries = _campaign_search_industries(campaign)
+
+        # Limit provider requests to keep large campaigns predictable.
+        search_combinations = len(locations) * len(industries)
+
+        if search_combinations > 100:
+            raise ValueError(
+                "This campaign creates more than 100 location/industry "
+                "combinations. Reduce the number of locations or industries."
+            )
+
         providers = []
 
         if settings.geoapify_api_key:
@@ -105,90 +535,300 @@ def run_discovery_job(
             providers.append(FoursquareProvider())
 
         providers.append(OpenStreetMapProvider())
+        providers.append(OvertureProvider())
 
         collected: dict[str, dict] = {}
         logs: list[dict] = []
         providers_used: list[str] = []
 
-        # Divide the requested lead budget across locations.
-        per_location_limit = max(
+        per_search_limit = max(
             1,
-            (job.requested_limit + len(locations) - 1) // len(locations),
+            (job.requested_limit + search_combinations - 1)
+            // search_combinations,
         )
 
-        # Every configured provider searches every requested location.
+        filter_counts = {
+            "missing_website": 0,
+            "keyword_mismatch": 0,
+            "excluded_keyword": 0,
+        }
+
+        require_website = bool(targeting.get("require_website"))
+
+        included_keywords = _unique_target_values(
+            targeting.get("keywords")
+        )
+        excluded_keywords = _unique_target_values(
+            targeting.get("excluded_keywords")
+        )
+
+        saved_during_discovery: set[str] = set()
+        osm_is_focused_enough = search_combinations <= 4
+
+        # Avoid slow public Overpass searches on broad campaigns when
+        # Geoapify or Foursquare can cover the full targeting matrix.
         for provider in providers:
-            for location in locations:
-                try:
-                    items = provider.search(
-                        campaign.industry,
-                        location,
-                        per_location_limit,
+            if (
+                provider.name.casefold().startswith("openstreetmap")
+                and not osm_is_focused_enough
+                and len(providers) > 1
+            ):
+                logs.append({
+                    "provider": provider.name,
+                    "status": "skipped",
+                    "message": (
+                        "Skipped for a broad campaign. OpenStreetMap "
+                        "remains enabled for focused searches and fallback use."
+                    ),
+                })
+                _persist_job_progress(
+                    db, job, logs, collected, providers_used
+                )
+                continue
+
+            for industry in industries:
+                for location in locations:
+                    progress_entry = {
+                        "provider": provider.name,
+                        "industry": industry,
+                        "location": location,
+                        "status": "running",
+                        "found": 0,
+                    }
+                    logs.append(progress_entry)
+                    _persist_job_progress(
+                        db, job, logs, collected, providers_used
                     )
 
-                    if provider.name not in providers_used:
-                        providers_used.append(provider.name)
-
-                    logs.append({
-                        "provider": provider.name,
-                        "location": location,
-                        "status": "success",
-                        "found": len(items),
-                    })
-
-                    for item in items:
-                        candidate = _candidate_dict(item)
-
-                        key = make_dedupe_key(
-                            candidate["company_name"],
-                            candidate["website"],
-                            candidate["city"] or location,
+                    try:
+                        items = provider.search(
+                            industry,
+                            location,
+                            per_search_limit,
                         )
 
-                        if key not in collected:
-                            if len(collected) >= job.requested_limit:
-                                continue
-                            collected[key] = candidate
+                        if provider.name not in providers_used:
+                            providers_used.append(provider.name)
 
-                        else:
-                            current = collected[key]
+                        progress_entry.update({
+                            "status": "success",
+                            "found": len(items),
+                        })
 
-                            current["phones"] = dedupe_phones(
-                                current["phones"] + candidate["phones"]
+                        for item in items:
+                            candidate = _candidate_dict(
+                                item,
+                                default_region=location,
                             )
-                            current["emails"] = _merge_unique(
-                                current["emails"], candidate["emails"]
-                            )
-                            current["source_names"] = _merge_unique(
-                                current["source_names"], candidate["source_names"]
-                            )
-                            current["source_urls"] = _merge_unique(
-                                current["source_urls"], candidate["source_urls"]
-                            )
-                            current["industry_match"] = (
-                                current["industry_match"] or candidate["industry_match"]
-                            )
-                            current["location_match"] = (
-                                current["location_match"] or candidate["location_match"]
-                            )
+                            candidate["_search_location"] = location
 
-                            for field in (
-                                "website", "address", "city",
-                                "region", "country", "description",
+                            if require_website and not normalize_domain(
+                                candidate.get("website")
                             ):
-                                if not current.get(field) and candidate.get(field):
-                                    current[field] = candidate[field]
+                                filter_counts["missing_website"] += 1
+                                continue
 
-                except Exception as exc:
-                    logs.append({
-                        "provider": provider.name,
-                        "location": location,
-                        "status": "error",
-                        "message": str(exc)[:500],
-                    })
+                            evidence = " ".join(
+                                str(candidate.get(field) or "")
+                                for field in (
+                                    "company_name",
+                                    "website",
+                                    "industry",
+                                    "description",
+                                )
+                            ).casefold()
+
+                            if included_keywords and not any(
+                                word.casefold() in evidence
+                                for word in included_keywords
+                            ):
+                                filter_counts["keyword_mismatch"] += 1
+                                continue
+
+                            if any(
+                                word.casefold() in evidence
+                                for word in excluded_keywords
+                            ):
+                                filter_counts["excluded_keyword"] += 1
+                                continue
+
+                            key = make_dedupe_key(
+                                candidate["company_name"],
+                                candidate["website"],
+                                candidate["city"] or location,
+                            )
+
+                            matching_key = _find_matching_candidate_key(
+                                collected,
+                                candidate,
+                            )
+
+                            if matching_key is None:
+                                if key in collected:
+                                    raise RuntimeError(
+                                        "Ambiguous discovery deduplication key collision."
+                                    )
+
+                                collected[key] = candidate
+
+                            else:
+                                current = collected[matching_key]
+
+                                _merge_candidate_records(
+                                    current,
+                                    candidate,
+                                )
+
+                                # Promote a name/location key to a domain key
+                                # when a later provider supplies the website.
+                                merged_key = make_dedupe_key(
+                                    current["company_name"],
+                                    current["website"],
+                                    current["city"] or current.get("_search_location"),
+                                )
+
+                                if merged_key != matching_key:
+                                    if merged_key in collected:
+                                        raise RuntimeError(
+                                            "Unexpected canonical deduplication key collision."
+                                        )
+
+                                    collected[merged_key] = current
+                                    del collected[matching_key]
+
+                        _persist_job_progress(
+                            db, job, logs, collected, providers_used
+                        )
+
+                    except Exception as exc:
+                        progress_entry.update({
+                            "status": "error",
+                            "message": str(exc)[:500],
+                        })
+                        _persist_job_progress(
+                            db, job, logs, collected, providers_used
+                        )
+
+            # Commit this provider's discoveries before starting the next
+            # provider. The final selection is reconciled after all providers.
+            incremental_candidates = select_top_candidates(
+                collected,
+                campaign.industry,
+                campaign.location,
+                job.requested_limit,
+            )
+
+            if incremental_candidates:
+                saved_during_discovery = _persist_new_discovery_leads(
+                    db,
+                    campaign,
+                    incremental_candidates,
+                    saved_during_discovery,
+                )
+
+        if any(filter_counts.values()):
+            logs.append({
+                "provider": "Campaign Target Filters",
+                "status": "success",
+                **filter_counts,
+            })
+
+        # Rank the complete provider result pool before using enrichment.
+        # This allows stronger results from later providers to compete.
+        selected_candidates = select_top_candidates(
+            collected,
+            campaign.industry,
+            campaign.location,
+            job.requested_limit,
+        )
+
+        # Reconcile incrementally saved leads against the final campaign
+        # selection. Later providers may produce stronger candidates.
+        incrementally_saved = (
+            db.query(Lead)
+            .filter(
+                Lead.campaign_id == campaign.id,
+                Lead.dedupe_key.in_(saved_during_discovery),
+            )
+            .all()
+        )
+
+        incrementally_saved_ids = {
+            lead.id for lead in incrementally_saved
+        }
+
+        retained_saved_ids = set()
+        retained_saved_keys = set()
+
+        for key, candidate in selected_candidates.items():
+            existing = _find_existing_lead(
+                db,
+                campaign.id,
+                key,
+                candidate,
+            )
+
+            if existing and existing.id in incrementally_saved_ids:
+                retained_saved_ids.add(existing.id)
+                retained_saved_keys.add(key)
+
+        # Remove only temporary rows inserted by this discovery run that
+        # did not make the final campaign selection.
+        for lead in incrementally_saved:
+            if lead.id not in retained_saved_ids:
+                db.delete(lead)
+
+        saved_during_discovery = retained_saved_keys
+        db.commit()
+
+        # Find decision-makers using GetProspect free People Search.
+        if settings.getprospect_api_key and any(
+            candidate.get("website") for candidate in collected.values()
+        ):
+            try:
+                requested_titles = _unique_target_values(
+                    targeting.get("decision_maker_titles")
+                )
+
+                requested_departments = _unique_target_values(
+                    targeting.get("decision_maker_departments")
+                )
+
+                max_contacts = targeting.get(
+                    "max_decision_makers_per_company",
+                    3,
+                )
+
+                getprospect_report = GetProspectProvider().enrich_candidates(
+                    list(selected_candidates.values()),
+                    job_titles=requested_titles or None,
+                    departments=requested_departments,
+                    max_people_per_company=max_contacts,
+                    db=db,
+                )
+
+                getprospect_status = (
+                    "success"
+                    if getprospect_report["errors"] == 0
+                    else "partial"
+                )
+
+                logs.append({
+                    "provider": "GetProspect",
+                    "status": getprospect_status,
+                    **getprospect_report,
+                })
+
+
+            except Exception as exc:
+                logs.append({
+                    "provider": "GetProspect",
+                    "status": "error",
+                    "message": str(exc)[:500],
+                })
 
         # Enrich public company websites before saving leads.
-        enrichment_report = enrich_candidates(list(collected.values()))
+        enrichment_report = enrich_candidates(list(selected_candidates.values()), db=db)
 
         if enrichment_report["attempted"]:
             logs.append({
@@ -208,38 +848,47 @@ def run_discovery_job(
             )
 
         # Save discovered leads.
-        inserted = 0
+        inserted = len(saved_during_discovery)
         updated = 0
 
-        for key, candidate in list(collected.items())[:job.requested_limit]:
+        for key, candidate in selected_candidates.items():
 
             score, status, notes = score_lead(
                 candidate,
                 campaign.industry,
                 campaign.location,
+                decision_maker_titles=(
+                    _unique_target_values(
+                        targeting.get("decision_maker_titles")
+                    ) or None
+                ),
+                decision_maker_departments=(
+                    _unique_target_values(
+                        targeting.get("decision_maker_departments")
+                    ) or None
+                ),
             )
 
-            existing = db.scalar(
-                select(Lead).where(
-                    Lead.campaign_id == campaign.id,
-                    Lead.dedupe_key == key,
-                )
+            existing = _find_existing_lead(
+                db,
+                campaign.id,
+                key,
+                candidate,
             )
 
             if existing:
                 existing.phones = dedupe_phones(
-                    (existing.phones or []) + candidate["phones"]
+                    (existing.phones or []) + candidate["phones"],
+                    default_region=candidate.get("country") or existing.country,
                 )
 
                 existing.emails = filter_business_emails(
                     (existing.emails or []) + candidate["emails"]
                 )
-                existing.decision_makers = (
-                    existing.decision_makers or []
-                ) + [
-                    person for person in candidate["decision_makers"]
-                    if person not in (existing.decision_makers or [])
-                ]
+                existing.decision_makers = merge_decision_makers(
+                    existing.decision_makers or [],
+                    candidate["decision_makers"],
+                )
 
                 existing.source_names = _merge_unique(
                     existing.source_names,
@@ -263,6 +912,7 @@ def run_discovery_job(
                     if not getattr(existing, field) and candidate.get(field):
                         setattr(existing, field, candidate[field])
 
+                existing.domain = normalize_domain(existing.website)
                 existing.industry_match = candidate["industry_match"]
 
                 existing.location_match = (
@@ -285,10 +935,21 @@ def run_discovery_job(
                     refreshed,
                     campaign.industry,
                     campaign.location,
+                    decision_maker_titles=(
+                        _unique_target_values(
+                            targeting.get("decision_maker_titles")
+                        ) or None
+                    ),
+                    decision_maker_departments=(
+                        _unique_target_values(
+                            targeting.get("decision_maker_departments")
+                        ) or None
+                    ),
                 )
 
                 existing.updated_at = datetime.now(timezone.utc)
-                updated += 1
+                if key not in saved_during_discovery:
+                    updated += 1
 
             else:
                 db.add(

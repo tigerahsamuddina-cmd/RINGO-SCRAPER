@@ -26,3 +26,40 @@ def pytest_sessionfinish(session, exitstatus):
         Path("test_ringo_scraper.db").unlink(missing_ok=True)
     except Exception:
         pass
+
+
+@pytest.fixture(autouse=True)
+def disable_live_getprospect_during_tests(monkeypatch):
+    from app.core.config import settings
+    monkeypatch.setattr(settings, "getprospect_api_key", "")
+
+
+@pytest.fixture(autouse=True)
+def authenticate_legacy_api_tests(request):
+    if request.node.path.name == "test_auth.py":
+        yield
+        return
+
+    from types import SimpleNamespace
+    from app.main import app
+    from app.services.auth import get_current_user
+
+    previous = app.dependency_overrides.get(get_current_user)
+
+    test_owner = SimpleNamespace(
+        id=999999,
+        email="test-owner@example.test",
+        display_name="Test Owner",
+        role="owner",
+        is_active=True,
+    )
+
+    app.dependency_overrides[get_current_user] = lambda: test_owner
+
+    try:
+        yield
+    finally:
+        if previous is None:
+            app.dependency_overrides.pop(get_current_user, None)
+        else:
+            app.dependency_overrides[get_current_user] = previous

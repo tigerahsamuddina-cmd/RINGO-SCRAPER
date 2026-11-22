@@ -32,3 +32,21 @@ dist/
 Thumbs.db
 .vscode/
 .idea/
+
+# RINGO local-only backups and temporary files
+.ringo-backups/
+**/.ringo-backups/
+*.bak
+*.bak.*
+*.backup
+*.backup.*
+*.backup-*
+*.auth-backup
+
+# Local archives and patch scripts
+*.zip
+apps/web/ringo_*.ps1
+
+# Original logo copies; keep public/ringo-logo.png
+apps/web/ringo-logo.png
+apps/web/Luxury Navy and Gold R Phone Emblem.png

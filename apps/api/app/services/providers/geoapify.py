@@ -160,7 +160,17 @@ class GeoapifyProvider:
     def _parse_feature(self, feature, industry, keywords):
         props = feature.get("properties") or {}
 
-        name = (props.get("name") or props.get("address_line1") or "").strip()
+        name = next(
+            (
+                value.strip()
+                for value in (
+                    props.get("name"),
+                    props.get("address_line1"),
+                )
+                if isinstance(value, str) and value.strip()
+            ),
+            "",
+        )
 
         if not name:
             return None

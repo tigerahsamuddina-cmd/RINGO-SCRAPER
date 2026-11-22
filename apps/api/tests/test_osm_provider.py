@@ -1,0 +1,176 @@
+from datetime import datetime, timedelta, timezone
+from email.utils import format_datetime
+
+import httpx
+import pytest
+
+import app.services.providers.osm as osm
+from app.services.providers.osm import OpenStreetMapProvider
+
+
+class SequenceClient:
+    def __init__(self, outcomes):
+        self.outcomes = list(outcomes)
+        self.calls = 0
+
+    def request(self, method, url, **kwargs):
+        self.calls += 1
+        outcome = self.outcomes.pop(0)
+
+        if isinstance(outcome, Exception):
+            raise outcome
+
+        return outcome
+
+
+def make_response(status_code, headers=None, method="GET", url="https://example.test/"):
+    request = httpx.Request(method, url)
+
+    return httpx.Response(
+        status_code,
+        headers=headers or {},
+        request=request,
+    )
+
+
+def test_request_retries_transient_status_and_respects_retry_after(monkeypatch):
+    sleeps = []
+
+    monkeypatch.setattr(osm.time, "sleep", sleeps.append)
+
+    client = SequenceClient([
+        make_response(503, {"Retry-After": "4"}),
+        make_response(200),
+    ])
+
+    response = OpenStreetMapProvider()._request(
+        client,
+        "GET",
+        "https://example.test/",
+    )
+
+    assert response.status_code == 200
+    assert client.calls == 2
+    assert sleeps == [4.0]
+
+
+def test_request_retries_timeout_with_bounded_backoff(monkeypatch):
+    sleeps = []
+
+    monkeypatch.setattr(osm.time, "sleep", sleeps.append)
+
+    request = httpx.Request("GET", "https://example.test/")
+
+    client = SequenceClient([
+        httpx.ReadTimeout("read timed out", request=request),
+        make_response(200),
+    ])
+
+    response = OpenStreetMapProvider()._request(
+        client,
+        "GET",
+        "https://example.test/",
+    )
+
+    assert response.status_code == 200
+    assert client.calls == 2
+    assert sleeps == [2.0]
+
+
+def test_request_does_not_retry_permanent_http_status(monkeypatch):
+    sleeps = []
+
+    monkeypatch.setattr(osm.time, "sleep", sleeps.append)
+
+    client = SequenceClient([
+        make_response(400),
+        make_response(200),
+    ])
+
+    with pytest.raises(httpx.HTTPStatusError):
+        OpenStreetMapProvider()._request(
+            client,
+            "GET",
+            "https://example.test/",
+        )
+
+    assert client.calls == 1
+    assert sleeps == []
+
+
+def test_retry_delay_supports_http_date():
+    future = datetime.now(timezone.utc) + timedelta(seconds=5)
+
+    response = make_response(
+        503,
+        {"Retry-After": format_datetime(future, usegmt=True)},
+    )
+
+    delay = OpenStreetMapProvider._retry_delay(0, response)
+
+    assert 0 < delay <= 10
+
+
+def test_search_uses_separate_overpass_request_timeout(monkeypatch):
+    captured = {}
+
+    provider = OpenStreetMapProvider()
+
+    monkeypatch.setattr(
+        osm.settings,
+        "overpass_request_timeout_seconds",
+        42.0,
+    )
+
+    monkeypatch.setattr(
+        provider,
+        "_geocode",
+        lambda client, location: {
+            "lat": "30.2672",
+            "lon": "-97.7431",
+            "name": "Austin",
+            "addresstype": "city",
+            "class": "place",
+            "type": "city",
+            "address": {
+                "state": "Texas",
+                "country": "USA",
+            },
+        },
+    )
+
+    class FakeClient:
+        def __init__(self, *args, **kwargs):
+            pass
+
+        def __enter__(self):
+            return self
+
+        def __exit__(self, exc_type, exc_value, traceback):
+            return False
+
+        def request(self, method, url, **kwargs):
+            captured["method"] = method
+            captured["url"] = url
+            captured["timeout"] = kwargs.get("timeout")
+            captured["data"] = kwargs.get("data")
+
+            return httpx.Response(
+                200,
+                json={"elements": []},
+                request=httpx.Request(method, url),
+            )
+
+    monkeypatch.setattr(osm.httpx, "Client", FakeClient)
+
+    results = provider.search(
+        "HVAC",
+        "Austin, Texas, USA",
+        5,
+    )
+
+    assert results == []
+    assert captured["method"] == "POST"
+    assert captured["url"] == osm.settings.overpass_url
+    assert captured["timeout"].read == 42.0
+    assert "[timeout:25]" in captured["data"]["data"]

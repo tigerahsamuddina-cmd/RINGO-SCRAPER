@@ -9,8 +9,13 @@ from app.db.session import get_db, SessionLocal
 from app.models import Campaign, DiscoveryJob, Lead
 from app.schemas.entities import CampaignCreate, CampaignRead, DiscoveryRequest, JobRead, LeadRead
 from app.services.discovery import run_discovery_job
+from app.services.auth import get_current_user
 
-router = APIRouter(prefix="/campaigns", tags=["campaigns"])
+router = APIRouter(
+    prefix="/campaigns",
+    tags=["campaigns"],
+    dependencies=[Depends(get_current_user)],
+)
 
 
 @router.get("", response_model=list[CampaignRead])
@@ -44,7 +49,7 @@ def start_discovery(campaign_id: int, payload: DiscoveryRequest, background: Bac
     db.add(job)
     db.commit()
     db.refresh(job)
-    locations = payload.locations or [campaign.location]
+    locations = payload.locations or None
     background.add_task(run_discovery_job, job.id, SessionLocal, locations)
     return job
 
