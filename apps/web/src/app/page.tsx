@@ -124,6 +124,7 @@ type SavedApifyActor = {
   title: string;
   username: string;
   actor_url: string;
+  pricing_model: string;
   selected_by_email: string | null;
   input_config: Record<string, unknown>;
   input_schema_fetched_at: string | null;
