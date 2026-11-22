@@ -10,7 +10,7 @@ from sqlalchemy.orm import Session
 
 from app.core.config import settings
 from app.db.session import get_db, SessionLocal
-from app.models import Campaign, CampaignApifyActor, DiscoveryJob, Lead, WebsiteEnrichmentCache
+from app.models import Campaign, CampaignApifyActor, DiscoveryJob, Lead, User, WebsiteEnrichmentCache
 from app.schemas.entities import (
     ApifyActorSelectionCreate, ApifyActorSelectionRead, CampaignCreate, CampaignRead,
     DiscoveryRequest, JobRead, LeadRead,
@@ -90,6 +90,7 @@ def list_campaign_apify_actors(
 def shortlist_campaign_apify_actor(
     campaign_id: int,
     payload: ApifyActorSelectionCreate,
+    current_user: User = Depends(get_current_user),
     db: Session = Depends(get_db),
 ):
     """Persist a reviewed Actor metadata snapshot in one campaign's shortlist."""
@@ -105,6 +106,7 @@ def shortlist_campaign_apify_actor(
     if existing is not None:
         for key, value in values.items():
             setattr(existing, key, value)
+        existing.selected_by_email = current_user.email
         db.commit()
         db.refresh(existing)
         return existing
@@ -117,11 +119,9 @@ def shortlist_campaign_apify_actor(
     if current_count >= 100:
         raise HTTPException(409, "A campaign can shortlist at most 100 Actors.")
 
-    current_user = getattr(db, "info", {}).get("current_user")
-    # The authenticated user is injected below by the route dependency, not stored in global state.
     record = CampaignApifyActor(
         campaign_id=campaign_id,
-        selected_by_email=None,
+        selected_by_email=current_user.email,
         **values,
     )
     db.add(record)
