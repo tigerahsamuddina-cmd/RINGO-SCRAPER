@@ -68,7 +68,8 @@ def test_provider_catalog_distinguishes_implemented_and_planned_integrations():
     by_name = {item["name"]: item for item in catalog}
 
     assert by_name["GetProspect People Search"]["implemented"] is True
-    assert by_name["Apify Actors"]["implemented"] is False
+    assert by_name["Apify Actors"]["implemented"] is True
+    assert by_name["Apify Actors"]["execution_enabled"] is False
     assert by_name["Hunter.io"]["implemented"] is True
     assert by_name["Hunter.io"]["status"] == "needs_credentials"
     assert by_name["OpenStreetMap / Overpass"]["configured"] is True

@@ -1,9 +1,8 @@
-from fastapi import APIRouter, Depends
+from fastapi import APIRouter, Depends, HTTPException, Query
 from importlib.util import find_spec
 from app.core.config import settings
 from app.services.auth import get_current_user
 from app.services.providers.apify import ApifyProvider, ApifyProviderError
-from fastapi import HTTPException
 
 router = APIRouter(tags=["system"])
 
@@ -96,13 +95,14 @@ def _provider_catalog():
         {
             "name": "Apify Actors",
             "category": "Scraping Actors",
-            "description": "Read-only account connection check is implemented. Actor execution remains disabled until allowlists, budgets, approvals and safe input controls are implemented.",
+            "description": "Read-only account diagnostics and public Store browsing are implemented. Actor execution remains disabled until allowlists, budgets, approvals and safe input controls are implemented.",
             "configured": bool(settings.apify_api_token),
             "implemented": True,
-            "status": "ready" if settings.apify_api_token else "needs_credentials",
-            "pricing": "Connection check is read-only and does not start Actors; Actor runs may incur usage charges.",
+            "status": "ready" if settings.apify_api_token else "public_catalog_only",
+            "execution_enabled": False,
+            "pricing": "Public catalog browsing does not start Actors; Actor runs may incur usage charges.",
             "credential_env": "APIFY_API_TOKEN",
-            "capabilities": ["Account connection test", "Actor account capability check"],
+            "capabilities": ["Account connection test", "Browse public Actor Store", "Filter by pricing model"]
             "setup_url": "https://console.apify.com/",
         },
         {
@@ -219,3 +219,33 @@ def test_apify_connection():
         )
         raise HTTPException(status_code=status_code, detail=str(exc)) from exc
     return {"connected": True, **account, "actor_execution_enabled": False}
+
+
+
+@router.get("/integrations/apify/store", dependencies=[Depends(get_current_user)])
+def search_apify_store(
+    search: str = Query(default="", max_length=120),
+    limit: int = Query(default=20, ge=1, le=25),
+    sort_by: str = Query(default="popularity"),
+    free_only: bool = Query(default=False),
+):
+    """Browse public Store metadata only; this endpoint cannot start an Actor run."""
+    allowed_sorts = {"relevance", "popularity", "newest", "lastUpdate"}
+    if sort_by not in allowed_sorts:
+        raise HTTPException(status_code=422, detail="Unsupported Apify Store sort option.")
+    try:
+        result = ApifyProvider().store_search(
+            search=search,
+            limit=limit,
+            sort_by=sort_by,
+            free_only=free_only,
+        )
+    except ApifyProviderError as exc:
+        status_code = 503 if exc.status_code is None else 502
+        raise HTTPException(status_code=status_code, detail=str(exc)) from exc
+    return {
+        "source": "Apify Store",
+        **result,
+        "actor_execution_enabled": False,
+        "notice": "Catalog browsing only. Selecting or shortlisting an Actor does not execute it or incur Actor run charges.",
+    }

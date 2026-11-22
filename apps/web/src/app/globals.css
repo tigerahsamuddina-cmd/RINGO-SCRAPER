@@ -983,3 +983,73 @@ button:focus-visible, a:focus-visible, input:focus-visible, select:focus-visible
 
 .discovery-actions { flex-wrap: wrap; }
 .provider-env-hint code { overflow-wrap: anywhere; }
+
+
+/* Apify Actor Store marketplace */
+.actor-marketplace { display: flex; flex-direction: column; gap: 18px; }
+.actor-marketplace-banner {
+  display: flex; justify-content: space-between; align-items: center; gap: 24px;
+  padding: 26px 28px; border: 1px solid rgba(200,137,45,.2); border-radius: 18px;
+  background: radial-gradient(circle at 88% 20%, rgba(205,158,76,.17), transparent 34%), linear-gradient(120deg,#111c32,#1e3150);
+  color: #fff;
+}
+.actor-marketplace-banner .section-kicker { color: #d9b56c; }
+.actor-marketplace-banner h2 { margin: 9px 0 7px; font-size: 25px; letter-spacing: -.6px; }
+.actor-marketplace-banner p { max-width: 660px; margin: 0; color: rgba(255,255,255,.72); line-height: 1.6; font-size: 13px; }
+.actor-marketplace-stats { display: flex; gap: 24px; flex-shrink: 0; }
+.actor-marketplace-stats div { min-width: 84px; display: flex; flex-direction: column; gap: 3px; }
+.actor-marketplace-stats strong { font-size: 25px; color: #e6c17b; }
+.actor-marketplace-stats span { font-size: 11px; color: rgba(255,255,255,.65); }
+.actor-search-panel {
+  display: flex; align-items: center; gap: 12px; flex-wrap: wrap;
+  padding: 14px; background: #fff; border: 1px solid var(--line); border-radius: 15px;
+  box-shadow: 0 5px 18px rgba(24,39,66,.035);
+}
+.actor-search-field {
+  min-width: 240px; flex: 1; display: flex; align-items: center; gap: 10px;
+  min-height: 43px; padding: 0 13px; border: 1px solid var(--line); border-radius: 10px; color: var(--muted);
+}
+.actor-search-field input { border: 0; outline: 0; background: transparent; width: 100%; color: var(--ink); font: inherit; font-size: 13px; }
+.actor-sort-field { display: flex; align-items: center; gap: 8px; color: var(--muted); font-size: 12px; }
+.actor-sort-field select { min-height: 42px; padding: 0 30px 0 10px; border: 1px solid var(--line); border-radius: 9px; color: var(--ink); background: #fff; font: inherit; font-size: 12px; }
+.actor-free-filter { display: flex; align-items: center; gap: 7px; color: var(--ink); font-size: 12px; white-space: nowrap; }
+.actor-free-filter input { accent-color: var(--green); }
+.actor-search-panel .button { min-height: 42px; }
+.actor-results-heading { display: flex; align-items: center; justify-content: space-between; gap: 12px; }
+.actor-results-heading div { display: flex; flex-direction: column; gap: 3px; }
+.actor-results-heading strong { color: var(--ink); font-size: 14px; }
+.actor-results-heading span { color: var(--muted); font-size: 11px; }
+.actor-results-heading a, .actor-store-card-actions a { display: inline-flex; align-items: center; gap: 6px; color: var(--blue); font-size: 12px; font-weight: 700; text-decoration: none; }
+.actor-card-grid { display: grid; grid-template-columns: repeat(3,minmax(0,1fr)); gap: 15px; }
+.actor-store-card { min-width: 0; display: flex; flex-direction: column; padding: 18px; background: #fff; border: 1px solid var(--line); border-radius: 15px; transition: box-shadow .18s ease,transform .18s ease,border-color .18s ease; }
+.actor-store-card:hover { transform: translateY(-2px); border-color: #d5deeb; box-shadow: 0 12px 28px rgba(24,39,66,.08); }
+.actor-store-card-top { display: flex; justify-content: space-between; align-items: center; gap: 8px; margin-bottom: 15px; }
+.actor-store-icon { width: 42px; height: 42px; display: grid; place-items: center; border-radius: 12px; color: #bd8c3f; background: #fbf4e8; }
+.actor-store-card h3 { margin: 0 0 4px; color: var(--ink); font-size: 15px; line-height: 1.35; }
+.actor-publisher { color: var(--soft); font-size: 11px; }
+.actor-store-card > p { min-height: 58px; margin: 12px 0; color: var(--muted); font-size: 12px; line-height: 1.55; display: -webkit-box; -webkit-line-clamp: 3; -webkit-box-orient: vertical; overflow: hidden; }
+.actor-category-chips { display: flex; flex-wrap: wrap; gap: 5px; min-height: 24px; }
+.actor-category-chips span { padding: 4px 7px; border-radius: 5px; background: #f2f5f9; color: #66748a; font-size: 9px; font-weight: 700; letter-spacing: .25px; }
+.actor-store-stats { display: flex; gap: 14px; margin: 14px 0; color: #7c899d; font-size: 10px; }
+.actor-store-stats span { display: inline-flex; align-items: center; gap: 4px; }
+.actor-star { color: #c58d34; font-size: 13px; }
+.actor-store-card-actions { display: flex; justify-content: space-between; align-items: center; gap: 8px; padding-top: 12px; border-top: 1px solid #eef1f5; }
+.actor-store-card-actions button { min-height: 32px; display: inline-flex; align-items: center; gap: 5px; padding: 0 10px; border: 1px solid var(--line); border-radius: 8px; background: #fff; color: var(--ink); font: inherit; font-size: 11px; font-weight: 700; cursor: pointer; }
+.actor-store-card-actions button.shortlisted { color: #16865f; border-color: #b9e4d3; background: #effaf5; }
+.actor-empty-state { min-height: 180px; display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 9px; border: 1px dashed #d9e0ea; border-radius: 14px; background: #fff; color: #8793a6; text-align: center; }
+.actor-empty-state strong { color: var(--ink); font-size: 14px; }
+.actor-empty-state span { font-size: 12px; }
+.actor-error { display: flex; align-items: center; gap: 8px; padding: 11px 13px; border: 1px solid #f0c9cc; border-radius: 9px; background: #fff2f2; color: #a8444d; font-size: 12px; }
+.actor-safety-notice { margin-top: 2px; }
+@media (max-width: 1100px) { .actor-card-grid { grid-template-columns: repeat(2,minmax(0,1fr)); } }
+@media (max-width: 720px) {
+  .actor-marketplace-banner { align-items: flex-start; flex-direction: column; padding: 22px; }
+  .actor-marketplace-stats { gap: 28px; }
+  .actor-search-panel { align-items: stretch; }
+  .actor-search-field { flex-basis: 100%; }
+  .actor-sort-field { justify-content: space-between; }
+  .actor-sort-field select { flex: 1; }
+  .actor-search-panel .button { justify-content: center; }
+  .actor-card-grid { grid-template-columns: 1fr; }
+  .actor-results-heading { align-items: flex-start; flex-direction: column; }
+}

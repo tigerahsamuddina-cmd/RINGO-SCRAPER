@@ -16,7 +16,7 @@ import {
 } from "lucide-react";
 import { RingoAuthGate, useRingoAuth, ringoApi, ringoDownload, AccessManagement } from "./ringo-auth";
 
-type View = "overview" | "campaigns" | "leads" | "activity" | "providers" | "access";
+type View = "overview" | "campaigns" | "leads" | "activity" | "providers" | "actors" | "access";
 
 type Campaign = {
   id: number;
@@ -91,6 +91,28 @@ type Summary = {
   with_email: number;
   with_phone: number;
   recent_jobs: Job[];
+};
+
+
+type ApifyActor = {
+  id: string;
+  title: string;
+  name: string;
+  username: string;
+  description: string;
+  url: string;
+  categories: string[];
+  pricing_model: string;
+  total_runs: number;
+  rating?: number | null;
+  review_count: number;
+};
+
+type ApifyStoreResponse = {
+  total: number;
+  actors: ApifyActor[];
+  actor_execution_enabled: false;
+  notice: string;
 };
 
 type Provider = {
@@ -188,6 +210,15 @@ function DashboardWorkspace() {
   const [leads, setLeads] = useState<Lead[]>([]);
   const [jobs, setJobs] = useState<Job[]>([]);
   const [providers, setProviders] = useState<Provider[]>([]);
+  const [actors, setActors] = useState<ApifyActor[]>([]);
+  const [actorSearch, setActorSearch] = useState("");
+  const [actorSort, setActorSort] = useState("popularity");
+  const [actorFreeOnly, setActorFreeOnly] = useState(false);
+  const [actorLoading, setActorLoading] = useState(false);
+  const [actorStoreLoaded, setActorStoreLoaded] = useState(false);
+  const [actorError, setActorError] = useState("");
+  const [actorTotal, setActorTotal] = useState(0);
+  const [shortlistedActorIds, setShortlistedActorIds] = useState<string[]>([]);
   const [summary, setSummary] = useState<Summary>({
     campaigns: 0, leads: 0, qualified: 0, needs_review: 0,
     with_email: 0, with_phone: 0, recent_jobs: [],
@@ -263,6 +294,45 @@ function DashboardWorkspace() {
       setError(err instanceof Error ? err.message : "Could not load campaign data.");
     }
   }, []);
+
+  const loadActors = useCallback(async (
+    searchText = "",
+    sortBy = "popularity",
+    freeOnly = false,
+  ) => {
+    setActorLoading(true);
+    setActorError("");
+    try {
+      const params = new URLSearchParams({
+        limit: "25",
+        sort_by: sortBy,
+        free_only: String(freeOnly),
+      });
+      if (searchText.trim()) params.set("search", searchText.trim());
+      const result = await api<ApifyStoreResponse>(`/integrations/apify/store?${params.toString()}`);
+      setActors(result.actors || []);
+      setActorTotal(result.total || 0);
+      setActorStoreLoaded(true);
+    } catch (err) {
+      setActorError(err instanceof Error ? err.message : "Could not load the Apify Store.");
+      setActors([]);
+      setActorTotal(0);
+    } finally {
+      setActorLoading(false);
+    }
+  }, []);
+
+  useEffect(() => {
+    if (activeView === "actors" && !actorStoreLoaded) {
+      void loadActors("", "popularity", false);
+    }
+  }, [activeView, actorStoreLoaded, loadActors]);
+
+  function toggleActorShortlist(actorId: string) {
+    setShortlistedActorIds((current) => current.includes(actorId)
+      ? current.filter((id) => id !== actorId)
+      : [...current, actorId]);
+  }
 
   useEffect(() => {
     void refreshOverview();
@@ -552,6 +622,10 @@ function DashboardWorkspace() {
       title: "Discovery activity",
       subtitle: "Track discovery jobs, provider performance and enrichment results.",
     },
+    actors: {
+      title: "Apify Actor marketplace",
+      subtitle: "Discover public scraping and automation Actors. Browse safely before enabling any execution.",
+    },
     providers: {
       title: "Data infrastructure",
       subtitle: "Monitor the sources powering your prospect discovery workflow.",
@@ -608,6 +682,9 @@ function DashboardWorkspace() {
 
         <div className="nav-section-label manage-label">MANAGE</div>
         <nav className="main-nav">
+          <button className={`nav-link ${activeView === "actors" ? "active" : ""}`} onClick={() => { setActiveView("actors"); setMobileMenu(false); }}>
+            <Layers3 size={18} strokeWidth={1.9} /><span>Actor marketplace</span>
+          </button>
           <button className="nav-link" onClick={() => { setActiveView("providers"); setMobileMenu(false); }}>
             <RadioTower size={18} strokeWidth={1.9} /><span>Integrations</span>
           </button>
@@ -1059,6 +1136,111 @@ function DashboardWorkspace() {
             </section>
           )}
 
+
+          {activeView === "actors" && (
+            <section className="view-section actor-marketplace">
+              <div className="actor-marketplace-banner">
+                <div>
+                  <div className="section-kicker">APIFY STORE DISCOVERY</div>
+                  <h2>Extend RINGO with specialist Actors.</h2>
+                  <p>Browse public Apify Store listings and shortlist useful tools for future campaign workflows. This marketplace is read-only for now.</p>
+                </div>
+                <div className="actor-marketplace-stats">
+                  <div><strong>{actorTotal.toLocaleString()}</strong><span>Store matches</span></div>
+                  <div><strong>{shortlistedActorIds.length}</strong><span>Shortlisted here</span></div>
+                </div>
+              </div>
+
+              <form className="actor-search-panel" onSubmit={(event) => {
+                event.preventDefault();
+                void loadActors(actorSearch, actorSort, actorFreeOnly);
+              }}>
+                <label className="actor-search-field">
+                  <Search size={17} />
+                  <input
+                    value={actorSearch}
+                    onChange={(event) => setActorSearch(event.target.value)}
+                    placeholder="Search Actors: Google Maps, business leads, website crawler..."
+                    maxLength={120}
+                  />
+                </label>
+                <label className="actor-sort-field">
+                  <span>Sort by</span>
+                  <select value={actorSort} onChange={(event) => setActorSort(event.target.value)}>
+                    <option value="popularity">Popularity</option>
+                    <option value="relevance">Relevance</option>
+                    <option value="newest">Newest</option>
+                    <option value="lastUpdate">Recently updated</option>
+                  </select>
+                </label>
+                <label className="actor-free-filter">
+                  <input type="checkbox" checked={actorFreeOnly} onChange={(event) => setActorFreeOnly(event.target.checked)} />
+                  Free Actors only
+                </label>
+                <button className="button button-primary" type="submit" disabled={actorLoading}>
+                  {actorLoading ? <LoaderCircle size={16} className="spin" /> : <Search size={16} />}
+                  Search Store
+                </button>
+              </form>
+
+              {actorError && <div className="actor-error"><XCircle size={16} />{actorError}</div>}
+              <div className="actor-results-heading">
+                <div><strong>{actorLoading ? "Searching Apify Store…" : `${actorTotal.toLocaleString()} matching Actors`}</strong><span>Public Store results · max 25 per request</span></div>
+                <a href="https://apify.com/store" target="_blank" rel="noreferrer">Open Apify Store <ExternalLink size={13} /></a>
+              </div>
+
+              {actorLoading ? (
+                <div className="actor-empty-state"><LoaderCircle size={24} className="spin" /><strong>Loading Actor catalogue</strong><span>Fetching public Store metadata. No Actor is being executed.</span></div>
+              ) : actors.length ? (
+                <div className="actor-card-grid">
+                  {actors.map((actor) => {
+                    const shortlisted = shortlistedActorIds.includes(actor.id);
+                    const free = actor.pricing_model === "FREE";
+                    return (
+                      <article className="actor-store-card" key={actor.id}>
+                        <div className="actor-store-card-top">
+                          <div className="actor-store-icon"><Layers3 size={21} /></div>
+                          <Badge tone={free ? "green" : "amber"}>{free ? "Free pricing model" : actor.pricing_model.replaceAll("_", " ")}</Badge>
+                        </div>
+                        <h3>{actor.title}</h3>
+                        <div className="actor-publisher">by {actor.username || "Apify publisher"}</div>
+                        <p>{actor.description || "No description provided by the publisher."}</p>
+                        <div className="actor-category-chips">
+                          {(actor.categories || []).slice(0, 4).map((category) => <span key={category}>{category.replaceAll("_", " ")}</span>)}
+                        </div>
+                        <div className="actor-store-stats">
+                          <span><Activity size={13} /> {actor.total_runs.toLocaleString()} runs</span>
+                          {actor.rating != null && <span><span className="actor-star">★</span> {actor.rating.toFixed(1)} ({actor.review_count})</span>}
+                        </div>
+                        <div className="actor-store-card-actions">
+                          <a href={actor.url} target="_blank" rel="noreferrer">View details <ExternalLink size={13} /></a>
+                          <button type="button" className={shortlisted ? "shortlisted" : ""} onClick={() => toggleActorShortlist(actor.id)}>
+                            {shortlisted ? <CheckCircle2 size={15} /> : <Plus size={15} />}
+                            {shortlisted ? "Shortlisted" : "Shortlist"}
+                          </button>
+                        </div>
+                      </article>
+                    );
+                  })}
+                </div>
+              ) : (
+                <div className="actor-empty-state">
+                  <Layers3 size={26} />
+                  <strong>No Actors found</strong>
+                  <span>Try a broader keyword or switch off the free-only filter.</span>
+                </div>
+              )}
+
+              <div className="provider-notice actor-safety-notice">
+                <ShieldCheck size={18} />
+                <div>
+                  <strong>Safe browsing mode — Actor execution is disabled</strong>
+                  <p>Shortlisting is temporary in this browser session. RINGO does not start Actors, submit campaign data, or spend Apify credits from this screen. Before execution is enabled, we will add an approved Actor list, input review, per-run spending caps, permission checks, job monitoring and dataset validation.</p>
+                </div>
+              </div>
+            </section>
+          )}
+
           {activeView === "providers" && (
             <section className="view-section">
               <div className="providers-intro"><div><div className="section-kicker">CONNECTED SERVICES</div><h2>Powering your prospect intelligence</h2><p>RINGO combines company discovery, public website enrichment and professional contact search.</p></div><div className="providers-counter"><Network size={20} /><strong>{providers.filter((provider) => provider.implemented).length}/{providers.length}</strong><span>Adapters implemented</span></div></div>
@@ -1073,8 +1255,8 @@ function DashboardWorkspace() {
                   <div className="provider-card-grid">
                     {providers.filter((provider) => (provider.category || "Other") === category).map((provider, index) => {
                       const Icon = category.includes("Decision") ? Users : category.includes("Email") ? Mail : category.includes("Actor") ? Layers3 : category.includes("Website") ? Globe2 : category.includes("Company") ? Building2 : Database;
-                      const badgeTone = provider.status === "ready" ? "green" : provider.status === "planned_review" ? "amber" : "neutral";
-                      const badgeLabel = provider.status === "ready" ? "Ready" : provider.status === "needs_credentials" ? "Needs API key" : provider.status === "dependency_missing" ? "Dependency missing" : provider.status === "disabled" ? "Disabled" : provider.status === "planned_review" ? "Review required" : "Planned";
+                      const badgeTone = provider.status === "ready" ? "green" : provider.status === "planned_review" ? "amber" : provider.status === "public_catalog_only" ? "blue" : "neutral";
+                      const badgeLabel = provider.status === "ready" ? "Ready" : provider.status === "public_catalog_only" ? "Public catalog" : provider.status === "needs_credentials" ? "Needs API key" : provider.status === "dependency_missing" ? "Dependency missing" : provider.status === "disabled" ? "Disabled" : provider.status === "planned_review" ? "Review required" : "Planned";
                       return (
                         <article className={`provider-card ${provider.implemented ? "provider-live" : "provider-planned"}`} key={provider.name}>
                           <div className="provider-card-head"><div className={`provider-logo provider-${index}`}><Icon size={22} /></div><Badge tone={badgeTone}>{badgeLabel}</Badge></div>

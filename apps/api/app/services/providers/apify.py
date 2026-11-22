@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import httpx
+from urllib.parse import urlsplit
 
 from app.core.config import settings
 
@@ -67,3 +68,119 @@ class ApifyProvider:
             "is_paying": bool(data.get("isPaying", False)),
             "actors_enabled": "ACTORS" in (features or []),
         }
+
+    def store_search(
+        self,
+        search: str = "",
+        limit: int = 20,
+        sort_by: str = "popularity",
+        free_only: bool = False,
+    ) -> dict:
+        """Search public Apify Store listings. This is catalog-only and never runs an Actor."""
+        sort_options = {"relevance", "popularity", "newest", "lastUpdate"}
+        selected_sort = sort_by if sort_by in sort_options else "popularity"
+        bounded = max(1, min(int(limit), 25))
+        params = {
+            "limit": bounded,
+            "offset": 0,
+            "sortBy": selected_sort,
+            "responseFormat": "agent",
+            # Keep Apify's default safety filtering; never request unrunnable Actors.
+            "includeUnrunnableActors": "false",
+        }
+        query = str(search or "").strip()[:120]
+        if query:
+            params["search"] = query
+        if free_only:
+            params["pricingModel"] = "FREE"
+
+        headers = {"Accept": "application/json"}
+        token = (settings.apify_api_token or "").strip()
+        if token:
+            headers["Authorization"] = f"Bearer {token}"
+
+        try:
+            with httpx.Client(
+                timeout=settings.apify_timeout_seconds,
+                headers=headers,
+                follow_redirects=False,
+            ) as client:
+                response = client.get("https://api.apify.com/v2/store", params=params)
+                if response.status_code >= 400:
+                    status = response.status_code
+                    messages = {
+                        401: "Apify rejected the configured API token.",
+                        403: "Apify denied access to the Store catalog.",
+                        429: "Apify Store rate limit reached. Try again later.",
+                    }
+                    raise ApifyProviderError(
+                        status,
+                        messages.get(status, f"Apify Store search failed (HTTP {status})."),
+                    )
+                payload = response.json()
+        except ApifyProviderError:
+            raise
+        except httpx.TimeoutException:
+            raise ApifyProviderError(None, "Apify Store search timed out.")
+        except httpx.RequestError:
+            raise ApifyProviderError(None, "Could not connect to Apify Store.")
+        except ValueError:
+            raise ApifyProviderError(None, "Apify Store returned an invalid response.")
+
+        data = payload.get("data") if isinstance(payload, dict) else None
+        items = data.get("items") if isinstance(data, dict) else None
+        if not isinstance(items, list):
+            raise ApifyProviderError(None, "Apify Store returned an unexpected response.")
+
+        actors = []
+        for item in items[:bounded]:
+            if not isinstance(item, dict) or not item.get("id"):
+                continue
+            pricing = item.get("currentPricingInfo")
+            pricing_model = (
+                str(pricing.get("pricingModel") or "UNKNOWN").upper()
+                if isinstance(pricing, dict) else "UNKNOWN"
+            )
+            stats = item.get("stats") if isinstance(item.get("stats"), dict) else {}
+            categories = item.get("categories") if isinstance(item.get("categories"), list) else []
+            url = str(item.get("url") or "").strip()
+            try:
+                parsed_url = urlsplit(url)
+                safe_url = parsed_url.scheme == "https" and parsed_url.hostname in {"apify.com", "www.apify.com"}
+            except ValueError:
+                safe_url = False
+            if not safe_url:
+                username = str(item.get("username") or "").strip()
+                name = str(item.get("name") or "").strip()
+                url = f"https://apify.com/{username}/{name}" if username and name else "https://apify.com/store"
+            try:
+                total_runs = max(0, int(stats.get("totalRuns") or 0))
+            except (TypeError, ValueError):
+                total_runs = 0
+            try:
+                review_count = max(0, int(stats.get("actorReviewCount") or 0))
+            except (TypeError, ValueError):
+                review_count = 0
+            try:
+                rating = float(stats.get("actorReviewRating")) if stats.get("actorReviewRating") is not None else None
+            except (TypeError, ValueError):
+                rating = None
+            actors.append({
+                "id": str(item["id"]),
+                "title": str(item.get("title") or item.get("name") or "Untitled Actor")[:180],
+                "name": str(item.get("name") or "")[:120],
+                "username": str(item.get("username") or "")[:120],
+                "description": str(item.get("description") or "")[:700],
+                "url": url,
+                "categories": [str(value)[:60] for value in categories[:8] if isinstance(value, str)],
+                "pricing_model": pricing_model,
+                "total_runs": total_runs,
+                "rating": rating,
+                "review_count": review_count,
+            })
+
+        try:
+            total = max(0, int(data.get("total") or len(actors)))
+        except (TypeError, ValueError):
+            total = len(actors)
+        return {"total": total, "actors": actors, "sort_by": selected_sort, "free_only": free_only}
