@@ -15,6 +15,7 @@ class Settings(BaseSettings):
     foursquare_api_key: str = ""
     getprospect_api_key: str = ""
     apify_api_token: str = ""
+    apify_timeout_seconds: float = 15.0
     hunter_api_key: str = ""
     hunter_cache_ttl_days: int = 30
     hunter_timeout_seconds: float = 20.0

@@ -2,6 +2,8 @@ from fastapi import APIRouter, Depends
 from importlib.util import find_spec
 from app.core.config import settings
 from app.services.auth import get_current_user
+from app.services.providers.apify import ApifyProvider, ApifyProviderError
+from fastapi import HTTPException
 
 router = APIRouter(tags=["system"])
 
@@ -94,13 +96,13 @@ def _provider_catalog():
         {
             "name": "Apify Actors",
             "category": "Scraping Actors",
-            "description": "Planned Actor runner and marketplace. Actor execution is not enabled until budgets, permissions and safe input controls are implemented.",
+            "description": "Read-only account connection check is implemented. Actor execution remains disabled until allowlists, budgets, approvals and safe input controls are implemented.",
             "configured": bool(settings.apify_api_token),
-            "implemented": False,
-            "status": "planned",
-            "pricing": "Free allowance varies; Actors and compute can incur charges.",
+            "implemented": True,
+            "status": "ready" if settings.apify_api_token else "needs_credentials",
+            "pricing": "Connection check is read-only and does not start Actors; Actor runs may incur usage charges.",
             "credential_env": "APIFY_API_TOKEN",
-            "capabilities": ["Actor marketplace", "Custom Actor selection", "Dataset ingestion"],
+            "capabilities": ["Account connection test", "Actor account capability check"],
             "setup_url": "https://console.apify.com/",
         },
         {
@@ -203,3 +205,17 @@ def providers():
         },
         "note": "Configured means credentials or local dependencies are available. Planned integrations are catalog entries only; they cannot run until a reviewed adapter is implemented. RINGO never exposes credential values to the frontend.",
     }
+
+
+
+@router.post("/integrations/apify/connection", dependencies=[Depends(get_current_user)])
+def test_apify_connection():
+    """Verify the configured Apify token without starting an Actor or incurring run usage."""
+    try:
+        account = ApifyProvider().account_info()
+    except ApifyProviderError as exc:
+        status_code = 503 if exc.status_code is None else (
+            401 if exc.status_code == 401 else 502
+        )
+        raise HTTPException(status_code=status_code, detail=str(exc)) from exc
+    return {"connected": True, **account, "actor_execution_enabled": False}
