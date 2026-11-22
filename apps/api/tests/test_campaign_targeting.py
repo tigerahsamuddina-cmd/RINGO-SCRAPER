@@ -157,3 +157,43 @@ def test_campaign_industries_and_keyword_filters():
         },
         campaign.targeting,
     )
+
+def test_primary_industry_and_comma_separated_keywords():
+    from app.models import Campaign
+    from app.services.discovery import (
+        _campaign_search_industries,
+        _keyword_target_values,
+        _matches_campaign_keywords,
+    )
+
+    targeting = {
+        "industries": ["Local service providers/Businesses"],
+        "sub_industries": ["Repairing, Cleaning"],
+        "keywords": ["HVAC, AC"],
+    }
+
+    campaign = Campaign(
+        name="Varien Tech",
+        industry="HVAC",
+        location="United States",
+        targeting=targeting,
+    )
+
+    assert _campaign_search_industries(campaign) == [
+        "HVAC",
+        "Local service providers/Businesses",
+        "Repairing, Cleaning",
+    ]
+
+    assert _keyword_target_values(targeting["keywords"]) == [
+        "HVAC",
+        "AC",
+    ]
+
+    assert _matches_campaign_keywords(
+        {
+            "company_name": "Austin Heating and Air",
+            "industry": "hvac_service",
+        },
+        targeting,
+    )

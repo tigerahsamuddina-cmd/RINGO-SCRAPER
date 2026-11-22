@@ -364,3 +364,14 @@ def test_search_rejects_excessively_broad_bounding_box(monkeypatch):
 
     with pytest.raises(RuntimeError, match="geographic area is too broad"):
         provider.search("Electrical", "United States", 25)
+
+@pytest.mark.parametrize(
+    ("industry", "expected"),
+    [
+        ("HVAC", True),
+        ("Local service providers/Businesses", False),
+        ("Repairing, Cleaning", False),
+    ],
+)
+def test_supports_industry(industry, expected):
+    assert OvertureProvider.supports_industry(industry) is expected

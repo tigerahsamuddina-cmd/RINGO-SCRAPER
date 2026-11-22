@@ -53,6 +53,10 @@ class OvertureProvider:
         self._connection = None
         self._connection_lock = Lock()
 
+    @classmethod
+    def supports_industry(cls, industry: str) -> bool:
+        return bool(cls._categories(industry))
+
     @staticmethod
     def _first(values: Any) -> str | None:
         if not values:

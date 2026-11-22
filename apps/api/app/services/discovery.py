@@ -90,6 +90,20 @@ def _unique_target_values(values) -> list[str]:
     return result
 
 
+def _keyword_target_values(values) -> list[str]:
+    """Expand comma- or semicolon-separated keyword alternatives."""
+    expanded = []
+
+    for value in _unique_target_values(values):
+        expanded.extend(
+            part.strip()
+            for part in value.replace(";", ",").split(",")
+            if part.strip()
+        )
+
+    return _unique_target_values(expanded)
+
+
 def _build_campaign_search_locations(campaign) -> list[str]:
     targeting = campaign.targeting or {}
 
@@ -152,9 +166,15 @@ def _build_campaign_search_locations(campaign) -> list[str]:
 def _campaign_search_industries(campaign) -> list[str]:
     targeting = campaign.targeting or {}
 
-    selected = _unique_target_values(
-        targeting.get("industries") or [campaign.industry]
+    primary_industry = _unique_target_values(
+        [campaign.industry] if campaign.industry else []
     )
+    selected = _unique_target_values(targeting.get("industries"))
+
+    # Preserve a specific campaign industry as the primary search category.
+    # "General" remains a fallback label, not an additional search category.
+    if primary_industry and primary_industry[0].casefold() != "general":
+        selected = _unique_target_values(primary_industry + selected)
 
     selected.extend(
         value for value in _unique_target_values(
@@ -164,7 +184,7 @@ def _campaign_search_industries(campaign) -> list[str]:
     )
 
     if not selected:
-        selected = [campaign.industry]
+        selected = primary_industry or [campaign.industry]
 
     if len(selected) > 25:
         raise ValueError("A campaign supports a maximum of 25 industry searches.")
@@ -183,8 +203,8 @@ def _matches_campaign_keywords(candidate: dict, targeting: dict) -> bool:
         )
     ).casefold()
 
-    included = _unique_target_values(targeting.get("keywords"))
-    excluded = _unique_target_values(targeting.get("excluded_keywords"))
+    included = _keyword_target_values(targeting.get("keywords"))
+    excluded = _keyword_target_values(targeting.get("excluded_keywords"))
 
     if included and not any(word.casefold() in evidence for word in included):
         return False
@@ -555,10 +575,10 @@ def run_discovery_job(
 
         require_website = bool(targeting.get("require_website"))
 
-        included_keywords = _unique_target_values(
+        included_keywords = _keyword_target_values(
             targeting.get("keywords")
         )
-        excluded_keywords = _unique_target_values(
+        excluded_keywords = _keyword_target_values(
             targeting.get("excluded_keywords")
         )
 
@@ -588,6 +608,30 @@ def run_discovery_job(
 
             for industry in industries:
                 for location in locations:
+                    supports_industry = getattr(
+                        provider, "supports_industry", None
+                    )
+
+                    if (
+                        callable(supports_industry)
+                        and not supports_industry(industry)
+                    ):
+                        logs.append({
+                            "provider": provider.name,
+                            "industry": industry,
+                            "location": location,
+                            "status": "skipped",
+                            "found": 0,
+                            "message": (
+                                f"No {provider.name} category mapping exists "
+                                f"for '{industry}'."
+                            ),
+                        })
+                        _persist_job_progress(
+                            db, job, logs, collected, providers_used
+                        )
+                        continue
+
                     progress_entry = {
                         "provider": provider.name,
                         "industry": industry,
