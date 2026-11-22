@@ -1107,3 +1107,28 @@ button:focus-visible, a:focus-visible, input:focus-visible, select:focus-visible
   .actor-saved-actions button { flex: 1; }
   .actor-input-fields { grid-template-columns: 1fr; }
 }
+
+
+/* Apify campaign execution guardrails */
+.actor-policy-section { display: flex; flex-direction: column; gap: 15px; border-color: rgba(200,137,45,.28); }
+.actor-policy-section .actor-saved-heading { align-items: flex-start; }
+.actor-policy-section .actor-saved-heading .section-kicker { color: var(--amber); font-size: 9px; letter-spacing: .7px; }
+.actor-policy-notice { display: flex; align-items: flex-start; gap: 9px; padding: 11px 12px; border: 1px solid #eadbbd; border-radius: 9px; color: #765729; background: #fff9ed; font-size: 11px; line-height: 1.55; }
+.actor-policy-notice svg { flex-shrink: 0; margin-top: 1px; }
+.actor-policy-grid { display: grid; grid-template-columns: repeat(3,minmax(0,1fr)); gap: 11px; }
+.actor-policy-grid > label { display: flex; flex-direction: column; gap: 6px; color: var(--muted); font-size: 10px; }
+.actor-policy-grid input:not([type="checkbox"]), .actor-policy-grid select { width: 100%; min-height: 38px; padding: 0 10px; border: 1px solid var(--line); border-radius: 8px; color: var(--ink); background: #fff; font: inherit; font-size: 12px; }
+.actor-policy-toggle { grid-column: 1 / -1; flex-direction: row !important; align-items: center; gap: 9px !important; padding: 11px 12px; border: 1px solid #e5eaf1; border-radius: 9px; background: #f8fafc; }
+.actor-policy-toggle input, .actor-policy-pricing input, .actor-policy-actors input { accent-color: var(--green); }
+.actor-policy-toggle span, .actor-policy-actors label span { display: flex; flex-direction: column; gap: 2px; }
+.actor-policy-toggle strong, .actor-policy-actors strong, .actor-policy-pricing strong { color: var(--ink); font-size: 11px; }
+.actor-policy-toggle small, .actor-policy-actors small, .actor-policy-pricing small { color: var(--muted); font-size: 10px; line-height: 1.45; }
+.actor-policy-pricing, .actor-policy-actors { display: flex; flex-direction: column; gap: 9px; padding-top: 12px; border-top: 1px solid #edf1f5; }
+.actor-policy-pricing > div { display: flex; flex-wrap: wrap; gap: 14px; }
+.actor-policy-pricing label, .actor-policy-actors label { display: flex; align-items: center; gap: 7px; color: var(--ink); font-size: 11px; }
+.actor-policy-actors label { align-items: flex-start; padding: 8px 10px; border: 1px solid #edf1f5; border-radius: 8px; }
+.actor-policy-footer { display: flex; align-items: center; justify-content: space-between; flex-wrap: wrap; gap: 10px; padding-top: 12px; border-top: 1px solid #edf1f5; }
+.actor-policy-footer > span { color: var(--muted); font-size: 10px; }
+.actor-policy-footer .button { min-height: 36px; }
+@media (max-width: 900px) { .actor-policy-grid { grid-template-columns: repeat(2,minmax(0,1fr)); } }
+@media (max-width: 560px) { .actor-policy-grid { grid-template-columns: 1fr; } .actor-policy-toggle { grid-column: auto; } }

@@ -166,6 +166,22 @@ type ApifyInputConfigResponse = {
   updated_at: string;
 };
 
+type ApifyExecutionPolicy = {
+  campaign_id: number;
+  free_only: boolean;
+  max_cost_usd: number;
+  max_concurrent_runs: number;
+  max_runtime_seconds: number;
+  max_memory_mb: number;
+  max_result_items: number;
+  allowed_actor_ids: string[];
+  allowed_pricing_models: string[];
+  execution_enabled: boolean;
+  requires_explicit_approval: boolean;
+  updated_by_email: string | null;
+  updated_at: string | null;
+};
+
 type Provider = {
   name: string;
   category?: string;
@@ -277,6 +293,10 @@ function DashboardWorkspace() {
   const [actorSchemaMessage, setActorSchemaMessage] = useState("");
   const [actorConfigDraft, setActorConfigDraft] = useState("{}");
   const [actorConfigSaving, setActorConfigSaving] = useState(false);
+  const [actorPolicy, setActorPolicy] = useState<ApifyExecutionPolicy | null>(null);
+  const [actorPolicyLoading, setActorPolicyLoading] = useState(false);
+  const [actorPolicySaving, setActorPolicySaving] = useState(false);
+  const [actorPolicyMessage, setActorPolicyMessage] = useState("");
   const [summary, setSummary] = useState<Summary>({
     campaigns: 0, leads: 0, qualified: 0, needs_review: 0,
     with_email: 0, with_phone: 0, recent_jobs: [],
@@ -390,6 +410,49 @@ function DashboardWorkspace() {
     }
   }, []);
 
+  const loadActorPolicy = useCallback(async (campaignId: number) => {
+    setActorPolicyLoading(true);
+    setActorPolicyMessage("");
+    try {
+      const result = await api<ApifyExecutionPolicy>(`/campaigns/${campaignId}/apify-execution-policy`);
+      setActorPolicy(result);
+    } catch (err) {
+      setActorPolicy(null);
+      setActorPolicyMessage(err instanceof Error ? err.message : "Could not load Actor safety limits.");
+    } finally {
+      setActorPolicyLoading(false);
+    }
+  }, []);
+
+  async function saveActorPolicy() {
+    const campaignId = activeId;
+    if (campaignId === null || !actorPolicy || user.role !== "owner") return;
+    setActorPolicySaving(true);
+    setActorPolicyMessage("");
+    try {
+      const payload = {
+        free_only: actorPolicy.free_only,
+        max_cost_usd: Number(actorPolicy.max_cost_usd),
+        max_concurrent_runs: Number(actorPolicy.max_concurrent_runs),
+        max_runtime_seconds: Number(actorPolicy.max_runtime_seconds),
+        max_memory_mb: Number(actorPolicy.max_memory_mb),
+        max_result_items: Number(actorPolicy.max_result_items),
+        allowed_actor_ids: actorPolicy.allowed_actor_ids,
+        allowed_pricing_models: actorPolicy.allowed_pricing_models,
+      };
+      const result = await api<ApifyExecutionPolicy>(
+        `/campaigns/${campaignId}/apify-execution-policy`,
+        { method: "PUT", body: JSON.stringify(payload) }
+      );
+      setActorPolicy(result);
+      setActorPolicyMessage("Safety limits saved. Actor execution is still disabled.");
+    } catch (err) {
+      setActorPolicyMessage(err instanceof Error ? err.message : "Could not save Actor safety limits.");
+    } finally {
+      setActorPolicySaving(false);
+    }
+  }
+
   useEffect(() => {
     if (activeView === "actors" && !actorStoreLoaded) {
       void loadActors("", "popularity", false);
@@ -403,6 +466,14 @@ function DashboardWorkspace() {
       setSavedActors([]);
     }
   }, [activeView, activeId, loadSavedActors]);
+
+  useEffect(() => {
+    if (activeView === "actors" && activeId !== null) {
+      void loadActorPolicy(activeId);
+    } else {
+      setActorPolicy(null);
+    }
+  }, [activeView, activeId, loadActorPolicy]);
 
   useEffect(() => {
     setSelectedActorInputId(null);
@@ -462,7 +533,7 @@ function DashboardWorkspace() {
       await api<void>(`/campaigns/${campaignId}/apify-actors/${encodeURIComponent(actorId)}`, {
         method: "DELETE",
       });
-      await loadSavedActors(campaignId);
+      await Promise.all([loadSavedActors(campaignId), loadActorPolicy(campaignId)]);
       if (selectedActorInputId === actorId) {
         setSelectedActorInputId(null);
         setSelectedActorSchema(null);
@@ -1431,6 +1502,129 @@ function DashboardWorkspace() {
                   </div>
                 ) : (
                   <div className="actor-saved-empty">Save Actors from the Store results below to prepare them for a campaign.</div>
+                )}
+              </section>
+
+              <section className="actor-saved-section actor-policy-section">
+                <div className="actor-saved-heading">
+                  <div>
+                    <div className="section-kicker">EXECUTION GUARDRAILS</div>
+                    <strong>Campaign budget & resource limits</strong>
+                    <span>Set the rules RINGO must check before any Actor could run.</span>
+                  </div>
+                  <Badge tone={actorPolicy?.execution_enabled ? "red" : "amber"}>
+                    {actorPolicy?.execution_enabled ? "Execution enabled" : "Execution locked"}
+                  </Badge>
+                </div>
+                {actorPolicyLoading ? (
+                  <div className="actor-saved-empty"><LoaderCircle size={15} className="spin" /> Loading campaign safety policy…</div>
+                ) : actorPolicy ? (
+                  <>
+                    <div className="actor-policy-notice">
+                      <ShieldCheck size={16} />
+                      <span>These are staged guardrails only. RINGO has no Actor execution endpoint enabled, no Apify credits are spent, and a future run will require separate owner approval.</span>
+                    </div>
+                    <div className="actor-policy-grid">
+                      <label className="actor-policy-toggle">
+                        <input
+                          type="checkbox"
+                          checked={actorPolicy.free_only}
+                          disabled={user.role !== "owner"}
+                          onChange={(event) => setActorPolicy((current) => current ? {
+                            ...current,
+                            free_only: event.target.checked,
+                            max_cost_usd: event.target.checked ? 0 : current.max_cost_usd,
+                            allowed_pricing_models: event.target.checked ? ["FREE"] : current.allowed_pricing_models.filter((model) => model !== "FREE"),
+                          } : current)}
+                        />
+                        <span><strong>Free Actors only</strong><small>Block all paid Actor pricing models by default.</small></span>
+                      </label>
+                      <label>
+                        <span>Maximum cost per run (USD)</span>
+                        <input type="number" min="0" max="250" step="0.01" value={actorPolicy.max_cost_usd}
+                          disabled={user.role !== "owner" || actorPolicy.free_only}
+                          onChange={(event) => setActorPolicy((current) => current ? { ...current, max_cost_usd: Number(event.target.value) } : current)} />
+                      </label>
+                      <label>
+                        <span>Concurrent runs</span>
+                        <select value={actorPolicy.max_concurrent_runs} disabled={user.role !== "owner"}
+                          onChange={(event) => setActorPolicy((current) => current ? { ...current, max_concurrent_runs: Number(event.target.value) } : current)}>
+                          {[1, 2, 3].map((n) => <option value={n} key={n}>{n}</option>)}
+                        </select>
+                      </label>
+                      <label>
+                        <span>Maximum runtime</span>
+                        <select value={actorPolicy.max_runtime_seconds} disabled={user.role !== "owner"}
+                          onChange={(event) => setActorPolicy((current) => current ? { ...current, max_runtime_seconds: Number(event.target.value) } : current)}>
+                          {[60, 300, 600, 900, 1800, 3600].map((n) => <option value={n} key={n}>{`${n / 60} min`}</option>)}
+                        </select>
+                      </label>
+                      <label>
+                        <span>Memory limit</span>
+                        <select value={actorPolicy.max_memory_mb} disabled={user.role !== "owner"}
+                          onChange={(event) => setActorPolicy((current) => current ? { ...current, max_memory_mb: Number(event.target.value) } : current)}>
+                          {[128, 256, 512, 1024, 2048, 4096, 8192, 16384, 32768].map((n) => <option value={n} key={n}>{n.toLocaleString()} MB</option>)}
+                        </select>
+                      </label>
+                      <label>
+                        <span>Maximum result items</span>
+                        <input type="number" min="1" max="10000" step="1" value={actorPolicy.max_result_items} disabled={user.role !== "owner"}
+                          onChange={(event) => setActorPolicy((current) => current ? { ...current, max_result_items: Number(event.target.value) } : current)} />
+                      </label>
+                    </div>
+                    {!actorPolicy.free_only && (
+                      <div className="actor-policy-pricing">
+                        <strong>Allowed pricing models</strong>
+                        <div>
+                          {[
+                            ["PRICE_PER_DATASET_ITEM", "Per dataset item"],
+                            ["PAY_PER_EVENT", "Pay per event"],
+                          ].map(([value, label]) => (
+                            <label key={value}>
+                              <input type="checkbox" checked={actorPolicy.allowed_pricing_models.includes(value)} disabled={user.role !== "owner"}
+                                onChange={(event) => setActorPolicy((current) => {
+                                  if (!current) return current;
+                                  const next = event.target.checked
+                                    ? [...current.allowed_pricing_models.filter((item) => item !== "FREE"), value]
+                                    : current.allowed_pricing_models.filter((item) => item !== value);
+                                  return { ...current, allowed_pricing_models: next };
+                                })} />
+                              {label}
+                            </label>
+                          ))}
+                        </div>
+                        <small>Paid Actor runs require a positive USD ceiling. Flat monthly subscriptions are not permitted by this per-run budget control and remain blocked.</small>
+                      </div>
+                    )}
+                    <div className="actor-policy-actors">
+                      <strong>Actors approved for this campaign</strong>
+                      {savedActors.length ? savedActors.map((actor) => (
+                        <label key={actor.actor_id}>
+                          <input type="checkbox" checked={actorPolicy.allowed_actor_ids.includes(actor.actor_id)} disabled={user.role !== "owner"}
+                            onChange={(event) => setActorPolicy((current) => current ? {
+                              ...current,
+                              allowed_actor_ids: event.target.checked
+                                ? [...current.allowed_actor_ids, actor.actor_id]
+                                : current.allowed_actor_ids.filter((id) => id !== actor.actor_id),
+                            } : current)} />
+                          <span>{actor.title}<small>{actor.actor_id} · {actor.pricing_model}</small></span>
+                        </label>
+                      )) : <small>Shortlist an Actor first. An empty allowlist means no Actor is eligible.</small>}
+                    </div>
+                    <div className="actor-policy-footer">
+                      <span>{actorPolicy.updated_by_email ? `Last saved by ${actorPolicy.updated_by_email}` : "Using safe defaults · not yet saved"}</span>
+                      {user.role === "owner" ? (
+                        <button type="button" className="button button-primary" onClick={() => void saveActorPolicy()}
+                          disabled={actorPolicySaving || actorPolicy.allowed_pricing_models.length === 0 || (!actorPolicy.free_only && (actorPolicy.max_cost_usd <= 0 || !actorPolicy.allowed_pricing_models.some((model) => model !== "FREE")))}>
+                          {actorPolicySaving ? <LoaderCircle size={15} className="spin" /> : <ShieldCheck size={15} />}
+                          {actorPolicySaving ? "Saving limits…" : "Save safety limits"}
+                        </button>
+                      ) : <Badge tone="neutral">Owner-managed settings</Badge>}
+                    </div>
+                    {actorPolicyMessage && <div className="actor-schema-message">{actorPolicyMessage}</div>}
+                  </>
+                ) : (
+                  <div className="actor-saved-empty">{actorPolicyMessage || "Could not load campaign safety limits."}</div>
                 )}
               </section>
 

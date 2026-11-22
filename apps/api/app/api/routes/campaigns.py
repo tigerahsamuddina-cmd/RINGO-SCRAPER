@@ -150,6 +150,15 @@ def remove_campaign_apify_actor(
     ))
     if record is None:
         raise HTTPException(404, "Actor is not shortlisted for this campaign.")
+
+    policy = db.scalar(select(CampaignApifyExecutionPolicy).where(
+        CampaignApifyExecutionPolicy.campaign_id == campaign_id
+    ))
+    if policy is not None:
+        policy.allowed_actor_ids = [
+            value for value in (policy.allowed_actor_ids or []) if value != actor_id
+        ]
+
     db.delete(record)
     db.commit()
     return Response(status_code=204)

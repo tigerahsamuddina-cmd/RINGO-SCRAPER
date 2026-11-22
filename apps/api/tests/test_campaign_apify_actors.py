@@ -266,3 +266,57 @@ def test_apify_execution_policy_rejects_unbounded_paid_pricing_and_invalid_memor
         assert paid_capped.json()["free_only"] is False
         assert paid_capped.json()["max_cost_usd"] == 1.5
         assert paid_capped.json()["execution_enabled"] is False
+
+
+
+def test_removing_shortlisted_actor_also_revokes_its_policy_allowlist_entry():
+    with TestClient(app) as client:
+        campaign_id = _create_campaign(client)
+        assert client.post(
+            f"/api/campaigns/{campaign_id}/apify-actors",
+            json=ACTOR_PAYLOAD,
+        ).status_code == 201
+        payload = {
+            "free_only": True,
+            "max_cost_usd": 0,
+            "max_concurrent_runs": 1,
+            "max_runtime_seconds": 300,
+            "max_memory_mb": 1024,
+            "max_result_items": 1000,
+            "allowed_actor_ids": [ACTOR_PAYLOAD["actor_id"]],
+            "allowed_pricing_models": ["FREE"],
+        }
+        saved = client.put(
+            f"/api/campaigns/{campaign_id}/apify-execution-policy",
+            json=payload,
+        )
+        assert saved.status_code == 200
+
+        deleted = client.delete(
+            f"/api/campaigns/{campaign_id}/apify-actors/{ACTOR_PAYLOAD['actor_id']}"
+        )
+        assert deleted.status_code == 204
+        after = client.get(f"/api/campaigns/{campaign_id}/apify-execution-policy")
+        assert after.status_code == 200
+        assert after.json()["allowed_actor_ids"] == []
+
+
+def test_apify_execution_policy_rejects_uncontrolled_monthly_subscription_pricing():
+    from app.schemas.entities import ApifyExecutionPolicyUpdate
+    from pydantic import ValidationError
+
+    payload = {
+        "free_only": False,
+        "max_cost_usd": 5,
+        "max_concurrent_runs": 1,
+        "max_runtime_seconds": 300,
+        "max_memory_mb": 1024,
+        "max_result_items": 1000,
+        "allowed_actor_ids": [],
+        "allowed_pricing_models": ["FLAT_PRICE_PER_MONTH"],
+    }
+    try:
+        ApifyExecutionPolicyUpdate.model_validate(payload)
+        assert False, "Monthly subscription pricing must remain blocked"
+    except ValidationError:
+        pass
