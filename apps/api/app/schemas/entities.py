@@ -327,20 +327,19 @@ class ApifyExecutionPolicyUpdate(BaseModel):
     @model_validator(mode="after")
     def enforce_spend_policy(self):
         paid_models = set(self.allowed_pricing_models) - {"FREE"}
-        if self.free_only:
-            if paid_models:
-                raise ValueError("Free-only mode can allow only FREE Actors")
-            if self.max_cost_usd != 0 or self.campaign_budget_usd != 0:
-                raise ValueError("Free-only mode must keep run and campaign spend ceilings at $0")
-        else:
-            if not paid_models:
-                raise ValueError("Paid mode must explicitly allow at least one paid pricing model")
-            if self.max_cost_usd <= 0:
-                raise ValueError("Paid pricing models require a positive per-run USD ceiling")
-            if self.campaign_budget_usd <= 0:
-                raise ValueError("Paid pricing models require a positive campaign USD budget")
-            if self.max_cost_usd > self.campaign_budget_usd:
-                raise ValueError("Per-run cost ceiling cannot exceed the total campaign budget")
+        if self.free_only and paid_models:
+            raise ValueError("Free-only mode can allow only FREE Actors")
+        if not self.free_only and not paid_models:
+            raise ValueError("Paid mode must explicitly allow at least one paid pricing model")
+
+        # Actor Store pricing and Apify platform usage are separate cost layers.
+        # FREE Actors can still incur compute, transfer, proxy and storage charges.
+        if (self.max_cost_usd == 0) != (self.campaign_budget_usd == 0):
+            raise ValueError("Set both the per-run cost ceiling and campaign budget, or leave both at $0")
+        if self.max_cost_usd > self.campaign_budget_usd:
+            raise ValueError("Per-run cost ceiling cannot exceed the total campaign budget")
+        if not self.free_only and (self.max_cost_usd <= 0 or self.campaign_budget_usd <= 0):
+            raise ValueError("Paid pricing models require positive per-run and campaign USD ceilings")
         return self
 
 

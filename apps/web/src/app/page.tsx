@@ -1877,7 +1877,7 @@ function DashboardWorkspace() {
                   <>
                     <div className="actor-policy-notice">
                       <ShieldCheck size={16} />
-                      <span>These are staged guardrails only. RINGO has no Actor execution endpoint enabled, no Apify credits are spent, and a future run will require separate owner approval.</span>
+                      <span>These are staged guardrails only. RINGO has no Actor execution endpoint enabled. Important: an Actor marked FREE can still incur Apify platform charges for compute, proxies, data transfer and storage. The run cap and campaign budget below cover total Apify cost for every pricing model.</span>
                     </div>
                     <div className="actor-policy-grid">
                       <label className="actor-policy-toggle">
@@ -1888,27 +1888,25 @@ function DashboardWorkspace() {
                           onChange={(event) => setActorPolicy((current) => current ? {
                             ...current,
                             free_only: event.target.checked,
-                            max_cost_usd: event.target.checked ? 0 : current.max_cost_usd,
-                            campaign_budget_usd: event.target.checked ? 0 : current.campaign_budget_usd,
                             allowed_pricing_models: event.target.checked ? ["FREE"] : current.allowed_pricing_models.filter((model) => model !== "FREE"),
                           } : current)}
                         />
-                        <span><strong>Free Actors only</strong><small>Block all paid Actor pricing models by default.</small></span>
+                        <span><strong>Free Actors only</strong><small>Block publisher pricing. Platform usage is still covered by the spend caps below.</small></span>
                       </label>
                       <label>
-                        <span>Maximum cost per run (USD)</span>
+                        <span>Maximum total cost per run (USD)</span>
                         <input type="number" min="0" max="250" step="0.01" value={actorPolicy.max_cost_usd}
-                          disabled={user.role !== "owner" || actorPolicy.free_only}
+                          disabled={user.role !== "owner"}
                           onChange={(event) => setActorPolicy((current) => current ? { ...current, max_cost_usd: Number(event.target.value) } : current)} />
                       </label>
                       <label>
-                        <span>Total campaign budget (USD)</span>
+                        <span>Total campaign spend budget (USD)</span>
                         <input type="number" min="0" max="10000" step="0.01" value={actorPolicy.campaign_budget_usd}
-                          disabled={user.role !== "owner" || actorPolicy.free_only}
+                          disabled={user.role !== "owner"}
                           onChange={(event) => setActorPolicy((current) => current ? { ...current, campaign_budget_usd: Number(event.target.value) } : current)} />
                       </label>
                       <label>
-                        <span>Recorded Actor spend (USD)</span>
+                        <span>Recorded Apify spend (USD)</span>
                         <input type="number" value={actorPolicy.spent_to_date_usd.toFixed(2)} readOnly />
                       </label>
                       <label>

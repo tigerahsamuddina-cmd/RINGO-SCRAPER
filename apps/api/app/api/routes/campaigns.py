@@ -395,12 +395,15 @@ def create_campaign_apify_run_request(
         raise HTTPException(403, "This Actor's pricing model is not allowed by the campaign policy.")
     if policy.free_only and pricing_model != "FREE":
         raise HTTPException(403, "Free-only mode blocks paid Actors.")
-    if pricing_model != "FREE" and (
+    if (
         policy.max_cost_usd <= 0
         or policy.campaign_budget_usd <= 0
         or policy.max_cost_usd > policy.campaign_budget_usd
     ):
-        raise HTTPException(409, "A valid per-run and total campaign budget is required for paid Actors.")
+        raise HTTPException(
+            409,
+            "Set a positive per-run spend ceiling and campaign budget. Even FREE Actors can incur Apify platform-usage charges.",
+        )
 
     if actor.input_schema_fetched_at is None or not isinstance(actor.input_schema, dict):
         raise HTTPException(409, "Inspect and load this Actor's input schema before requesting approval.")
@@ -416,7 +419,9 @@ def create_campaign_apify_run_request(
             },
         )
 
-    cost_cap = 0.0 if pricing_model == "FREE" else float(policy.max_cost_usd)
+    # Reserve for total Apify charges, not only charges from the Actor publisher.
+    # A Store listing marked FREE can still consume billable platform resources.
+    cost_cap = float(policy.max_cost_usd)
     request_record = CampaignApifyRunRequest(
         campaign_id=campaign_id,
         actor_id=actor.actor_id,
@@ -485,13 +490,17 @@ def approve_campaign_apify_run_request(
         raise HTTPException(409, "Actor pricing model is no longer allowed by campaign policy.")
     if policy.free_only and request_record.pricing_model != "FREE":
         raise HTTPException(409, "Free-only policy blocks this paid Actor.")
-    if request_record.pricing_model != "FREE" and (
+    if (
         policy.max_cost_usd <= 0
         or policy.campaign_budget_usd <= 0
         or policy.max_cost_usd > policy.campaign_budget_usd
+        or request_record.requested_cost_cap_usd <= 0
         or request_record.requested_cost_cap_usd > policy.max_cost_usd
     ):
-        raise HTTPException(409, "The current policy no longer supports this request's cost cap.")
+        raise HTTPException(
+            409,
+            "The current policy must provide a positive total run-cost cap and campaign budget for every Actor, including FREE Actors.",
+        )
 
     reservation = float(request_record.requested_cost_cap_usd or 0)
     result = db.execute(

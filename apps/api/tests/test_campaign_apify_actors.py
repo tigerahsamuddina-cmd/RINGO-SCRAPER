@@ -390,8 +390,8 @@ def _prepare_apify_approval(
     monkeypatch,
     campaign_id,
     pricing_model="FREE",
-    max_cost_usd=0,
-    campaign_budget_usd=0,
+    max_cost_usd=1.5,
+    campaign_budget_usd=3,
     max_concurrent_runs=1,
 ):
     from app.services.providers.apify import ApifyProvider
@@ -467,7 +467,7 @@ def test_apify_run_request_is_idempotent_and_owner_approval_reserves_concurrency
         assert created.status_code == 201
         request_id = created.json()["id"]
         assert created.json()["status"] == "PENDING_APPROVAL"
-        assert created.json()["requested_cost_cap_usd"] == 0
+        assert created.json()["requested_cost_cap_usd"] == 1.5
         assert created.json()["apify_run_id"] is None
 
         retry = _create_apify_run_request(client, campaign_id, actor_id, key)
@@ -481,7 +481,7 @@ def test_apify_run_request_is_idempotent_and_owner_approval_reserves_concurrency
         assert approved.status_code == 200
         assert approved.json()["status"] == "APPROVED_STAGED"
         assert approved.json()["approved_by_email"] == "test-owner@example.test"
-        assert approved.json()["reserved_cost_usd"] == 0
+        assert approved.json()["reserved_cost_usd"] == 1.5
         assert approved.json()["apify_run_id"] is None
 
         approved_retry = client.post(
@@ -494,7 +494,7 @@ def test_apify_run_request_is_idempotent_and_owner_approval_reserves_concurrency
         policy = client.get(
             f"/api/campaigns/{campaign_id}/apify-execution-policy"
         ).json()
-        assert policy["reserved_spend_usd"] == 0
+        assert policy["reserved_spend_usd"] == 1.5
         assert policy["reserved_run_count"] == 1
         assert policy["execution_enabled"] is False
 
@@ -504,7 +504,7 @@ def test_apify_run_request_is_idempotent_and_owner_approval_reserves_concurrency
         assert ledger.status_code == 200
         assert len(ledger.json()) == 1
         assert ledger.json()[0]["entry_type"] == "RESERVE"
-        assert ledger.json()[0]["amount_usd"] == 0
+        assert ledger.json()[0]["amount_usd"] == 1.5
 
         cancelled = client.post(
             f"/api/campaigns/{campaign_id}/apify-run-requests/{request_id}/cancel"
@@ -521,6 +521,61 @@ def test_apify_run_request_is_idempotent_and_owner_approval_reserves_concurrency
             f"/api/campaigns/{campaign_id}/apify-spend-ledger"
         ).json()
         assert [entry["entry_type"] for entry in ledger_after] == ["RELEASE", "RESERVE"]
+
+
+def test_free_actor_requires_platform_usage_budget_and_reserves_it(monkeypatch):
+    with TestClient(app) as client:
+        campaign_id = _create_campaign(client)
+        actor_id = _prepare_apify_approval(
+            client,
+            monkeypatch,
+            campaign_id,
+            pricing_model="FREE",
+            max_cost_usd=0,
+            campaign_budget_usd=0,
+        )
+
+        unbudgeted = _create_apify_run_request(
+            client, campaign_id, actor_id, "free-actor-no-platform-budget-01"
+        )
+        assert unbudgeted.status_code == 409
+        assert "platform-usage" in unbudgeted.json()["detail"].lower()
+
+        # Free-only means no Actor-publisher pricing, not zero Apify platform usage.
+        saved_policy = client.put(
+            f"/api/campaigns/{campaign_id}/apify-execution-policy",
+            json={
+                "free_only": True,
+                "max_cost_usd": 0.5,
+                "campaign_budget_usd": 2,
+                "max_concurrent_runs": 1,
+                "max_runtime_seconds": 300,
+                "max_memory_mb": 1024,
+                "max_result_items": 1000,
+                "allowed_actor_ids": [actor_id],
+                "allowed_pricing_models": ["FREE"],
+            },
+        )
+        assert saved_policy.status_code == 200
+        assert saved_policy.json()["free_only"] is True
+        assert saved_policy.json()["max_cost_usd"] == 0.5
+
+        request = _create_apify_run_request(
+            client, campaign_id, actor_id, "free-actor-platform-budgeted-01"
+        )
+        assert request.status_code == 201
+        assert request.json()["requested_cost_cap_usd"] == 0.5
+
+        approved = client.post(
+            f"/api/campaigns/{campaign_id}/apify-run-requests/{request.json()['id']}/approve",
+            json={},
+        )
+        assert approved.status_code == 200
+        assert approved.json()["reserved_cost_usd"] == 0.5
+        policy = client.get(
+            f"/api/campaigns/{campaign_id}/apify-execution-policy"
+        ).json()
+        assert policy["reserved_spend_usd"] == 0.5
 
 
 def test_apify_paid_approval_reserves_campaign_budget_and_blocks_overbooking(

@@ -75,14 +75,22 @@ def mark_apify_run_started(
     ))
     if actor is None or str(actor.pricing_model or "UNKNOWN").upper() != request.pricing_model:
         raise ApifyAccountingError("The Actor is no longer shortlisted or its pricing changed.")
+    if policy.max_cost_usd <= 0 or policy.campaign_budget_usd <= 0:
+        raise ApifyAccountingError(
+            "A positive total run-cost cap and campaign budget are required for every Actor, including FREE Actors."
+        )
     if policy.spent_to_date_usd + policy.reserved_spend_usd > policy.campaign_budget_usd:
         raise ApifyAccountingError("Campaign budget is already exhausted or over-reserved.")
-    if request.requested_cost_cap_usd > policy.max_cost_usd:
-        raise ApifyAccountingError("The approved cost cap is no longer permitted by campaign policy.")
+    if request.requested_cost_cap_usd <= 0 or request.requested_cost_cap_usd > policy.max_cost_usd:
+        raise ApifyAccountingError("The approved total run-cost cap is no longer permitted by campaign policy.")
 
     if int(policy.reserved_run_count or 0) < 1:
         raise ApifyAccountingError("This approval no longer holds a concurrency reservation.")
-    if _money(policy.reserved_spend_usd or 0) < _money(request.reserved_cost_usd or 0):
+    approved_cap = _money(request.requested_cost_cap_usd)
+    request_reservation = _money(request.reserved_cost_usd or 0)
+    if request_reservation <= 0 or request_reservation != approved_cap:
+        raise ApifyAccountingError("This approval does not hold its complete total-cost reservation.")
+    if _money(policy.reserved_spend_usd or 0) < request_reservation:
         raise ApifyAccountingError("This approval no longer holds its budget reservation.")
 
     request.status = "RUNNING"
