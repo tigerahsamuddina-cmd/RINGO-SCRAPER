@@ -2051,7 +2051,7 @@ function DashboardWorkspace() {
                                 <span>
                                   Apify: <strong>{actorLiveRunStatuses[request.id].apify_run.status}</strong>
                                   {actorLiveRunStatuses[request.id].apify_run.usage_total_usd !== null
-                                    ? ` · ${actorLiveRunStatuses[request.id].apify_run.usage_total_usd.toFixed(4)} reported`
+                                    ? ` · ${(actorLiveRunStatuses[request.id].apify_run.usage_total_usd ?? 0).toFixed(4)} reported`
                                     : " · cost not reported"}
                                 </span>
                               )}
