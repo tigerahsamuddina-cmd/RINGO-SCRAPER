@@ -408,6 +408,7 @@ def test_apify_actor_run_info_is_read_only_authenticated_and_sanitized(monkeypat
 
 def test_apify_actor_run_info_rejects_invalid_ids_and_handles_auth_errors(monkeypatch):
     monkeypatch.setattr(settings, "apify_api_token", "run-status-token")
+    real = httpx.Client
 
     def unexpected_client(*args, **kwargs):
         raise AssertionError("Invalid run IDs must be rejected before network access")
@@ -418,8 +419,6 @@ def test_apify_actor_run_info_rejects_invalid_ids_and_handles_auth_errors(monkey
         assert False, "Invalid run ID must be rejected"
     except ApifyProviderError as exc:
         assert "Invalid Apify run ID" in str(exc)
-
-    real = httpx.Client
 
     def unauthorized_client(*args, **kwargs):
         def handler(request):
