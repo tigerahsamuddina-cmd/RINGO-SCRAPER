@@ -1053,3 +1053,10 @@ button:focus-visible, a:focus-visible, input:focus-visible, select:focus-visible
   .actor-card-grid { grid-template-columns: 1fr; }
   .actor-results-heading { align-items: flex-start; flex-direction: column; }
 }
+
+
+.actor-campaign-picker { min-width: 220px; display: flex; flex-direction: column; gap: 5px; color: rgba(255,255,255,.68); font-size: 10px; letter-spacing: .55px; text-transform: uppercase; }
+.actor-campaign-picker select { width: 100%; min-height: 36px; padding: 0 10px; border: 1px solid rgba(255,255,255,.2); border-radius: 8px; background: rgba(255,255,255,.09); color: #fff; font: inherit; font-size: 11px; text-transform: none; letter-spacing: 0; }
+.actor-campaign-picker option { color: #182742; background: #fff; }
+.actor-store-card-actions button:disabled { opacity: .45; cursor: not-allowed; }
+@media (max-width: 720px) { .actor-campaign-picker { width: 100%; min-width: 0; } }

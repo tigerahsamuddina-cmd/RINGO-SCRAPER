@@ -7,6 +7,7 @@ from app.models.entities import (
     UserSession,
     GetProspectSearchCache,
     WebsiteEnrichmentCache,
+    CampaignApifyActor,
 )
 
 __all__ = [
@@ -18,4 +19,5 @@ __all__ = [
     "Invitation",
     "GetProspectSearchCache",
     "WebsiteEnrichmentCache",
+    "CampaignApifyActor",
 ]

@@ -10,8 +10,8 @@ from sqlalchemy.orm import Session
 
 from app.core.config import settings
 from app.db.session import get_db, SessionLocal
-from app.models import Campaign, DiscoveryJob, Lead, WebsiteEnrichmentCache
-from app.schemas.entities import CampaignCreate, CampaignRead, DiscoveryRequest, JobRead, LeadRead
+from app.models import Campaign, CampaignApifyActor, DiscoveryJob, Lead, WebsiteEnrichmentCache
+from app.schemas.entities import (\n    ApifyActorSelectionCreate, ApifyActorSelectionRead, CampaignCreate, CampaignRead,\n    DiscoveryRequest, JobRead, LeadRead,\n)
 from app.services.auth import get_current_user
 from app.services.decision_makers import merge_decision_makers
 from app.services.discovery import run_discovery_job
@@ -61,6 +61,91 @@ def start_discovery(campaign_id: int, payload: DiscoveryRequest, background: Bac
     locations = payload.locations or None
     background.add_task(run_discovery_job, job.id, SessionLocal, locations)
     return job
+
+
+@router.get("/{campaign_id}/apify-actors", response_model=list[ApifyActorSelectionRead])
+def list_campaign_apify_actors(
+    campaign_id: int,
+    db: Session = Depends(get_db),
+):
+    """List the Actors shortlisted for this campaign. No Actor can be run from this endpoint."""
+    campaign = db.get(Campaign, campaign_id)
+    if not campaign:
+        raise HTTPException(404, "Campaign not found")
+    return list(db.scalars(
+        select(CampaignApifyActor)
+        .where(CampaignApifyActor.campaign_id == campaign_id)
+        .order_by(CampaignApifyActor.created_at.desc())
+    ).all())
+
+
+@router.post(
+    "/{campaign_id}/apify-actors",
+    response_model=ApifyActorSelectionRead,
+    status_code=201,
+)
+def shortlist_campaign_apify_actor(
+    campaign_id: int,
+    payload: ApifyActorSelectionCreate,
+    db: Session = Depends(get_db),
+):
+    """Persist a reviewed Actor metadata snapshot in one campaign's shortlist."""
+    campaign = db.get(Campaign, campaign_id)
+    if not campaign:
+        raise HTTPException(404, "Campaign not found")
+
+    existing = db.scalar(select(CampaignApifyActor).where(
+        CampaignApifyActor.campaign_id == campaign_id,
+        CampaignApifyActor.actor_id == payload.actor_id,
+    ))
+    values = payload.model_dump()
+    if existing is not None:
+        for key, value in values.items():
+            setattr(existing, key, value)
+        db.commit()
+        db.refresh(existing)
+        return existing
+
+    current_count = db.scalar(
+        select(func.count(CampaignApifyActor.id)).where(
+            CampaignApifyActor.campaign_id == campaign_id
+        )
+    ) or 0
+    if current_count >= 100:
+        raise HTTPException(409, "A campaign can shortlist at most 100 Actors.")
+
+    current_user = getattr(db, "info", {}).get("current_user")
+    # The authenticated user is injected below by the route dependency, not stored in global state.
+    record = CampaignApifyActor(
+        campaign_id=campaign_id,
+        selected_by_email=None,
+        **values,
+    )
+    db.add(record)
+    db.commit()
+    db.refresh(record)
+    return record
+
+
+@router.delete("/{campaign_id}/apify-actors/{actor_id}", status_code=204)
+def remove_campaign_apify_actor(
+    campaign_id: int,
+    actor_id: str,
+    db: Session = Depends(get_db),
+):
+    """Remove an Actor from a campaign shortlist. Does not affect other campaigns."""
+    campaign = db.get(Campaign, campaign_id)
+    if not campaign:
+        raise HTTPException(404, "Campaign not found")
+    record = db.scalar(select(CampaignApifyActor).where(
+        CampaignApifyActor.campaign_id == campaign_id,
+        CampaignApifyActor.actor_id == actor_id,
+    ))
+    if record is None:
+        raise HTTPException(404, "Actor is not shortlisted for this campaign.")
+    db.delete(record)
+    db.commit()
+    return Response(status_code=204)
 
 
 @router.post("/{campaign_id}/hunter-domain-search")

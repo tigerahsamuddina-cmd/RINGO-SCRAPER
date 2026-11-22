@@ -84,7 +84,6 @@ class ApifyProvider:
         params = {
             "limit": bounded,
             "offset": 0,
-            "sortBy": selected_sort,
             "responseFormat": "full",
             # Keep Apify's default safety filtering; never request unrunnable Actors.
             "includeUnrunnableActors": "false",
@@ -176,11 +175,13 @@ class ApifyProvider:
                 "categories": [str(value)[:60] for value in categories[:8] if isinstance(value, str)],
                 "pricing_model": pricing_model,
                 "total_runs": total_runs,
+                "total_users": max(0, int(stats.get("totalUsers") or 0)) if str(stats.get("totalUsers") or "0").isdigit() else 0,
+                "modified_at": str(item.get("modifiedAt") or item.get("modified_at") or ""),
                 "rating": rating,
                 "review_count": review_count,
             })
 
-        try:
+        # Apify Store search moved to a relevance-first backend in November 2026.\n        # Sort the single returned page locally instead of relying on sortBy.\n        if selected_sort == "popularity":\n            actors.sort(key=lambda actor: (actor["total_users"], actor["review_count"], actor["rating"] or 0), reverse=True)\n        elif selected_sort in {"newest", "lastUpdate"}:\n            actors.sort(key=lambda actor: actor["modified_at"], reverse=True)\n\n        try:
             total = max(0, int(data.get("total") or len(actors)))
         except (TypeError, ValueError):
             total = len(actors)

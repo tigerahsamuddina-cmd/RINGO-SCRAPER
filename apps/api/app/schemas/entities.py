@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 from datetime import datetime
+from urllib.parse import urlsplit
 from pydantic import BaseModel, ConfigDict, Field, field_validator
 from app.core.config import settings
 
@@ -176,3 +177,65 @@ class DashboardSummary(BaseModel):
     with_email: int
     with_phone: int
     recent_jobs: list[JobRead]
+
+
+
+class ApifyActorSelectionCreate(BaseModel):
+    """Validated metadata snapshot for a campaign's Actor shortlist."""
+
+    actor_id: str = Field(min_length=1, max_length=180)
+    title: str = Field(min_length=1, max_length=180)
+    name: str = Field(default="", max_length=120)
+    username: str = Field(default="", max_length=120)
+    actor_url: str = Field(min_length=1, max_length=500)
+    description: str | None = Field(default=None, max_length=700)
+    categories: list[str] = Field(default_factory=list, max_length=8)
+    pricing_model: str = Field(default="UNKNOWN", max_length=40)
+    total_runs: int = Field(default=0, ge=0)
+    rating: float | None = Field(default=None, ge=0, le=5)
+    review_count: int = Field(default=0, ge=0)
+
+    @field_validator("actor_id", "title")
+    @classmethod
+    def strip_required_actor_fields(cls, value: str) -> str:
+        value = value.strip()
+        if not value:
+            raise ValueError("This field cannot be blank")
+        return value
+
+    @field_validator("actor_url")
+    @classmethod
+    def validate_apify_url(cls, value: str) -> str:
+        value = value.strip()
+        try:
+            parsed = urlsplit(value)
+        except ValueError as exc:
+            raise ValueError("Actor URL is invalid") from exc
+        if parsed.scheme != "https" or parsed.hostname not in {"apify.com", "www.apify.com"}:
+            raise ValueError("Actor URL must point to the official Apify website")
+        if parsed.username or parsed.password:
+            raise ValueError("Actor URL cannot contain embedded credentials")
+        return value
+
+    @field_validator("categories", mode="before")
+    @classmethod
+    def normalize_actor_categories(cls, values):
+        result = []
+        seen = set()
+        for raw in values or []:
+            value = str(raw).strip()[:60]
+            key = value.casefold()
+            if value and key not in seen:
+                result.append(value)
+                seen.add(key)
+        return result
+
+
+class ApifyActorSelectionRead(ApifyActorSelectionCreate):
+    model_config = ConfigDict(from_attributes=True)
+
+    id: int
+    campaign_id: int
+    selected_by_email: str | None
+    created_at: datetime
+    updated_at: datetime

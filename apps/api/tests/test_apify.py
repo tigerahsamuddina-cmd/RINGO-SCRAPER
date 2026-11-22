@@ -77,7 +77,8 @@ def test_apify_store_search_is_bounded_and_only_returns_safe_catalog_metadata(mo
         calls.append(request)
         assert request.url.path == "/v2/store"
         assert request.url.params["limit"] == "25"
-        assert request.url.params["sortBy"] == "popularity"
+        assert "sortBy" not in request.url.params
+        assert request.url.params["search"] == "business directory"
         assert request.url.params["includeUnrunnableActors"] == "false"
         assert request.url.params["pricingModel"] == "FREE"
         assert "authorization" not in request.headers
@@ -91,7 +92,7 @@ def test_apify_store_search_is_bounded_and_only_returns_safe_catalog_metadata(mo
                 "description": "Find public company profile pages.",
                 "url": "https://apify.com/trusted-builder/business-directory",
                 "categories": ["LEAD_GENERATION", "BUSINESS"],
-                "stats": {"totalRuns": 1200, "actorReviewRating": 4.8, "actorReviewCount": 42},
+                "stats": {"totalUsers": 1200, "totalRuns": 0, "actorReviewRating": 4.8, "actorReviewCount": 42},
                 "currentPricingInfo": {"pricingModel": "FREE"},
             }],
         }}, request=request)
@@ -115,7 +116,7 @@ def test_apify_store_search_is_bounded_and_only_returns_safe_catalog_metadata(mo
     actor = result["actors"][0]
     assert actor["id"] == "actor-123"
     assert actor["pricing_model"] == "FREE"
-    assert actor["total_runs"] == 1200
+    assert actor["total_users"] == 1200
     assert actor["url"].startswith("https://apify.com/")
     assert "email" not in actor
     assert "token" not in actor

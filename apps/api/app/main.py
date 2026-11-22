@@ -9,7 +9,7 @@ from app.db.session import Base, engine, SessionLocal
 from app.db.migrations import run_migrations
 from app.models import (  # noqa: F401 - registers database models
     Campaign, DiscoveryJob, Lead, User, UserSession, Invitation,
-    GetProspectSearchCache, WebsiteEnrichmentCache,
+    GetProspectSearchCache, WebsiteEnrichmentCache, CampaignApifyActor,
 )
 from sqlalchemy import select
 from datetime import datetime, timezone

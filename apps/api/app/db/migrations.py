@@ -39,3 +39,10 @@ def run_migrations(engine: Engine) -> None:
         bind=engine,
         checkfirst=True,
     )
+
+    from app.models.entities import CampaignApifyActor
+
+    CampaignApifyActor.__table__.create(
+        bind=engine,
+        checkfirst=True,
+    )

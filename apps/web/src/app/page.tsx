@@ -104,6 +104,8 @@ type ApifyActor = {
   categories: string[];
   pricing_model: string;
   total_runs: number;
+  total_users: number;
+  modified_at: string;
   rating?: number | null;
   review_count: number;
 };
@@ -113,6 +115,17 @@ type ApifyStoreResponse = {
   actors: ApifyActor[];
   actor_execution_enabled: false;
   notice: string;
+};
+
+type SavedApifyActor = {
+  id: number;
+  campaign_id: number;
+  actor_id: string;
+  title: string;
+  username: string;
+  actor_url: string;
+  selected_by_email: string | null;
+  created_at: string;
 };
 
 type Provider = {
@@ -218,7 +231,8 @@ function DashboardWorkspace() {
   const [actorStoreLoaded, setActorStoreLoaded] = useState(false);
   const [actorError, setActorError] = useState("");
   const [actorTotal, setActorTotal] = useState(0);
-  const [shortlistedActorIds, setShortlistedActorIds] = useState<string[]>([]);
+  const [savedActors, setSavedActors] = useState<SavedApifyActor[]>([]);
+  const [savingActorId, setSavingActorId] = useState<string | null>(null);
   const [summary, setSummary] = useState<Summary>({
     campaigns: 0, leads: 0, qualified: 0, needs_review: 0,
     with_email: 0, with_phone: 0, recent_jobs: [],
@@ -322,16 +336,70 @@ function DashboardWorkspace() {
     }
   }, []);
 
+  const loadSavedActors = useCallback(async (campaignId: number) => {
+    try {
+      const result = await api<SavedApifyActor[]>(`/campaigns/${campaignId}/apify-actors`);
+      setSavedActors(result || []);
+    } catch (err) {
+      setActorError(err instanceof Error ? err.message : "Could not load this campaign's saved Actors.");
+      setSavedActors([]);
+    }
+  }, []);
+
   useEffect(() => {
     if (activeView === "actors" && !actorStoreLoaded) {
       void loadActors("", "popularity", false);
     }
   }, [activeView, actorStoreLoaded, loadActors]);
 
-  function toggleActorShortlist(actorId: string) {
-    setShortlistedActorIds((current) => current.includes(actorId)
-      ? current.filter((id) => id !== actorId)
-      : [...current, actorId]);
+  useEffect(() => {
+    if (activeView === "actors" && activeId !== null) {
+      void loadSavedActors(activeId);
+    } else if (activeView === "actors") {
+      setSavedActors([]);
+    }
+  }, [activeView, activeId, loadSavedActors]);
+
+  async function toggleActorShortlist(actor: ApifyActor) {
+    const campaignId = activeId;
+    if (campaignId === null) {
+      setActorError("Create a campaign or select one before saving Actors.");
+      return;
+    }
+    const existing = savedActors.find((item) => item.actor_id === actor.id);
+    setSavingActorId(actor.id);
+    setActorError("");
+    try {
+      if (existing) {
+        await api<void>(`/campaigns/${campaignId}/apify-actors/${encodeURIComponent(actor.id)}`, {
+          method: "DELETE",
+        });
+      } else {
+        await api<SavedApifyActor>(`/campaigns/${campaignId}/apify-actors`, {
+          method: "POST",
+          body: JSON.stringify({
+            actor_id: actor.id,
+            title: actor.title,
+            name: actor.name,
+            username: actor.username,
+            actor_url: actor.url,
+            description: actor.description,
+            categories: actor.categories,
+            pricing_model: actor.pricing_model,
+            total_runs: actor.total_runs,
+            total_users: actor.total_users,
+            modified_at: actor.modified_at,
+            rating: actor.rating ?? null,
+            review_count: actor.review_count,
+          }),
+        });
+      }
+      await loadSavedActors(campaignId);
+    } catch (err) {
+      setActorError(err instanceof Error ? err.message : "Could not update the campaign Actor shortlist.");
+    } finally {
+      setSavingActorId(null);
+    }
   }
 
   useEffect(() => {
@@ -1146,9 +1214,16 @@ function DashboardWorkspace() {
                   <p>Browse public Apify Store listings and shortlist useful tools for future campaign workflows. This marketplace is read-only for now.</p>
                 </div>
                 <div className="actor-marketplace-stats">
-                  <div><strong>{actorTotal.toLocaleString()}</strong><span>Store matches</span></div>
-                  <div><strong>{shortlistedActorIds.length}</strong><span>Shortlisted here</span></div>
+                  <div><strong>{actorTotal.toLocaleString()}</strong><span>Store results</span></div>
+                  <div><strong>{savedActors.length}</strong><span>Saved to campaign</span></div>
                 </div>
+                <label className="actor-campaign-picker">
+                  <span>Campaign shortlist</span>
+                  <select value={activeId ?? ""} onChange={(event) => setActiveId(event.target.value ? Number(event.target.value) : null)}>
+                    <option value="">Select a campaign</option>
+                    {campaigns.map((campaign) => <option value={campaign.id} key={campaign.id}>{campaign.name}</option>)}
+                  </select>
+                </label>
               </div>
 
               <form className="actor-search-panel" onSubmit={(event) => {
@@ -1185,7 +1260,7 @@ function DashboardWorkspace() {
 
               {actorError && <div className="actor-error"><XCircle size={16} />{actorError}</div>}
               <div className="actor-results-heading">
-                <div><strong>{actorLoading ? "Searching Apify Store…" : `${actorTotal.toLocaleString()} matching Actors`}</strong><span>Public Store results · max 25 per request</span></div>
+                <div><strong>{actorLoading ? "Searching Apify Store…" : `${actorTotal.toLocaleString()} Actors in this result page`}</strong><span>Public Store results · max 25 per request</span></div>
                 <a href="https://apify.com/store" target="_blank" rel="noreferrer">Open Apify Store <ExternalLink size={13} /></a>
               </div>
 
@@ -1194,7 +1269,7 @@ function DashboardWorkspace() {
               ) : actors.length ? (
                 <div className="actor-card-grid">
                   {actors.map((actor) => {
-                    const shortlisted = shortlistedActorIds.includes(actor.id);
+                    const shortlisted = savedActors.some((item) => item.actor_id === actor.id);
                     const free = actor.pricing_model === "FREE";
                     return (
                       <article className="actor-store-card" key={actor.id}>
@@ -1209,14 +1284,14 @@ function DashboardWorkspace() {
                           {(actor.categories || []).slice(0, 4).map((category) => <span key={category}>{category.replaceAll("_", " ")}</span>)}
                         </div>
                         <div className="actor-store-stats">
-                          <span><Activity size={13} /> {actor.total_runs.toLocaleString()} runs</span>
+                          <span><Activity size={13} /> {actor.total_runs > 0 ? `${actor.total_runs.toLocaleString()} runs` : actor.total_users > 0 ? `${actor.total_users.toLocaleString()} users` : "Usage unavailable"}</span>
                           {actor.rating != null && <span><span className="actor-star">★</span> {actor.rating.toFixed(1)} ({actor.review_count})</span>}
                         </div>
                         <div className="actor-store-card-actions">
                           <a href={actor.url} target="_blank" rel="noreferrer">View details <ExternalLink size={13} /></a>
-                          <button type="button" className={shortlisted ? "shortlisted" : ""} onClick={() => toggleActorShortlist(actor.id)}>
-                            {shortlisted ? <CheckCircle2 size={15} /> : <Plus size={15} />}
-                            {shortlisted ? "Shortlisted" : "Shortlist"}
+                          <button type="button" className={shortlisted ? "shortlisted" : ""} disabled={activeId === null || savingActorId === actor.id} onClick={() => void toggleActorShortlist(actor)}>
+                            {savingActorId === actor.id ? <LoaderCircle size={15} className="spin" /> : shortlisted ? <CheckCircle2 size={15} /> : <Plus size={15} />}
+                            {savingActorId === actor.id ? "Saving…" : shortlisted ? "Saved to campaign" : "Save to campaign"}
                           </button>
                         </div>
                       </article>
@@ -1235,7 +1310,7 @@ function DashboardWorkspace() {
                 <ShieldCheck size={18} />
                 <div>
                   <strong>Safe browsing mode — Actor execution is disabled</strong>
-                  <p>Shortlisting is temporary in this browser session. RINGO does not start Actors, submit campaign data, or spend Apify credits from this screen. Before execution is enabled, we will add an approved Actor list, input review, per-run spending caps, permission checks, job monitoring and dataset validation.</p>
+                  <p>Saved Actors are stored against the selected campaign and remain available after sign-out or refresh. RINGO does not start Actors, submit campaign data, or spend Apify credits from this screen. Execution stays disabled until approved Actor lists, input review, per-run spending caps, permission checks, job monitoring and dataset validation are implemented.</p>
                 </div>
               </div>
             </section>
