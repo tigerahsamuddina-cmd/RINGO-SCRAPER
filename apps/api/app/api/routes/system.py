@@ -95,14 +95,14 @@ def _provider_catalog():
         {
             "name": "Apify Actors",
             "category": "Scraping Actors",
-            "description": "Read-only account diagnostics and public Store browsing are implemented. Actor execution remains disabled until allowlists, budgets, approvals and safe input controls are implemented.",
+            "description": "Read-only account diagnostics, monthly usage limits, public Store browsing, campaign Actor shortlists and input preparation are implemented. Actor execution and run approvals remain disabled.",
             "configured": bool(settings.apify_api_token),
             "implemented": True,
             "status": "ready" if settings.apify_api_token else "public_catalog_only",
             "execution_enabled": False,
             "pricing": "Public catalog browsing does not start Actors; Actor runs may incur usage charges.",
             "credential_env": "APIFY_API_TOKEN",
-            "capabilities": ["Account connection test", "Browse public Actor Store", "Filter by pricing model"],
+            "capabilities": ["Account connection test", "Read monthly account usage and limits", "Browse public Actor Store", "Inspect Actor input schemas", "Stage campaign Actor settings", "Filter by pricing model"],
             "setup_url": "https://console.apify.com/",
         },
         {
@@ -248,4 +248,28 @@ def search_apify_store(
         **result,
         "actor_execution_enabled": False,
         "notice": "Catalog browsing only. Selecting or shortlisting an Actor does not execute it or incur Actor run charges.",
+    }
+
+
+
+@router.get("/integrations/apify/usage", dependencies=[Depends(get_current_user)])
+def get_apify_account_usage():
+    """Read account-wide Apify usage and limits. Does not update any billing preferences."""
+    try:
+        usage = ApifyProvider().account_limits()
+    except ApifyProviderError as exc:
+        status_code = 503 if exc.status_code is None else (
+            exc.status_code if exc.status_code in {401, 403, 429} else 502
+        )
+        raise HTTPException(status_code=status_code, detail=str(exc)) from exc
+
+    return {
+        "source": "Apify account limits",
+        **usage,
+        "account_wide": True,
+        "actor_execution_enabled": False,
+        "notice": (
+            "Read-only account-wide Apify usage. It includes activity outside RINGO and does not "
+            "change your Apify billing limits or enable Actor execution."
+        ),
     }

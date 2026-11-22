@@ -248,3 +248,105 @@ def test_apify_actor_input_schema_rejects_invalid_actor_ids_without_network(monk
         assert False
     except ApifyProviderError as exc:
         assert "Invalid Apify Actor ID" in str(exc)
+
+
+
+def test_apify_account_limits_returns_sanitized_read_only_usage(monkeypatch):
+    monkeypatch.setattr(settings, "apify_api_token", "limits-test-token")
+    calls = []
+
+    def handler(request):
+        calls.append(request)
+        assert request.url.path == "/v2/users/me/limits"
+        assert request.headers["authorization"] == "Bearer limits-test-token"
+        assert "token" not in request.url.params
+        return httpx.Response(200, json={"data": {
+            "monthlyUsageCycle": {
+                "startAt": "2026-11-01T00:00:00.000Z",
+                "endAt": "2026-12-01T00:00:00.000Z",
+            },
+            "limits": {
+                "maxMonthlyUsageUsd": 5,
+                "maxMonthlyActorComputeUnits": 20,
+                "maxConcurrentActorJobs": 3,
+                "maxActorMemoryGbytes": 4,
+            },
+            "current": {
+                "monthlyUsageUsd": 1.25,
+                "monthlyActorComputeUnits": 2.5,
+                "activeActorJobCount": 1,
+                "actorMemoryGbytes": 0.5,
+            },
+            "email": "private@example.com",
+            "billingDetails": {"card": "must-not-leak"},
+        }}, request=request)
+
+    real = httpx.Client
+
+    def mock_client(*args, **kwargs):
+        kwargs["transport"] = httpx.MockTransport(handler)
+        return real(*args, **kwargs)
+
+    monkeypatch.setattr("app.services.providers.apify.httpx.Client", mock_client)
+    result = ApifyProvider().account_limits()
+
+    assert len(calls) == 1
+    assert result["usage_cycle"]["start_at"].startswith("2026-11-01")
+    assert result["limits"]["monthly_usage_usd"] == 5
+    assert result["current"]["monthly_usage_usd"] == 1.25
+    assert result["remaining_monthly_usage_usd"] == 3.75
+    assert result["monthly_usage_percent"] == 25
+    assert result["current"]["active_actor_job_count"] == 1
+    assert "email" not in result
+    assert "billingDetails" not in result
+
+
+def test_apify_account_limits_missing_token_and_rate_limit_are_safe(monkeypatch):
+    monkeypatch.setattr(settings, "apify_api_token", "")
+    try:
+        ApifyProvider().account_limits()
+        assert False, "Missing token must be rejected"
+    except ApifyProviderError as exc:
+        assert exc.status_code is None
+        assert "not configured" in str(exc)
+
+    monkeypatch.setattr(settings, "apify_api_token", "secret-limit-token")
+
+    def handler(request):
+        return httpx.Response(429, request=request)
+
+    real = httpx.Client
+
+    def mock_client(*args, **kwargs):
+        kwargs["transport"] = httpx.MockTransport(handler)
+        return real(*args, **kwargs)
+
+    monkeypatch.setattr("app.services.providers.apify.httpx.Client", mock_client)
+    try:
+        ApifyProvider().account_limits()
+        assert False, "Rate limits must be surfaced"
+    except ApifyProviderError as exc:
+        assert exc.status_code == 429
+        assert "rate limit" in str(exc).lower()
+        assert "secret-limit-token" not in str(exc)
+
+
+def test_apify_account_limits_rejects_malformed_response_and_sanitizes_numbers(monkeypatch):
+    monkeypatch.setattr(settings, "apify_api_token", "limits-test-token")
+    real = httpx.Client
+
+    def mock_client(*args, **kwargs):
+        def handler(request):
+            return httpx.Response(200, json={"data": {
+                "limits": {"maxMonthlyUsageUsd": float("inf")},
+                "current": {"monthlyUsageUsd": -10},
+            }}, request=request)
+        kwargs["transport"] = httpx.MockTransport(handler)
+        return real(*args, **kwargs)
+
+    monkeypatch.setattr("app.services.providers.apify.httpx.Client", mock_client)
+    result = ApifyProvider().account_limits()
+    assert result["limits"]["monthly_usage_usd"] is None
+    assert result["current"]["monthly_usage_usd"] is None
+    assert result["remaining_monthly_usage_usd"] is None
+    assert result["monthly_usage_percent"] is None

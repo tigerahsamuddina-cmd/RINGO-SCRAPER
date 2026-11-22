@@ -183,6 +183,28 @@ type ApifyExecutionPolicy = {
   updated_at: string | null;
 };
 
+type ApifyAccountUsage = {
+  usage_cycle: { start_at: string | null; end_at: string | null };
+  limits: {
+    monthly_usage_usd: number | null;
+    monthly_actor_compute_units: number | null;
+    concurrent_actor_jobs: number | null;
+    actor_memory_gbytes: number | null;
+  };
+  current: {
+    monthly_usage_usd: number | null;
+    monthly_actor_compute_units: number | null;
+    active_actor_job_count: number | null;
+    actor_memory_gbytes: number | null;
+  };
+  remaining_monthly_usage_usd: number | null;
+  monthly_usage_percent: number | null;
+  currency: string;
+  account_wide: boolean;
+  actor_execution_enabled: false;
+  notice: string;
+};
+
 type Provider = {
   name: string;
   category?: string;
@@ -298,6 +320,9 @@ function DashboardWorkspace() {
   const [actorPolicyLoading, setActorPolicyLoading] = useState(false);
   const [actorPolicySaving, setActorPolicySaving] = useState(false);
   const [actorPolicyMessage, setActorPolicyMessage] = useState("");
+  const [actorUsage, setActorUsage] = useState<ApifyAccountUsage | null>(null);
+  const [actorUsageLoading, setActorUsageLoading] = useState(false);
+  const [actorUsageMessage, setActorUsageMessage] = useState("");
   const [summary, setSummary] = useState<Summary>({
     campaigns: 0, leads: 0, qualified: 0, needs_review: 0,
     with_email: 0, with_phone: 0, recent_jobs: [],
@@ -425,6 +450,20 @@ function DashboardWorkspace() {
     }
   }, []);
 
+  const loadActorUsage = useCallback(async () => {
+    setActorUsageLoading(true);
+    setActorUsageMessage("");
+    try {
+      const result = await api<ApifyAccountUsage>("/integrations/apify/usage");
+      setActorUsage(result);
+    } catch (err) {
+      setActorUsage(null);
+      setActorUsageMessage(err instanceof Error ? err.message : "Could not read Apify account usage.");
+    } finally {
+      setActorUsageLoading(false);
+    }
+  }, []);
+
   async function saveActorPolicy() {
     const campaignId = activeId;
     if (campaignId === null || !actorPolicy || user.role !== "owner") return;
@@ -475,6 +514,17 @@ function DashboardWorkspace() {
       setActorPolicy(null);
     }
   }, [activeView, activeId, loadActorPolicy]);
+
+  useEffect(() => {
+    if (activeView !== "actors") return;
+    const apifyConfigured = providers.some((provider) => provider.name === "Apify Actors" && provider.configured);
+    if (apifyConfigured) {
+      void loadActorUsage();
+    } else {
+      setActorUsage(null);
+      setActorUsageMessage("Connect APIFY_API_TOKEN to view account-wide Apify usage.");
+    }
+  }, [activeView, providers, loadActorUsage]);
 
   useEffect(() => {
     setSelectedActorInputId(null);
@@ -1437,6 +1487,54 @@ function DashboardWorkspace() {
                   </select>
                 </label>
               </div>
+
+              <section className="actor-usage-panel">
+                <div className="actor-usage-heading">
+                  <div>
+                    <div className="section-kicker">APIFY ACCOUNT USAGE</div>
+                    <strong>Monthly usage & account limits</strong>
+                    <span>Read-only account-wide figures from Apify.</span>
+                  </div>
+                  <button type="button" onClick={() => void loadActorUsage()} disabled={actorUsageLoading}>
+                    {actorUsageLoading ? <LoaderCircle size={14} className="spin" /> : <RefreshCw size={14} />}
+                    Refresh usage
+                  </button>
+                </div>
+                {actorUsageLoading ? (
+                  <div className="actor-usage-loading"><LoaderCircle size={17} className="spin" /> Reading Apify account limits…</div>
+                ) : actorUsage ? (
+                  <>
+                    <div className="actor-usage-main">
+                      <div className="actor-usage-amount">
+                        <strong>{actorUsage.current.monthly_usage_usd === null ? "—" : `${actorUsage.current.monthly_usage_usd.toFixed(2)}`}</strong>
+                        <span>used this billing cycle</span>
+                      </div>
+                      <div className="actor-usage-remaining">
+                        <strong>{actorUsage.limits.monthly_usage_usd === null ? "No limit reported" : `${actorUsage.limits.monthly_usage_usd.toFixed(2)}`}</strong>
+                        <span>account usage limit</span>
+                      </div>
+                      <div className="actor-usage-remaining">
+                        <strong>{actorUsage.remaining_monthly_usage_usd === null ? "—" : `${actorUsage.remaining_monthly_usage_usd.toFixed(2)}`}</strong>
+                        <span>remaining in reported limit</span>
+                      </div>
+                    </div>
+                    {actorUsage.monthly_usage_percent !== null && (
+                      <div className="actor-usage-meter" aria-label={`${actorUsage.monthly_usage_percent}% of monthly account usage limit used`}>
+                        <div><span>Monthly usage</span><strong>{actorUsage.monthly_usage_percent.toFixed(1)}%</strong></div>
+                        <div className="actor-usage-track"><span style={{ width: `${Math.min(100, actorUsage.monthly_usage_percent)}%` }} /></div>
+                      </div>
+                    )}
+                    <div className="actor-usage-stats">
+                      <span><strong>{actorUsage.current.active_actor_job_count ?? "—"}</strong> active Actor jobs <em>/ {actorUsage.limits.concurrent_actor_jobs ?? "—"} account limit</em></span>
+                      <span><strong>{actorUsage.current.monthly_actor_compute_units?.toLocaleString() ?? "—"}</strong> compute units <em>/ {actorUsage.limits.monthly_actor_compute_units?.toLocaleString() ?? "—"} limit</em></span>
+                      <span><strong>{actorUsage.current.actor_memory_gbytes ?? "—"} GB</strong> Actor memory <em>/ {actorUsage.limits.actor_memory_gbytes ?? "—"} GB limit</em></span>
+                    </div>
+                    <p className="actor-usage-note">This is the whole Apify account, including use outside RINGO. Refreshes are read-only; RINGO does not change Apify billing caps or start Actors. {actorUsage.usage_cycle.start_at ? `Cycle starts ${new Date(actorUsage.usage_cycle.start_at).toLocaleDateString()}.` : ""}</p>
+                  </>
+                ) : (
+                  <div className="actor-usage-error">{actorUsageMessage || "Apify account usage is not available."}</div>
+                )}
+              </section>
 
               <form className="actor-search-panel" onSubmit={(event) => {
                 event.preventDefault();

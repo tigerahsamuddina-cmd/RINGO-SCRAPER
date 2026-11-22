@@ -2,6 +2,7 @@ from __future__ import annotations
 
 from urllib.parse import quote, urlsplit
 import json
+import math
 import re
 
 import httpx
@@ -70,6 +71,125 @@ class ApifyProvider:
             "plan_name": str(plan.get("id") or "unknown"),
             "is_paying": bool(data.get("isPaying", False)),
             "actors_enabled": "ACTORS" in (features or []),
+        }
+
+    def account_limits(self) -> dict:
+        """Read account-wide Apify usage and quotas. This endpoint never changes billing settings."""
+        token = (settings.apify_api_token or "").strip()
+        if not token:
+            raise ApifyProviderError(None, "Apify API token is not configured.")
+
+        try:
+            with httpx.Client(
+                timeout=settings.apify_timeout_seconds,
+                headers={
+                    "Authorization": f"Bearer {token}",
+                    "Accept": "application/json",
+                },
+                follow_redirects=False,
+            ) as client:
+                response = client.get("https://api.apify.com/v2/users/me/limits")
+                if response.status_code >= 400:
+                    status = response.status_code
+                    messages = {
+                        401: "Apify rejected the API token.",
+                        403: "Apify denied access to account limits.",
+                        429: "Apify rate limit reached. Try again later.",
+                    }
+                    raise ApifyProviderError(
+                        status,
+                        messages.get(status, f"Apify usage lookup failed (HTTP {status})."),
+                    )
+                payload = response.json()
+        except ApifyProviderError:
+            raise
+        except httpx.TimeoutException:
+            raise ApifyProviderError(None, "Apify account usage lookup timed out.")
+        except httpx.RequestError:
+            raise ApifyProviderError(None, "Could not connect to Apify account limits.")
+        except ValueError:
+            raise ApifyProviderError(None, "Apify returned an invalid account-limits response.")
+
+        data = payload.get("data") if isinstance(payload, dict) else None
+        if not isinstance(data, dict):
+            raise ApifyProviderError(None, "Apify returned an unexpected account-limits response.")
+
+        if not isinstance(data.get("limits"), dict) or not isinstance(data.get("current"), dict):
+            raise ApifyProviderError(None, "Apify returned incomplete account usage or limits data.")
+        raw_limits = data["limits"]
+        raw_current = data["current"]
+        raw_cycle = data.get("monthlyUsageCycle") if isinstance(data.get("monthlyUsageCycle"), dict) else {}
+
+        def safe_number(value):
+            if value is None or isinstance(value, bool):
+                return None
+            try:
+                number = float(value)
+            except (TypeError, ValueError, OverflowError):
+                return None
+            if not math.isfinite(number) or number < 0:
+                return None
+            return int(number) if number.is_integer() else number
+
+        limit_fields = {
+            "monthly_usage_usd": "maxMonthlyUsageUsd",
+            "monthly_actor_compute_units": "maxMonthlyActorComputeUnits",
+            "monthly_external_data_transfer_gbytes": "maxMonthlyExternalDataTransferGbytes",
+            "monthly_proxy_serps": "maxMonthlyProxySerps",
+            "monthly_residential_proxy_gbytes": "maxMonthlyResidentialProxyGbytes",
+            "actor_memory_gbytes": "maxActorMemoryGbytes",
+            "actor_count": "maxActorCount",
+            "actor_task_count": "maxActorTaskCount",
+            "concurrent_actor_jobs": "maxConcurrentActorJobs",
+            "team_account_seat_count": "maxTeamAccountSeatCount",
+            "data_retention_days": "dataRetentionDays",
+            "schedule_count": "maxScheduleCount",
+        }
+        current_fields = {
+            "monthly_usage_usd": "monthlyUsageUsd",
+            "monthly_actor_compute_units": "monthlyActorComputeUnits",
+            "monthly_external_data_transfer_gbytes": "monthlyExternalDataTransferGbytes",
+            "monthly_proxy_serps": "monthlyProxySerps",
+            "monthly_residential_proxy_gbytes": "monthlyResidentialProxyGbytes",
+            "actor_memory_gbytes": "actorMemoryGbytes",
+            "actor_count": "actorCount",
+            "actor_task_count": "actorTaskCount",
+            "active_actor_job_count": "activeActorJobCount",
+            "team_account_seat_count": "teamAccountSeatCount",
+            "schedule_count": "scheduleCount",
+        }
+        limits = {
+            key: safe_number(raw_limits.get(value))
+            for key, value in limit_fields.items()
+        }
+        current = {
+            key: safe_number(raw_current.get(value))
+            for key, value in current_fields.items()
+        }
+
+        monthly_limit = limits["monthly_usage_usd"]
+        monthly_used = current["monthly_usage_usd"]
+        remaining = (
+            max(0, monthly_limit - monthly_used)
+            if monthly_limit is not None and monthly_used is not None
+            else None
+        )
+        usage_percent = (
+            round((monthly_used / monthly_limit) * 100, 2)
+            if monthly_limit and monthly_used is not None and monthly_limit > 0
+            else None
+        )
+
+        return {
+            "usage_cycle": {
+                "start_at": str(raw_cycle.get("startAt") or "")[:40] or None,
+                "end_at": str(raw_cycle.get("endAt") or "")[:40] or None,
+            },
+            "limits": limits,
+            "current": current,
+            "remaining_monthly_usage_usd": remaining,
+            "monthly_usage_percent": usage_percent,
+            "currency": "USD",
         }
 
     def store_search(
