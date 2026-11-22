@@ -178,6 +178,8 @@ def test_apify_execution_policy_defaults_are_disabled_and_zero_spend():
         policy = result.json()
         assert policy["free_only"] is True
         assert policy["max_cost_usd"] == 0
+        assert policy["campaign_budget_usd"] == 0
+        assert policy["spent_to_date_usd"] == 0
         assert policy["allowed_actor_ids"] == []
         assert policy["allowed_pricing_models"] == ["FREE"]
         assert policy["execution_enabled"] is False
@@ -199,6 +201,7 @@ def test_apify_execution_policy_is_owner_managed_and_allowlist_is_campaign_scope
         payload = {
             "free_only": True,
             "max_cost_usd": 0,
+            "campaign_budget_usd": 0,
             "max_concurrent_runs": 1,
             "max_runtime_seconds": 600,
             "max_memory_mb": 2048,
@@ -239,6 +242,7 @@ def test_apify_execution_policy_rejects_unbounded_paid_pricing_and_invalid_memor
         base = {
             "free_only": False,
             "max_cost_usd": 0,
+            "campaign_budget_usd": 10,
             "max_concurrent_runs": 1,
             "max_runtime_seconds": 300,
             "max_memory_mb": 1024,
@@ -265,7 +269,15 @@ def test_apify_execution_policy_rejects_unbounded_paid_pricing_and_invalid_memor
         assert paid_capped.status_code == 200
         assert paid_capped.json()["free_only"] is False
         assert paid_capped.json()["max_cost_usd"] == 1.5
+        assert paid_capped.json()["campaign_budget_usd"] == 10
+        assert paid_capped.json()["spent_to_date_usd"] == 0
         assert paid_capped.json()["execution_enabled"] is False
+
+        excessive_run_cap = client.put(
+            f"/api/campaigns/{campaign_id}/apify-execution-policy",
+            json={**base, "max_cost_usd": 12, "campaign_budget_usd": 10},
+        )
+        assert excessive_run_cap.status_code == 422
 
 
 
@@ -279,6 +291,7 @@ def test_removing_shortlisted_actor_also_revokes_its_policy_allowlist_entry():
         payload = {
             "free_only": True,
             "max_cost_usd": 0,
+            "campaign_budget_usd": 0,
             "max_concurrent_runs": 1,
             "max_runtime_seconds": 300,
             "max_memory_mb": 1024,
@@ -308,6 +321,7 @@ def test_apify_execution_policy_rejects_uncontrolled_monthly_subscription_pricin
     payload = {
         "free_only": False,
         "max_cost_usd": 5,
+        "campaign_budget_usd": 10,
         "max_concurrent_runs": 1,
         "max_runtime_seconds": 300,
         "max_memory_mb": 1024,
@@ -320,3 +334,51 @@ def test_apify_execution_policy_rejects_uncontrolled_monthly_subscription_pricin
         assert False, "Monthly subscription pricing must remain blocked"
     except ValidationError:
         pass
+
+
+
+def test_campaign_budget_cannot_be_reduced_below_recorded_spend():
+    from app.db.session import SessionLocal
+    from app.models import CampaignApifyExecutionPolicy
+
+    with TestClient(app) as client:
+        campaign_id = _create_campaign(client)
+        payload = {
+            "free_only": False,
+            "max_cost_usd": 1.5,
+            "campaign_budget_usd": 10,
+            "max_concurrent_runs": 1,
+            "max_runtime_seconds": 300,
+            "max_memory_mb": 1024,
+            "max_result_items": 1000,
+            "allowed_actor_ids": [],
+            "allowed_pricing_models": ["PAY_PER_EVENT"],
+        }
+        saved = client.put(
+            f"/api/campaigns/{campaign_id}/apify-execution-policy",
+            json=payload,
+        )
+        assert saved.status_code == 200
+
+        db = SessionLocal()
+        try:
+            policy = db.query(CampaignApifyExecutionPolicy).filter_by(
+                campaign_id=campaign_id
+            ).one()
+            policy.spent_to_date_usd = 2.0
+            db.commit()
+        finally:
+            db.close()
+
+        below_recorded_spend = client.put(
+            f"/api/campaigns/{campaign_id}/apify-execution-policy",
+            json={**payload, "campaign_budget_usd": 1.5},
+        )
+        assert below_recorded_spend.status_code == 422
+
+        above_recorded_spend = client.put(
+            f"/api/campaigns/{campaign_id}/apify-execution-policy",
+            json={**payload, "campaign_budget_usd": 2.5},
+        )
+        assert above_recorded_spend.status_code == 200
+        assert above_recorded_spend.json()["spent_to_date_usd"] == 2.0

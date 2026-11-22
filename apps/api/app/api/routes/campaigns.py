@@ -219,6 +219,11 @@ def update_campaign_apify_execution_policy(
         CampaignApifyExecutionPolicy.campaign_id == campaign_id
     ))
     values = payload.model_dump()
+    if policy is not None and payload.campaign_budget_usd < policy.spent_to_date_usd:
+        raise HTTPException(
+            status_code=422,
+            detail="Campaign budget cannot be lower than spend already recorded for this campaign.",
+        )
     if policy is None:
         policy = CampaignApifyExecutionPolicy(
             campaign_id=campaign_id,

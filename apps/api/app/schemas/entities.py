@@ -279,6 +279,7 @@ class ApifyExecutionPolicyUpdate(BaseModel):
 
     free_only: bool = True
     max_cost_usd: float = Field(default=0.0, ge=0.0, le=250.0)
+    campaign_budget_usd: float = Field(default=0.0, ge=0.0, le=10000.0)
     max_concurrent_runs: int = Field(default=1, ge=1, le=3)
     max_runtime_seconds: int = Field(default=300, ge=60, le=3600)
     max_memory_mb: int = Field(default=1024, ge=128, le=32768)
@@ -329,13 +330,17 @@ class ApifyExecutionPolicyUpdate(BaseModel):
         if self.free_only:
             if paid_models:
                 raise ValueError("Free-only mode can allow only FREE Actors")
-            if self.max_cost_usd != 0:
-                raise ValueError("Free-only mode must keep the per-run cost ceiling at $0")
+            if self.max_cost_usd != 0 or self.campaign_budget_usd != 0:
+                raise ValueError("Free-only mode must keep run and campaign spend ceilings at $0")
         else:
             if not paid_models:
                 raise ValueError("Paid mode must explicitly allow at least one paid pricing model")
             if self.max_cost_usd <= 0:
                 raise ValueError("Paid pricing models require a positive per-run USD ceiling")
+            if self.campaign_budget_usd <= 0:
+                raise ValueError("Paid pricing models require a positive campaign USD budget")
+            if self.max_cost_usd > self.campaign_budget_usd:
+                raise ValueError("Per-run cost ceiling cannot exceed the total campaign budget")
         return self
 
 
@@ -345,6 +350,8 @@ class ApifyExecutionPolicyRead(BaseModel):
     campaign_id: int
     free_only: bool = True
     max_cost_usd: float = 0.0
+    campaign_budget_usd: float = 0.0
+    spent_to_date_usd: float = 0.0
     max_concurrent_runs: int = 1
     max_runtime_seconds: int = 300
     max_memory_mb: int = 1024

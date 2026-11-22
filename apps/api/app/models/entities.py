@@ -276,6 +276,8 @@ class CampaignApifyExecutionPolicy(Base):
     )
     free_only: Mapped[bool] = mapped_column(Boolean, default=True, server_default=text("1"), nullable=False)
     max_cost_usd: Mapped[float] = mapped_column(Float, default=0.0, server_default=text("0"), nullable=False)
+    campaign_budget_usd: Mapped[float] = mapped_column(Float, default=0.0, server_default=text("0"), nullable=False)
+    spent_to_date_usd: Mapped[float] = mapped_column(Float, default=0.0, server_default=text("0"), nullable=False)
     max_concurrent_runs: Mapped[int] = mapped_column(Integer, default=1, server_default=text("1"), nullable=False)
     max_runtime_seconds: Mapped[int] = mapped_column(Integer, default=300, server_default=text("300"), nullable=False)
     max_memory_mb: Mapped[int] = mapped_column(Integer, default=1024, server_default=text("1024"), nullable=False)

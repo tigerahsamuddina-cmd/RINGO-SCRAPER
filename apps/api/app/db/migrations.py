@@ -47,6 +47,20 @@ def run_migrations(engine: Engine) -> None:
         checkfirst=True,
     )
 
+    policy_columns = {
+        column["name"]
+        for column in inspect(engine).get_columns("campaign_apify_execution_policies")
+    }
+    with engine.begin() as connection:
+        for column_name in ("campaign_budget_usd", "spent_to_date_usd"):
+            if column_name not in policy_columns:
+                connection.execute(
+                    text(
+                        "ALTER TABLE campaign_apify_execution_policies "
+                        f"ADD COLUMN {column_name} FLOAT NOT NULL DEFAULT 0"
+                    )
+                )
+
     from app.models.entities import CampaignApifyActor
 
     CampaignApifyActor.__table__.create(
