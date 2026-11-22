@@ -35,7 +35,8 @@ def test_people_search_uses_only_free_search_endpoint(monkeypatch):
         assert "name" not in body["filters"]["company"]
 
         assert body["filters"]["max_person_per_company"] == 3
-        assert body["filters"]["person_job_title"]["match_mode"] == "CONTAINS"
+        assert body["filters"]["person_job_title"]["match_mode"] == "SMART"
+        assert body["filters"]["person_job_title"]["smart_level"] == "SIMILAR"
         assert "CEO" in body["filters"]["person_job_title"]["include"]
         assert "CTO" in body["filters"]["person_job_title"]["include"]
         assert body["filters"]["company"]["domain"]["match_mode"] == "ORGANIZATION"

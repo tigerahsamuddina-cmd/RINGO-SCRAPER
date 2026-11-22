@@ -214,7 +214,8 @@ class GetProspectProvider:
                 },
                 "person_job_title": {
                     "include": job_titles,
-                    "match_mode": "CONTAINS",
+                    "match_mode": "SMART",
+                    "smart_level": "SIMILAR",
                 },
                 "max_person_per_company": max_people_per_company,
             },
@@ -301,7 +302,7 @@ class GetProspectProvider:
                 "job_titles": sorted(
                     title.casefold() for title in effective_titles
                 ),
-                "search_version": "organization-domain-v4-alias-aware",
+                "search_version": "organization-domain-v5-smart-titles-similar",
             },
             sort_keys=True,
             separators=(",", ":"),
