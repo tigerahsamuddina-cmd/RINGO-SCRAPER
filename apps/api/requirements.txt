@@ -11,3 +11,4 @@ pytest>=9.0,<10.0
 alembic>=1.20,<2.0
 duckdb>=1.2,<2
 pwdlib[argon2]>=0.4.2,<1.0
+psycopg[binary]>=3.2,<4.0
