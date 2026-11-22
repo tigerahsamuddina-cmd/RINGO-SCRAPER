@@ -1,0 +1,157 @@
+from fastapi.testclient import TestClient
+
+from app.main import app
+from app.db.session import SessionLocal
+from app.models import Campaign, DiscoveryJob, Lead
+from app.api.routes import campaigns
+
+
+def test_decision_maker_endpoint_preserves_existing_contacts_without_discovery(
+    monkeypatch,
+):
+    monkeypatch.setattr(
+        campaigns.settings,
+        "getprospect_api_key",
+        "test-key",
+    )
+
+    class FakeGetProspectProvider:
+        def enrich_candidates(self, candidates, **kwargs):
+            for candidate in candidates:
+                candidate["decision_makers"] = [
+                    {
+                        "name": "New GetProspect Contact",
+                        "title": "CEO",
+                        "linkedin_url": "https://www.linkedin.com/in/new-getprospect-contact",
+                        "confidence": 0.95,
+                        "source_name": "GetProspect",
+                    }
+                ]
+
+            return {
+                "attempted": len(candidates),
+                "companies_matched": len(candidates),
+                "people_found": len(candidates),
+                "errors": 0,
+                "skipped": 0,
+                "cache_hits": 0,
+                "cache_misses": len(candidates),
+                "api_requests": len(candidates),
+            }
+
+    monkeypatch.setattr(
+        campaigns,
+        "GetProspectProvider",
+        FakeGetProspectProvider,
+    )
+
+    existing_contacts = [
+        {
+            "name": "Existing CEO",
+            "title": "CEO",
+            "linkedin_url": "https://www.linkedin.com/in/existing-ceo",
+            "confidence": 0.90,
+            "source_name": "Existing Source",
+        },
+        {
+            "name": "Existing Founder",
+            "title": "Founder",
+            "linkedin_url": "https://www.linkedin.com/in/existing-founder",
+            "confidence": 0.90,
+            "source_name": "Existing Source",
+        },
+        {
+            "name": "Existing Owner",
+            "title": "Owner",
+            "linkedin_url": "https://www.linkedin.com/in/existing-owner",
+            "confidence": 0.90,
+            "source_name": "Existing Source",
+        },
+    ]
+
+    with TestClient(app) as client:
+        with SessionLocal() as db:
+            campaign = Campaign(
+                name="Decision Maker Test",
+                industry="HVAC",
+                location="United States",
+                description="Test campaign",
+                targeting={
+                    "decision_maker_titles": ["CEO", "OWNER"],
+                    "decision_maker_departments": ["Executive"],
+                    "max_decision_makers_per_company": 2,
+                },
+            )
+            db.add(campaign)
+            db.flush()
+
+            lead = Lead(
+                campaign_id=campaign.id,
+                dedupe_key="decision-maker-test-company",
+                company_name="Test HVAC Company",
+                website="https://example-hvac.com",
+                domain="example-hvac.com",
+                industry="HVAC",
+                country="United States",
+                phones=["+15125550100"],
+                emails=["info@example-hvac.com"],
+                decision_makers=existing_contacts,
+                source_names=["test"],
+                source_urls=[],
+                validation_notes=[],
+                industry_match=True,
+                location_match=True,
+                score=60,
+                status="needs_review",
+            )
+            db.add(lead)
+            db.commit()
+
+            campaign_id = campaign.id
+            lead_id = lead.id
+
+        response = client.post(
+            f"/api/campaigns/{campaign_id}/decision-makers"
+        )
+
+        assert response.status_code == 200, response.text
+
+        result = response.json()
+
+        assert result["companies_considered"] == 1
+        assert result["companies_with_websites"] == 1
+        assert result["decision_makers_found"] == 1
+        assert result["updated_leads"] == 1
+
+        with SessionLocal() as db:
+            updated_lead = db.get(Lead, lead_id)
+
+            assert updated_lead is not None
+
+            saved_names = {
+                person["name"]
+                for person in updated_lead.decision_makers
+            }
+
+            # All three existing contacts must survive, even though
+            # the campaign limit is only two.
+            assert saved_names == {
+                "Existing CEO",
+                "Existing Founder",
+                "Existing Owner",
+                "New GetProspect Contact",
+            }
+
+            assert len(updated_lead.decision_makers) == 4
+
+            # Existing company contact information must remain unchanged.
+            assert updated_lead.emails == ["info@example-hvac.com"]
+            assert updated_lead.phones == ["+15125550100"]
+
+            # This endpoint must not create a discovery job.
+            jobs = (
+                db.query(DiscoveryJob)
+                .filter(DiscoveryJob.campaign_id == campaign_id)
+                .count()
+            )
+            assert jobs == 0

@@ -2,14 +2,22 @@ from __future__ import annotations
 
 import csv
 import io
+from datetime import datetime, timezone
+
 from fastapi import APIRouter, BackgroundTasks, Depends, HTTPException, Query, Response
 from sqlalchemy import func, select
 from sqlalchemy.orm import Session
+
+from app.core.config import settings
 from app.db.session import get_db, SessionLocal
 from app.models import Campaign, DiscoveryJob, Lead
 from app.schemas.entities import CampaignCreate, CampaignRead, DiscoveryRequest, JobRead, LeadRead
-from app.services.discovery import run_discovery_job
 from app.services.auth import get_current_user
+from app.services.decision_makers import merge_decision_makers
+from app.services.discovery import run_discovery_job
+from app.services.getprospect import GetProspectProvider
+from app.services.scoring import score_lead
+
 
 router = APIRouter(
     prefix="/campaigns",
@@ -54,6 +62,146 @@ def start_discovery(campaign_id: int, payload: DiscoveryRequest, background: Bac
     return job
 
 
+@router.post("/{campaign_id}/decision-makers")
+def enrich_campaign_decision_makers(
+    campaign_id: int,
+    limit: int = Query(default=100, ge=1, le=500),
+    db: Session = Depends(get_db),
+):
+    """Enrich existing campaign leads with decision-makers only."""
+
+    if not settings.getprospect_api_key:
+        raise HTTPException(
+            status_code=503,
+            detail="GetProspect API key is not configured",
+        )
+
+    campaign = db.get(Campaign, campaign_id)
+    if not campaign:
+        raise HTTPException(404, "Campaign not found")
+
+    leads = list(
+        db.scalars(
+            select(Lead)
+            .where(Lead.campaign_id == campaign_id)
+            .order_by(Lead.score.desc(), Lead.company_name.asc())
+            .limit(limit)
+        ).all()
+    )
+
+    targeting = campaign.targeting or {}
+    titles = targeting.get("decision_maker_titles") or None
+    departments = targeting.get("decision_maker_departments") or None
+
+    try:
+        max_contacts = int(
+            targeting.get("max_decision_makers_per_company", 3)
+        )
+    except (TypeError, ValueError):
+        max_contacts = 3
+
+    max_contacts = max(1, min(max_contacts, 10))
+
+    candidates = []
+    candidate_leads = []
+
+    for lead in leads:
+        if not lead.website:
+            continue
+
+        candidates.append({
+            "company_name": lead.company_name,
+            "website": lead.website,
+            "industry": lead.industry,
+            "address": lead.address,
+            "city": lead.city,
+            "region": lead.region,
+            "country": lead.country,
+            "phones": list(lead.phones or []),
+            "emails": list(lead.emails or []),
+
+            # Keep existing contacts separate. GetProspect should return
+            # only newly discovered decision-makers for this candidate.
+            "decision_makers": [],
+
+            "industry_match": lead.industry_match,
+            "location_match": lead.location_match,
+            "description": lead.description,
+            "source_names": list(lead.source_names or []),
+            "source_urls": list(lead.source_urls or []),
+        })
+        candidate_leads.append(lead)
+
+    report = GetProspectProvider().enrich_candidates(
+        candidates,
+        job_titles=titles,
+        departments=departments,
+        max_people_per_company=max_contacts,
+        db=db,
+    )
+
+    updated_leads = 0
+
+    for lead, candidate in zip(candidate_leads, candidates):
+        existing_people = lead.decision_makers or []
+        discovered_people = candidate.get("decision_makers") or []
+
+        # Apply the campaign limit to newly discovered contacts only.
+        new_people = merge_decision_makers(
+            [],
+            discovered_people,
+            limit=max_contacts,
+        )
+
+        # Preserve every existing contact. The merge limit is deliberately
+        # large enough for all existing and newly discovered unique contacts.
+        merged_people = merge_decision_makers(
+            existing_people,
+            new_people,
+            limit=max(
+                len(existing_people) + len(new_people),
+                max_contacts,
+            ),
+        )
+
+        if merged_people != existing_people:
+            lead.decision_makers = merged_people
+
+            score, status, notes = score_lead(
+                {
+                    "company_name": lead.company_name,
+                    "website": lead.website,
+                    "industry": lead.industry,
+                    "country": lead.country,
+                    "phones": lead.phones or [],
+                    "emails": lead.emails or [],
+                    "decision_makers": merged_people,
+                    "location_match": lead.location_match,
+                },
+                campaign.industry,
+                campaign.location,
+                decision_maker_titles=titles,
+                decision_maker_departments=departments,
+            )
+
+            lead.score = score
+            lead.status = status
+            lead.validation_notes = notes
+            lead.updated_at = datetime.now(timezone.utc)
+            updated_leads += 1
+
+    db.commit()
+
+    return {
+        "campaign_id": campaign_id,
+        "companies_considered": len(leads),
+        "companies_with_websites": len(candidates),
+        "decision_makers_found": report.get("people_found", 0),
+        "updated_leads": updated_leads,
+        "provider_report": report,
+    }
+
+
 @router.get("/{campaign_id}/jobs", response_model=list[JobRead])
 def list_jobs(campaign_id: int, db: Session = Depends(get_db)):
     if not db.get(Campaign, campaign_id):
@@ -81,9 +229,9 @@ def list_leads(
     if status:
         query = query.where(Lead.status == status)
     if has_email is True:
-        query = query.where(Lead.emails != [])
+        query = query.where(func.json_array_length(Lead.emails) > 0)
     if has_phone is True:
-        query = query.where(Lead.phones != [])
+        query = query.where(func.json_array_length(Lead.phones) > 0)
     return list(db.scalars(query.order_by(Lead.score.desc(), Lead.company_name.asc()).limit(limit)).all())
 
 
