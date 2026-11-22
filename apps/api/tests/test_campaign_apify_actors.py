@@ -382,3 +382,381 @@ def test_campaign_budget_cannot_be_reduced_below_recorded_spend():
         )
         assert above_recorded_spend.status_code == 200
         assert above_recorded_spend.json()["spent_to_date_usd"] == 2.0
+
+
+
+def _prepare_apify_approval(
+    client,
+    monkeypatch,
+    campaign_id,
+    pricing_model="FREE",
+    max_cost_usd=0,
+    campaign_budget_usd=0,
+    max_concurrent_runs=1,
+):
+    from app.services.providers.apify import ApifyProvider
+
+    actor_payload = {**ACTOR_PAYLOAD, "pricing_model": pricing_model}
+    saved = client.post(
+        f"/api/campaigns/{campaign_id}/apify-actors",
+        json=actor_payload,
+    )
+    assert saved.status_code == 201
+
+    schema = {
+        "title": "Safe test Actor input",
+        "type": "object",
+        "properties": {},
+        "required": [],
+        "additionalProperties": False,
+    }
+    monkeypatch.setattr(
+        ApifyProvider,
+        "actor_input_schema",
+        lambda self, actor_id: schema,
+    )
+    fetched = client.get(
+        f"/api/campaigns/{campaign_id}/apify-actors/"
+        f"{actor_payload['actor_id']}/input-schema"
+    )
+    assert fetched.status_code == 200
+    assert fetched.json()["schema_available"] is True
+
+    free_only = pricing_model == "FREE"
+    policy = client.put(
+        f"/api/campaigns/{campaign_id}/apify-execution-policy",
+        json={
+            "free_only": free_only,
+            "max_cost_usd": max_cost_usd,
+            "campaign_budget_usd": campaign_budget_usd,
+            "max_concurrent_runs": max_concurrent_runs,
+            "max_runtime_seconds": 300,
+            "max_memory_mb": 1024,
+            "max_result_items": 1000,
+            "allowed_actor_ids": [actor_payload["actor_id"]],
+            "allowed_pricing_models": [pricing_model],
+        },
+    )
+    assert policy.status_code == 200, policy.text
+    return actor_payload["actor_id"]
+
+
+def _create_apify_run_request(client, campaign_id, actor_id, key):
+    return client.post(
+        f"/api/campaigns/{campaign_id}/apify-run-requests",
+        json={
+            "actor_id": actor_id,
+            "idempotency_key": key,
+            "request_note": "Prepare public business discovery.",
+        },
+    )
+
+
+def test_apify_run_request_is_idempotent_and_owner_approval_reserves_concurrency(
+    monkeypatch,
+):
+    from app.models import CampaignApifySpendLedger, CampaignApifyExecutionPolicy
+    from app.db.session import SessionLocal
+
+    with TestClient(app) as client:
+        campaign_id = _create_campaign(client)
+        actor_id = _prepare_apify_approval(client, monkeypatch, campaign_id)
+
+        key = "free-actor-request-key-0001"
+        created = _create_apify_run_request(client, campaign_id, actor_id, key)
+        assert created.status_code == 201
+        request_id = created.json()["id"]
+        assert created.json()["status"] == "PENDING_APPROVAL"
+        assert created.json()["requested_cost_cap_usd"] == 0
+        assert created.json()["apify_run_id"] is None
+
+        retry = _create_apify_run_request(client, campaign_id, actor_id, key)
+        assert retry.status_code == 201
+        assert retry.json()["id"] == request_id
+
+        approved = client.post(
+            f"/api/campaigns/{campaign_id}/apify-run-requests/{request_id}/approve",
+            json={"approval_note": "Approved for staged review."},
+        )
+        assert approved.status_code == 200
+        assert approved.json()["status"] == "APPROVED_STAGED"
+        assert approved.json()["approved_by_email"] == "test-owner@example.test"
+        assert approved.json()["reserved_cost_usd"] == 0
+        assert approved.json()["apify_run_id"] is None
+
+        approved_retry = client.post(
+            f"/api/campaigns/{campaign_id}/apify-run-requests/{request_id}/approve",
+            json={},
+        )
+        assert approved_retry.status_code == 200
+        assert approved_retry.json()["id"] == request_id
+
+        policy = client.get(
+            f"/api/campaigns/{campaign_id}/apify-execution-policy"
+        ).json()
+        assert policy["reserved_spend_usd"] == 0
+        assert policy["reserved_run_count"] == 1
+        assert policy["execution_enabled"] is False
+
+        ledger = client.get(
+            f"/api/campaigns/{campaign_id}/apify-spend-ledger"
+        )
+        assert ledger.status_code == 200
+        assert len(ledger.json()) == 1
+        assert ledger.json()[0]["entry_type"] == "RESERVE"
+        assert ledger.json()[0]["amount_usd"] == 0
+
+        cancelled = client.post(
+            f"/api/campaigns/{campaign_id}/apify-run-requests/{request_id}/cancel"
+        )
+        assert cancelled.status_code == 200
+        assert cancelled.json()["status"] == "CANCELLED"
+        policy = client.get(
+            f"/api/campaigns/{campaign_id}/apify-execution-policy"
+        ).json()
+        assert policy["reserved_run_count"] == 0
+        assert policy["reserved_spend_usd"] == 0
+
+        ledger_after = client.get(
+            f"/api/campaigns/{campaign_id}/apify-spend-ledger"
+        ).json()
+        assert [entry["entry_type"] for entry in ledger_after] == ["RELEASE", "RESERVE"]
+
+
+def test_apify_paid_approval_reserves_campaign_budget_and_blocks_overbooking(
+    monkeypatch,
+):
+    with TestClient(app) as client:
+        campaign_id = _create_campaign(client)
+        actor_id = _prepare_apify_approval(
+            client,
+            monkeypatch,
+            campaign_id,
+            pricing_model="PAY_PER_EVENT",
+            max_cost_usd=1.5,
+            campaign_budget_usd=2.5,
+            max_concurrent_runs=2,
+        )
+
+        first = _create_apify_run_request(
+            client, campaign_id, actor_id, "paid-actor-request-key-0001"
+        )
+        second = _create_apify_run_request(
+            client, campaign_id, actor_id, "paid-actor-request-key-0002"
+        )
+        assert first.status_code == 201
+        assert second.status_code == 201
+
+        first_approval = client.post(
+            f"/api/campaigns/{campaign_id}/apify-run-requests/{first.json()['id']}/approve",
+            json={},
+        )
+        assert first_approval.status_code == 200
+        assert first_approval.json()["reserved_cost_usd"] == 1.5
+
+        second_approval = client.post(
+            f"/api/campaigns/{campaign_id}/apify-run-requests/{second.json()['id']}/approve",
+            json={},
+        )
+        assert second_approval.status_code == 409
+        assert "budget" in second_approval.json()["detail"].lower()
+
+        # Owner cannot lower the total budget beneath already reserved campaign spend.
+        rejected_update = client.put(
+            f"/api/campaigns/{campaign_id}/apify-execution-policy",
+            json={
+                "free_only": False,
+                "max_cost_usd": 1,
+                "campaign_budget_usd": 1,
+                "max_concurrent_runs": 2,
+                "max_runtime_seconds": 300,
+                "max_memory_mb": 1024,
+                "max_result_items": 1000,
+                "allowed_actor_ids": [actor_id],
+                "allowed_pricing_models": ["PAY_PER_EVENT"],
+            },
+        )
+        assert rejected_update.status_code == 422
+
+        policy = client.get(
+            f"/api/campaigns/{campaign_id}/apify-execution-policy"
+        ).json()
+        assert policy["reserved_spend_usd"] == 1.5
+        assert policy["reserved_run_count"] == 1
+
+
+def test_apify_run_accounting_reconciles_actual_cost_once_and_flags_budget_overrun(
+    monkeypatch,
+):
+    from app.db.session import SessionLocal
+    from app.models import CampaignApifyExecutionPolicy, CampaignApifySpendLedger
+    from app.services.apify_accounting import (
+        ApifyAccountingError,
+        mark_apify_run_started,
+        settle_apify_run,
+    )
+
+    with TestClient(app) as client:
+        campaign_id = _create_campaign(client)
+        actor_id = _prepare_apify_approval(
+            client,
+            monkeypatch,
+            campaign_id,
+            pricing_model="PAY_PER_EVENT",
+            max_cost_usd=1.5,
+            campaign_budget_usd=2.5,
+        )
+        created = _create_apify_run_request(
+            client, campaign_id, actor_id, "paid-actor-settlement-key-001"
+        )
+        assert created.status_code == 201
+        request_id = created.json()["id"]
+        approved = client.post(
+            f"/api/campaigns/{campaign_id}/apify-run-requests/{request_id}/approve",
+            json={},
+        )
+        assert approved.status_code == 200
+
+        with SessionLocal() as db:
+            try:
+                mark_apify_run_started(db, request_id, "apify-run-abc123")
+                assert False, "Execution must remain locked until the owner-controlled latch is enabled."
+            except ApifyAccountingError as exc:
+                assert "disabled" in str(exc).lower()
+
+            policy = db.query(CampaignApifyExecutionPolicy).filter_by(
+                campaign_id=campaign_id
+            ).one()
+            policy.execution_enabled = True  # Test-only simulation of the future owner enable flow.
+            db.commit()
+
+            started = mark_apify_run_started(
+                db, request_id, "apify-run-abc123"
+            )
+            assert started.status == "RUNNING"
+
+            settled = settle_apify_run(
+                db,
+                request_id,
+                "apify-run-abc123",
+                actual_cost_usd="3.000000",
+                final_status="SUCCEEDED",
+                actor_email="test-owner@example.test",
+            )
+            assert settled.status == "SUCCEEDED"
+            assert settled.actual_cost_usd == 3
+            assert settled.reserved_cost_usd == 0
+            assert settled.budget_overrun is True
+
+            retry = settle_apify_run(
+                db,
+                request_id,
+                "apify-run-abc123",
+                actual_cost_usd="3.000000",
+                final_status="SUCCEEDED",
+                actor_email="test-owner@example.test",
+            )
+            assert retry.id == request_id
+
+            db.refresh(policy)
+            assert policy.spent_to_date_usd == 3
+            assert policy.reserved_spend_usd == 0
+            assert policy.reserved_run_count == 0
+
+            ledger = db.query(CampaignApifySpendLedger).filter_by(
+                run_request_id=request_id
+            ).all()
+            assert sorted(entry.entry_type for entry in ledger) == [
+                "ACTUAL_CHARGE",
+                "RELEASE",
+                "RESERVE",
+            ]
+            assert len(ledger) == 3
+
+
+
+def test_removing_actor_cancels_staged_approvals_and_releases_reservation(monkeypatch):
+    with TestClient(app) as client:
+        campaign_id = _create_campaign(client)
+        actor_id = _prepare_apify_approval(
+            client,
+            monkeypatch,
+            campaign_id,
+            pricing_model="PAY_PER_EVENT",
+            max_cost_usd=1.5,
+            campaign_budget_usd=3,
+        )
+        created = _create_apify_run_request(
+            client, campaign_id, actor_id, "paid-actor-removal-key-001"
+        )
+        assert created.status_code == 201
+        request_id = created.json()["id"]
+
+        approved = client.post(
+            f"/api/campaigns/{campaign_id}/apify-run-requests/{request_id}/approve",
+            json={},
+        )
+        assert approved.status_code == 200
+
+        removed = client.delete(
+            f"/api/campaigns/{campaign_id}/apify-actors/{actor_id}"
+        )
+        assert removed.status_code == 204
+
+        request_after = client.get(
+            f"/api/campaigns/{campaign_id}/apify-run-requests"
+        ).json()[0]
+        assert request_after["status"] == "CANCELLED"
+        assert request_after["reserved_cost_usd"] == 0
+
+        policy = client.get(
+            f"/api/campaigns/{campaign_id}/apify-execution-policy"
+        ).json()
+        assert actor_id not in policy["allowed_actor_ids"]
+        assert policy["reserved_spend_usd"] == 0
+        assert policy["reserved_run_count"] == 0
+
+        entries = client.get(
+            f"/api/campaigns/{campaign_id}/apify-spend-ledger"
+        ).json()
+        assert sorted(item["entry_type"] for item in entries) == ["RELEASE", "RESERVE"]
+
+
+def test_policy_cannot_remove_pricing_or_actor_permission_while_approval_is_staged(
+    monkeypatch,
+):
+    with TestClient(app) as client:
+        campaign_id = _create_campaign(client)
+        actor_id = _prepare_apify_approval(
+            client,
+            monkeypatch,
+            campaign_id,
+            pricing_model="PAY_PER_EVENT",
+            max_cost_usd=1,
+            campaign_budget_usd=2,
+        )
+        created = _create_apify_run_request(
+            client, campaign_id, actor_id, "paid-actor-policy-change-key-01"
+        )
+        assert created.status_code == 201
+        approved = client.post(
+            f"/api/campaigns/{campaign_id}/apify-run-requests/{created.json()['id']}/approve",
+            json={},
+        )
+        assert approved.status_code == 200
+
+        blocked = client.put(
+            f"/api/campaigns/{campaign_id}/apify-execution-policy",
+            json={
+                "free_only": True,
+                "max_cost_usd": 0,
+                "campaign_budget_usd": 0,
+                "max_concurrent_runs": 1,
+                "max_runtime_seconds": 300,
+                "max_memory_mb": 1024,
+                "max_result_items": 1000,
+                "allowed_actor_ids": [],
+                "allowed_pricing_models": ["FREE"],
+            },
+        )
+        assert blocked.status_code == 409

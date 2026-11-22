@@ -1,7 +1,7 @@
 from __future__ import annotations
 
 from datetime import datetime, timezone
-from sqlalchemy import Boolean, DateTime, Float, ForeignKey, Index, Integer, String, Text, UniqueConstraint, text
+from sqlalchemy import Boolean, DateTime, Float, ForeignKey, Index, Integer, Numeric, String, Text, UniqueConstraint, text
 from sqlalchemy.orm import Mapped, mapped_column, relationship
 from sqlalchemy.types import JSON
 from app.db.session import Base
@@ -278,6 +278,8 @@ class CampaignApifyExecutionPolicy(Base):
     max_cost_usd: Mapped[float] = mapped_column(Float, default=0.0, server_default=text("0"), nullable=False)
     campaign_budget_usd: Mapped[float] = mapped_column(Float, default=0.0, server_default=text("0"), nullable=False)
     spent_to_date_usd: Mapped[float] = mapped_column(Float, default=0.0, server_default=text("0"), nullable=False)
+    reserved_spend_usd: Mapped[float] = mapped_column(Float, default=0.0, server_default=text("0"), nullable=False)
+    reserved_run_count: Mapped[int] = mapped_column(Integer, default=0, server_default=text("0"), nullable=False)
     max_concurrent_runs: Mapped[int] = mapped_column(Integer, default=1, server_default=text("1"), nullable=False)
     max_runtime_seconds: Mapped[int] = mapped_column(Integer, default=300, server_default=text("300"), nullable=False)
     max_memory_mb: Mapped[int] = mapped_column(Integer, default=1024, server_default=text("1024"), nullable=False)
@@ -296,4 +298,78 @@ class CampaignApifyExecutionPolicy(Base):
     )
     updated_at: Mapped[datetime] = mapped_column(
         DateTime(timezone=True), default=utcnow, onupdate=utcnow, nullable=False
+    )
+
+
+
+class CampaignApifyRunRequest(Base):
+    """An owner-reviewed Actor run intent. APPROVED_STAGED is not executable."""
+
+    __tablename__ = "campaign_apify_run_requests"
+    __table_args__ = (
+        UniqueConstraint("campaign_id", "idempotency_key", name="uq_campaign_apify_request_idempotency"),
+        Index("ix_campaign_apify_requests_campaign_status", "campaign_id", "status"),
+        Index("ix_campaign_apify_requests_created", "campaign_id", "created_at"),
+    )
+
+    id: Mapped[int] = mapped_column(Integer, primary_key=True)
+    campaign_id: Mapped[int] = mapped_column(
+        ForeignKey("campaigns.id", ondelete="CASCADE"), nullable=False
+    )
+    actor_id: Mapped[str] = mapped_column(String(180), nullable=False)
+    actor_title: Mapped[str] = mapped_column(String(180), nullable=False)
+    pricing_model: Mapped[str] = mapped_column(String(40), nullable=False)
+    input_config: Mapped[dict] = mapped_column(
+        JSON, default=dict, server_default=text("'{}'"), nullable=False
+    )
+    request_note: Mapped[str | None] = mapped_column(String(500), nullable=True)
+    idempotency_key: Mapped[str] = mapped_column(String(100), nullable=False)
+    status: Mapped[str] = mapped_column(String(32), default="PENDING_APPROVAL", nullable=False)
+    requested_cost_cap_usd: Mapped[float] = mapped_column(Numeric(14, 6), default=0, nullable=False)
+    reserved_cost_usd: Mapped[float] = mapped_column(Numeric(14, 6), default=0, nullable=False)
+    actual_cost_usd: Mapped[float | None] = mapped_column(Numeric(14, 6), nullable=True)
+    budget_overrun: Mapped[bool] = mapped_column(Boolean, default=False, server_default=text("0"), nullable=False)
+    requested_by_email: Mapped[str] = mapped_column(String(320), nullable=False)
+    approved_by_email: Mapped[str | None] = mapped_column(String(320), nullable=True)
+    reviewed_by_email: Mapped[str | None] = mapped_column(String(320), nullable=True)
+    approval_note: Mapped[str | None] = mapped_column(String(500), nullable=True)
+    apify_run_id: Mapped[str | None] = mapped_column(String(120), unique=True, nullable=True)
+    created_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), default=utcnow, nullable=False
+    )
+    approved_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+    started_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+    finished_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+    updated_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), default=utcnow, onupdate=utcnow, nullable=False
+    )
+
+
+class CampaignApifySpendLedger(Base):
+    """Append-only Apify reservation and actual-cost accounting events."""
+
+    __tablename__ = "campaign_apify_spend_ledger"
+    __table_args__ = (
+        UniqueConstraint("idempotency_key", name="uq_apify_spend_ledger_idempotency"),
+        Index("ix_apify_spend_ledger_campaign_created", "campaign_id", "created_at"),
+        Index("ix_apify_spend_ledger_request", "run_request_id", "created_at"),
+    )
+
+    id: Mapped[int] = mapped_column(Integer, primary_key=True)
+    campaign_id: Mapped[int] = mapped_column(
+        ForeignKey("campaigns.id", ondelete="CASCADE"), nullable=False
+    )
+    run_request_id: Mapped[int] = mapped_column(
+        ForeignKey("campaign_apify_run_requests.id", ondelete="CASCADE"), nullable=False
+    )
+    actor_id: Mapped[str] = mapped_column(String(180), nullable=False)
+    entry_type: Mapped[str] = mapped_column(String(24), nullable=False)
+    amount_usd: Mapped[float] = mapped_column(Numeric(14, 6), nullable=False)
+    currency: Mapped[str] = mapped_column(String(3), default="USD", server_default=text("'USD'"), nullable=False)
+    idempotency_key: Mapped[str] = mapped_column(String(180), nullable=False)
+    apify_run_id: Mapped[str | None] = mapped_column(String(120), nullable=True)
+    note: Mapped[str | None] = mapped_column(String(500), nullable=True)
+    created_by_email: Mapped[str] = mapped_column(String(320), nullable=False)
+    created_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), default=utcnow, nullable=False
     )

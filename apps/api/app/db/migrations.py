@@ -51,6 +51,52 @@ def run_migrations(engine: Engine) -> None:
         column["name"]
         for column in inspect(engine).get_columns("campaign_apify_execution_policies")
     }
+    if "reserved_spend_usd" not in policy_columns or "reserved_run_count" not in policy_columns:
+        with engine.begin() as connection:
+            if "reserved_spend_usd" not in policy_columns:
+                connection.execute(
+                    text(
+                        "ALTER TABLE campaign_apify_execution_policies "
+                        "ADD COLUMN reserved_spend_usd FLOAT NOT NULL DEFAULT 0"
+                    )
+                )
+            if "reserved_run_count" not in policy_columns:
+                connection.execute(
+                    text(
+                        "ALTER TABLE campaign_apify_execution_policies "
+                        "ADD COLUMN reserved_run_count INTEGER NOT NULL DEFAULT 0"
+                    )
+                )
+
+    from app.models.entities import CampaignApifyRunRequest, CampaignApifySpendLedger
+
+    CampaignApifyRunRequest.__table__.create(bind=engine, checkfirst=True)
+    CampaignApifySpendLedger.__table__.create(bind=engine, checkfirst=True)
+
+    request_columns = {
+        column["name"]
+        for column in inspect(engine).get_columns("campaign_apify_run_requests")
+    }
+    with engine.begin() as connection:
+        if "reviewed_by_email" not in request_columns:
+            connection.execute(
+                text(
+                    "ALTER TABLE campaign_apify_run_requests "
+                    "ADD COLUMN reviewed_by_email VARCHAR(320)"
+                )
+            )
+        if "started_at" not in request_columns:
+            connection.execute(
+                text(
+                    "ALTER TABLE campaign_apify_run_requests "
+                    "ADD COLUMN started_at DATETIME"
+                )
+            )
+
+    policy_columns = {
+        column["name"]
+        for column in inspect(engine).get_columns("campaign_apify_execution_policies")
+    }
     with engine.begin() as connection:
         for column_name in ("campaign_budget_usd", "spent_to_date_usd"):
             if column_name not in policy_columns:

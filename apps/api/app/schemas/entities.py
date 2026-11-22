@@ -352,6 +352,8 @@ class ApifyExecutionPolicyRead(BaseModel):
     max_cost_usd: float = 0.0
     campaign_budget_usd: float = 0.0
     spent_to_date_usd: float = 0.0
+    reserved_spend_usd: float = 0.0
+    reserved_run_count: int = 0
     max_concurrent_runs: int = 1
     max_runtime_seconds: int = 300
     max_memory_mb: int = 1024
@@ -362,3 +364,87 @@ class ApifyExecutionPolicyRead(BaseModel):
     requires_explicit_approval: bool = True
     updated_by_email: str | None = None
     updated_at: datetime | None = None
+
+
+
+class ApifyRunRequestCreate(BaseModel):
+    actor_id: str = Field(min_length=5, max_length=180)
+    idempotency_key: str = Field(min_length=16, max_length=100)
+    request_note: str | None = Field(default=None, max_length=500)
+
+    @field_validator("actor_id", "idempotency_key")
+    @classmethod
+    def trim_required_tokens(cls, value: str) -> str:
+        normalized = value.strip()
+        if not normalized:
+            raise ValueError("This field cannot be blank")
+        return normalized
+
+    @field_validator("request_note")
+    @classmethod
+    def trim_optional_note(cls, value: str | None) -> str | None:
+        return value.strip()[:500] or None if value is not None else None
+
+
+class ApifyRunApproval(BaseModel):
+    approval_note: str | None = Field(default=None, max_length=500)
+
+    @field_validator("approval_note")
+    @classmethod
+    def trim_approval_note(cls, value: str | None) -> str | None:
+        return value.strip()[:500] or None if value is not None else None
+
+
+class ApifyRunRejection(BaseModel):
+    reason: str = Field(min_length=3, max_length=500)
+
+    @field_validator("reason")
+    @classmethod
+    def validate_reason(cls, value: str) -> str:
+        normalized = value.strip()
+        if len(normalized) < 3:
+            raise ValueError("Please provide a brief rejection reason")
+        return normalized[:500]
+
+
+class ApifyRunRequestRead(BaseModel):
+    model_config = ConfigDict(from_attributes=True)
+
+    id: int
+    campaign_id: int
+    actor_id: str
+    actor_title: str
+    pricing_model: str
+    input_config: dict[str, Any]
+    request_note: str | None = None
+    status: str
+    requested_cost_cap_usd: float
+    reserved_cost_usd: float
+    actual_cost_usd: float | None = None
+    budget_overrun: bool = False
+    requested_by_email: str
+    approved_by_email: str | None = None
+    reviewed_by_email: str | None = None
+    approval_note: str | None = None
+    apify_run_id: str | None = None
+    created_at: datetime
+    approved_at: datetime | None = None
+    started_at: datetime | None = None
+    finished_at: datetime | None = None
+
+
+class ApifySpendLedgerRead(BaseModel):
+    model_config = ConfigDict(from_attributes=True)
+
+    id: int
+    campaign_id: int
+    run_request_id: int
+    actor_id: str
+    entry_type: str
+    amount_usd: float
+    currency: str
+    idempotency_key: str
+    apify_run_id: str | None = None
+    note: str | None = None
+    created_by_email: str
+    created_at: datetime

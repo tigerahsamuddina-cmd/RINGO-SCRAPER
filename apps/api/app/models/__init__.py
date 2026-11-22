@@ -9,6 +9,8 @@ from app.models.entities import (
     WebsiteEnrichmentCache,
     CampaignApifyActor,
     CampaignApifyExecutionPolicy,
+    CampaignApifyRunRequest,
+    CampaignApifySpendLedger,
 )
 
 __all__ = [
@@ -22,4 +24,6 @@ __all__ = [
     "WebsiteEnrichmentCache",
     "CampaignApifyActor",
     "CampaignApifyExecutionPolicy",
+    "CampaignApifyRunRequest",
+    "CampaignApifySpendLedger",
 ]

@@ -171,8 +171,6 @@ type ApifyExecutionPolicy = {
   campaign_id: number;
   free_only: boolean;
   max_cost_usd: number;
-  campaign_budget_usd: number;
-  spent_to_date_usd: number;
   max_concurrent_runs: number;
   max_runtime_seconds: number;
   max_memory_mb: number;
@@ -475,7 +473,6 @@ function DashboardWorkspace() {
       const payload = {
         free_only: actorPolicy.free_only,
         max_cost_usd: Number(actorPolicy.max_cost_usd),
-        campaign_budget_usd: Number(actorPolicy.campaign_budget_usd),
         max_concurrent_runs: Number(actorPolicy.max_concurrent_runs),
         max_runtime_seconds: Number(actorPolicy.max_runtime_seconds),
         max_memory_mb: Number(actorPolicy.max_memory_mb),
@@ -1636,7 +1633,6 @@ function DashboardWorkspace() {
                             ...current,
                             free_only: event.target.checked,
                             max_cost_usd: event.target.checked ? 0 : current.max_cost_usd,
-                            campaign_budget_usd: event.target.checked ? 0 : current.campaign_budget_usd,
                             allowed_pricing_models: event.target.checked ? ["FREE"] : current.allowed_pricing_models.filter((model) => model !== "FREE"),
                           } : current)}
                         />
@@ -1647,16 +1643,6 @@ function DashboardWorkspace() {
                         <input type="number" min="0" max="250" step="0.01" value={actorPolicy.max_cost_usd}
                           disabled={user.role !== "owner" || actorPolicy.free_only}
                           onChange={(event) => setActorPolicy((current) => current ? { ...current, max_cost_usd: Number(event.target.value) } : current)} />
-                      </label>
-                      <label>
-                        <span>Total campaign budget (USD)</span>
-                        <input type="number" min="0" max="10000" step="0.01" value={actorPolicy.campaign_budget_usd}
-                          disabled={user.role !== "owner" || actorPolicy.free_only}
-                          onChange={(event) => setActorPolicy((current) => current ? { ...current, campaign_budget_usd: Number(event.target.value) } : current)} />
-                      </label>
-                      <label>
-                        <span>Recorded Actor spend (USD)</span>
-                        <input type="number" value={actorPolicy.spent_to_date_usd.toFixed(2)} readOnly />
                       </label>
                       <label>
                         <span>Concurrent runs</span>
@@ -1706,7 +1692,7 @@ function DashboardWorkspace() {
                             </label>
                           ))}
                         </div>
-                        <small>Per-run cost cannot exceed the total campaign spend cap. Recorded spend is read-only and will be updated by the execution ledger once Actor runs are enabled. Flat monthly subscriptions remain blocked.</small>
+                        <small>Paid Actor runs require a positive USD ceiling. Flat monthly subscriptions are not permitted by this per-run budget control and remain blocked.</small>
                       </div>
                     )}
                     <div className="actor-policy-actors">
@@ -1728,7 +1714,7 @@ function DashboardWorkspace() {
                       <span>{actorPolicy.updated_by_email ? `Last saved by ${actorPolicy.updated_by_email}` : "Using safe defaults · not yet saved"}</span>
                       {user.role === "owner" ? (
                         <button type="button" className="button button-primary" onClick={() => void saveActorPolicy()}
-                          disabled={actorPolicySaving || actorPolicy.allowed_pricing_models.length === 0 || (!actorPolicy.free_only && (actorPolicy.max_cost_usd <= 0 || actorPolicy.campaign_budget_usd < actorPolicy.max_cost_usd || !actorPolicy.allowed_pricing_models.some((model) => model !== "FREE")))}>
+                          disabled={actorPolicySaving || actorPolicy.allowed_pricing_models.length === 0 || (!actorPolicy.free_only && (actorPolicy.max_cost_usd <= 0 || !actorPolicy.allowed_pricing_models.some((model) => model !== "FREE")))}>
                           {actorPolicySaving ? <LoaderCircle size={15} className="spin" /> : <ShieldCheck size={15} />}
                           {actorPolicySaving ? "Saving limits…" : "Save safety limits"}
                         </button>

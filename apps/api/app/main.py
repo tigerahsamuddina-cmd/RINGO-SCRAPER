@@ -10,7 +10,8 @@ from app.db.migrations import run_migrations
 from app.models import (  # noqa: F401 - registers database models
     Campaign, DiscoveryJob, Lead, User, UserSession, Invitation,
     GetProspectSearchCache, WebsiteEnrichmentCache, CampaignApifyActor,
-    CampaignApifyExecutionPolicy,
+    CampaignApifyExecutionPolicy, CampaignApifyRunRequest,
+    CampaignApifySpendLedger,
 )
 from sqlalchemy import select
 from datetime import datetime, timezone

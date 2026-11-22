@@ -6,16 +6,19 @@ import json
 from datetime import datetime, timedelta, timezone
 
 from fastapi import APIRouter, BackgroundTasks, Depends, HTTPException, Query, Response
-from sqlalchemy import func, select
+from sqlalchemy import case, func, select, update
+from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
 
 from app.core.config import settings
 from app.db.session import get_db, SessionLocal
-from app.models import Campaign, CampaignApifyActor, CampaignApifyExecutionPolicy, DiscoveryJob, Lead, User, WebsiteEnrichmentCache
+from app.models import Campaign, CampaignApifyActor, CampaignApifyExecutionPolicy, CampaignApifyRunRequest, CampaignApifySpendLedger, DiscoveryJob, Lead, User, WebsiteEnrichmentCache
 from app.schemas.entities import (
     ApifyActorInputConfigRead, ApifyActorInputConfigUpdate, ApifyActorInputSchemaRead,
     ApifyActorSelectionCreate, ApifyActorSelectionRead, ApifyExecutionPolicyRead,
-    ApifyExecutionPolicyUpdate, CampaignCreate, CampaignRead,
+    ApifyExecutionPolicyUpdate, ApifyRunApproval, ApifyRunRejection,
+    ApifyRunRequestCreate, ApifyRunRequestRead, ApifySpendLedgerRead,
+    CampaignCreate, CampaignRead,
     DiscoveryRequest, JobRead, LeadRead,
 )
 from app.services.auth import get_current_user, require_owner
@@ -138,6 +141,7 @@ def shortlist_campaign_apify_actor(
 def remove_campaign_apify_actor(
     campaign_id: int,
     actor_id: str,
+    current_user: User = Depends(get_current_user),
     db: Session = Depends(get_db),
 ):
     """Remove an Actor from a campaign shortlist. Does not affect other campaigns."""
@@ -151,13 +155,46 @@ def remove_campaign_apify_actor(
     if record is None:
         raise HTTPException(404, "Actor is not shortlisted for this campaign.")
 
+    active_requests = list(db.scalars(select(CampaignApifyRunRequest).where(
+        CampaignApifyRunRequest.campaign_id == campaign_id,
+        CampaignApifyRunRequest.actor_id == actor_id,
+        CampaignApifyRunRequest.status.in_(["APPROVED_STAGED", "RUNNING"]),
+    ).with_for_update()).all())
+    if any(item.status == "RUNNING" for item in active_requests):
+        raise HTTPException(409, "This Actor has a running request and cannot be removed until that run is settled.")
+
     policy = db.scalar(select(CampaignApifyExecutionPolicy).where(
         CampaignApifyExecutionPolicy.campaign_id == campaign_id
-    ))
+    ).with_for_update())
     if policy is not None:
         policy.allowed_actor_ids = [
             value for value in (policy.allowed_actor_ids or []) if value != actor_id
         ]
+
+    pending_requests = list(db.scalars(select(CampaignApifyRunRequest).where(
+        CampaignApifyRunRequest.campaign_id == campaign_id,
+        CampaignApifyRunRequest.actor_id == actor_id,
+        CampaignApifyRunRequest.status == "PENDING_APPROVAL",
+    )).all())
+    for item in pending_requests + active_requests:
+        if item.status == "APPROVED_STAGED" and policy is not None:
+            reservation = float(item.reserved_cost_usd or 0)
+            policy.reserved_spend_usd = max(0.0, policy.reserved_spend_usd - reservation)
+            policy.reserved_run_count = max(0, policy.reserved_run_count - 1)
+            db.add(CampaignApifySpendLedger(
+                campaign_id=campaign_id,
+                run_request_id=item.id,
+                actor_id=item.actor_id,
+                entry_type="RELEASE",
+                amount_usd=reservation,
+                idempotency_key=f"run:{item.id}:release:actor-removed",
+                note="Reservation released because the Actor was removed from this campaign.",
+                created_by_email=current_user.email,
+            ))
+            item.reserved_cost_usd = 0
+        item.status = "CANCELLED"
+        item.reviewed_by_email = current_user.email
+        item.approval_note = "Cancelled because the Actor was removed from this campaign."
 
     db.delete(record)
     db.commit()
@@ -219,10 +256,36 @@ def update_campaign_apify_execution_policy(
         CampaignApifyExecutionPolicy.campaign_id == campaign_id
     ))
     values = payload.model_dump()
-    if policy is not None and payload.campaign_budget_usd < policy.spent_to_date_usd:
+    if policy is not None:
+        removed_actor_ids = set(policy.allowed_actor_ids or []) - set(payload.allowed_actor_ids)
+        newly_blocked_pricing = set(policy.allowed_pricing_models or []) - set(payload.allowed_pricing_models)
+        staged_requests = list(db.scalars(select(CampaignApifyRunRequest).where(
+            CampaignApifyRunRequest.campaign_id == campaign_id,
+            CampaignApifyRunRequest.status.in_(["APPROVED_STAGED", "RUNNING"]),
+        )).all())
+        conflicts = [
+            item for item in staged_requests
+            if item.actor_id in removed_actor_ids
+            or item.pricing_model in newly_blocked_pricing
+            or payload.free_only and item.pricing_model != "FREE"
+            or item.requested_cost_cap_usd > payload.max_cost_usd
+        ]
+        if conflicts:
+            raise HTTPException(
+                status_code=409,
+                detail="Cancel active staged approvals before removing their Actor, pricing permission, or approved cost ceiling.",
+            )
+    if policy is not None and payload.campaign_budget_usd < (
+        policy.spent_to_date_usd + policy.reserved_spend_usd
+    ):
         raise HTTPException(
             status_code=422,
-            detail="Campaign budget cannot be lower than spend already recorded for this campaign.",
+            detail="Campaign budget cannot be lower than recorded spend plus active reservations.",
+        )
+    if policy is not None and payload.max_concurrent_runs < policy.reserved_run_count:
+        raise HTTPException(
+            status_code=422,
+            detail="Concurrency limit cannot be lower than the number of active approved requests.",
         )
     if policy is None:
         policy = CampaignApifyExecutionPolicy(
@@ -241,6 +304,327 @@ def update_campaign_apify_execution_policy(
     db.commit()
     db.refresh(policy)
     return policy
+
+
+@router.get(
+    "/{campaign_id}/apify-run-requests",
+    response_model=list[ApifyRunRequestRead],
+)
+def list_campaign_apify_run_requests(
+    campaign_id: int,
+    limit: int = Query(default=100, ge=1, le=250),
+    db: Session = Depends(get_db),
+):
+    if db.get(Campaign, campaign_id) is None:
+        raise HTTPException(404, "Campaign not found")
+    return list(db.scalars(
+        select(CampaignApifyRunRequest)
+        .where(CampaignApifyRunRequest.campaign_id == campaign_id)
+        .order_by(CampaignApifyRunRequest.created_at.desc())
+        .limit(limit)
+    ).all())
+
+
+@router.get(
+    "/{campaign_id}/apify-spend-ledger",
+    response_model=list[ApifySpendLedgerRead],
+)
+def list_campaign_apify_spend_ledger(
+    campaign_id: int,
+    limit: int = Query(default=250, ge=1, le=500),
+    owner: User = Depends(require_owner),
+    db: Session = Depends(get_db),
+):
+    if db.get(Campaign, campaign_id) is None:
+        raise HTTPException(404, "Campaign not found")
+    return list(db.scalars(
+        select(CampaignApifySpendLedger)
+        .where(CampaignApifySpendLedger.campaign_id == campaign_id)
+        .order_by(CampaignApifySpendLedger.created_at.desc(), CampaignApifySpendLedger.id.desc())
+        .limit(limit)
+    ).all())
+
+
+@router.post(
+    "/{campaign_id}/apify-run-requests",
+    response_model=ApifyRunRequestRead,
+    status_code=201,
+)
+def create_campaign_apify_run_request(
+    campaign_id: int,
+    payload: ApifyRunRequestCreate,
+    current_user: User = Depends(get_current_user),
+    db: Session = Depends(get_db),
+):
+    """Create an approval request from saved, schema-validated Actor input. Never starts an Actor."""
+    if db.get(Campaign, campaign_id) is None:
+        raise HTTPException(404, "Campaign not found")
+
+    existing = db.scalar(select(CampaignApifyRunRequest).where(
+        CampaignApifyRunRequest.campaign_id == campaign_id,
+        CampaignApifyRunRequest.idempotency_key == payload.idempotency_key,
+    ))
+    if existing is not None:
+        if (
+            existing.actor_id == payload.actor_id
+            and existing.requested_by_email == current_user.email
+        ):
+            return existing
+        raise HTTPException(409, "This idempotency key has already been used for another request.")
+
+    policy = db.scalar(select(CampaignApifyExecutionPolicy).where(
+        CampaignApifyExecutionPolicy.campaign_id == campaign_id
+    ))
+    if policy is None:
+        raise HTTPException(409, "Configure campaign Actor safety limits before requesting approval.")
+
+    actor = db.scalar(select(CampaignApifyActor).where(
+        CampaignApifyActor.campaign_id == campaign_id,
+        CampaignApifyActor.actor_id == payload.actor_id,
+    ))
+    if actor is None:
+        raise HTTPException(404, "Actor is not shortlisted for this campaign.")
+    if payload.actor_id not in (policy.allowed_actor_ids or []):
+        raise HTTPException(403, "This Actor is not approved in the campaign allowlist.")
+
+    pricing_model = str(actor.pricing_model or "UNKNOWN").upper()
+    if pricing_model not in {"FREE", "PRICE_PER_DATASET_ITEM", "PAY_PER_EVENT"}:
+        raise HTTPException(422, "This Actor has an unsupported or unknown pricing model.")
+    if pricing_model not in (policy.allowed_pricing_models or []):
+        raise HTTPException(403, "This Actor's pricing model is not allowed by the campaign policy.")
+    if policy.free_only and pricing_model != "FREE":
+        raise HTTPException(403, "Free-only mode blocks paid Actors.")
+    if pricing_model != "FREE" and (
+        policy.max_cost_usd <= 0
+        or policy.campaign_budget_usd <= 0
+        or policy.max_cost_usd > policy.campaign_budget_usd
+    ):
+        raise HTTPException(409, "A valid per-run and total campaign budget is required for paid Actors.")
+
+    if actor.input_schema_fetched_at is None or not isinstance(actor.input_schema, dict):
+        raise HTTPException(409, "Inspect and load this Actor's input schema before requesting approval.")
+
+    input_config = actor.input_config if isinstance(actor.input_config, dict) else {}
+    config_errors = _actor_config_errors(input_config, actor.input_schema)
+    if config_errors:
+        raise HTTPException(
+            status_code=422,
+            detail={
+                "message": "Saved Actor inputs are not ready for approval.",
+                "errors": config_errors[:30],
+            },
+        )
+
+    cost_cap = 0.0 if pricing_model == "FREE" else float(policy.max_cost_usd)
+    request_record = CampaignApifyRunRequest(
+        campaign_id=campaign_id,
+        actor_id=actor.actor_id,
+        actor_title=actor.title,
+        pricing_model=pricing_model,
+        input_config=input_config,
+        request_note=payload.request_note,
+        idempotency_key=payload.idempotency_key,
+        status="PENDING_APPROVAL",
+        requested_cost_cap_usd=cost_cap,
+        reserved_cost_usd=0,
+        requested_by_email=current_user.email,
+    )
+    db.add(request_record)
+    try:
+        db.commit()
+    except IntegrityError as exc:
+        db.rollback()
+        # Idempotency protects retries when the client did not receive the first response.
+        retry = db.scalar(select(CampaignApifyRunRequest).where(
+            CampaignApifyRunRequest.campaign_id == campaign_id,
+            CampaignApifyRunRequest.idempotency_key == payload.idempotency_key,
+        ))
+        if retry is not None and retry.actor_id == payload.actor_id and retry.requested_by_email == current_user.email:
+            return retry
+        raise HTTPException(409, "Could not create a duplicate-safe approval request.") from exc
+    db.refresh(request_record)
+    return request_record
+
+
+@router.post(
+    "/{campaign_id}/apify-run-requests/{request_id}/approve",
+    response_model=ApifyRunRequestRead,
+)
+def approve_campaign_apify_run_request(
+    campaign_id: int,
+    request_id: int,
+    payload: ApifyRunApproval,
+    owner: User = Depends(require_owner),
+    db: Session = Depends(get_db),
+):
+    """Approve and reserve campaign budget/concurrency. Approval is staged; no Actor starts."""
+    request_record = db.scalar(select(CampaignApifyRunRequest).where(
+        CampaignApifyRunRequest.id == request_id,
+        CampaignApifyRunRequest.campaign_id == campaign_id,
+    ).with_for_update())
+    if request_record is None:
+        raise HTTPException(404, "Actor run approval request not found.")
+    if request_record.status == "APPROVED_STAGED":
+        return request_record
+    if request_record.status != "PENDING_APPROVAL":
+        raise HTTPException(409, f"Cannot approve a request in status {request_record.status}.")
+
+    policy = db.scalar(select(CampaignApifyExecutionPolicy).where(
+        CampaignApifyExecutionPolicy.campaign_id == campaign_id
+    ).with_for_update())
+    if policy is None:
+        raise HTTPException(409, "Campaign execution policy not found.")
+    actor = db.scalar(select(CampaignApifyActor).where(
+        CampaignApifyActor.campaign_id == campaign_id,
+        CampaignApifyActor.actor_id == request_record.actor_id,
+    ))
+    if actor is None or request_record.actor_id not in (policy.allowed_actor_ids or []):
+        raise HTTPException(409, "Actor was removed or is no longer approved by the campaign allowlist.")
+    if request_record.pricing_model not in (policy.allowed_pricing_models or []):
+        raise HTTPException(409, "Actor pricing model is no longer allowed by campaign policy.")
+    if policy.free_only and request_record.pricing_model != "FREE":
+        raise HTTPException(409, "Free-only policy blocks this paid Actor.")
+    if request_record.pricing_model != "FREE" and (
+        policy.max_cost_usd <= 0
+        or policy.campaign_budget_usd <= 0
+        or policy.max_cost_usd > policy.campaign_budget_usd
+        or request_record.requested_cost_cap_usd > policy.max_cost_usd
+    ):
+        raise HTTPException(409, "The current policy no longer supports this request's cost cap.")
+
+    reservation = float(request_record.requested_cost_cap_usd or 0)
+    result = db.execute(
+        update(CampaignApifyExecutionPolicy)
+        .where(
+            CampaignApifyExecutionPolicy.id == policy.id,
+            CampaignApifyExecutionPolicy.reserved_run_count < CampaignApifyExecutionPolicy.max_concurrent_runs,
+            CampaignApifyExecutionPolicy.campaign_budget_usd >= (
+                CampaignApifyExecutionPolicy.spent_to_date_usd
+                + CampaignApifyExecutionPolicy.reserved_spend_usd
+                + reservation
+            ),
+        )
+        .values(
+            reserved_spend_usd=CampaignApifyExecutionPolicy.reserved_spend_usd + reservation,
+            reserved_run_count=CampaignApifyExecutionPolicy.reserved_run_count + 1,
+        )
+    )
+    if result.rowcount != 1:
+        db.rollback()
+        raise HTTPException(
+            status_code=409,
+            detail="Campaign budget or concurrent approval capacity is exhausted.",
+        )
+
+    request_record.status = "APPROVED_STAGED"
+    request_record.reserved_cost_usd = reservation
+    request_record.approved_by_email = owner.email
+    request_record.reviewed_by_email = owner.email
+    request_record.approval_note = payload.approval_note
+    request_record.approved_at = datetime.now(timezone.utc)
+    db.add(CampaignApifySpendLedger(
+        campaign_id=campaign_id,
+        run_request_id=request_record.id,
+        actor_id=request_record.actor_id,
+        entry_type="RESERVE",
+        amount_usd=reservation,
+        idempotency_key=f"run:{request_record.id}:reserve",
+        note="Owner-approved reservation. Actor execution remains disabled.",
+        created_by_email=owner.email,
+    ))
+    db.commit()
+    db.refresh(request_record)
+    return request_record
+
+
+@router.post(
+    "/{campaign_id}/apify-run-requests/{request_id}/reject",
+    response_model=ApifyRunRequestRead,
+)
+def reject_campaign_apify_run_request(
+    campaign_id: int,
+    request_id: int,
+    payload: ApifyRunRejection,
+    owner: User = Depends(require_owner),
+    db: Session = Depends(get_db),
+):
+    request_record = db.scalar(select(CampaignApifyRunRequest).where(
+        CampaignApifyRunRequest.id == request_id,
+        CampaignApifyRunRequest.campaign_id == campaign_id,
+    ))
+    if request_record is None:
+        raise HTTPException(404, "Actor run approval request not found.")
+    if request_record.status != "PENDING_APPROVAL":
+        raise HTTPException(409, f"Cannot reject a request in status {request_record.status}.")
+    request_record.status = "REJECTED"
+    request_record.reviewed_by_email = owner.email
+    request_record.approval_note = payload.reason
+    db.commit()
+    db.refresh(request_record)
+    return request_record
+
+
+@router.post(
+    "/{campaign_id}/apify-run-requests/{request_id}/cancel",
+    response_model=ApifyRunRequestRead,
+)
+def cancel_campaign_apify_run_request(
+    campaign_id: int,
+    request_id: int,
+    owner: User = Depends(require_owner),
+    db: Session = Depends(get_db),
+):
+    request_record = db.scalar(select(CampaignApifyRunRequest).where(
+        CampaignApifyRunRequest.id == request_id,
+        CampaignApifyRunRequest.campaign_id == campaign_id,
+    ).with_for_update())
+    if request_record is None:
+        raise HTTPException(404, "Actor run approval request not found.")
+    if request_record.status == "CANCELLED":
+        return request_record
+    if request_record.status not in {"PENDING_APPROVAL", "APPROVED_STAGED"}:
+        raise HTTPException(409, f"Cannot cancel a request in status {request_record.status}.")
+
+    if request_record.status == "APPROVED_STAGED":
+        policy = db.scalar(select(CampaignApifyExecutionPolicy).where(
+            CampaignApifyExecutionPolicy.campaign_id == campaign_id
+        ).with_for_update())
+        if policy is None:
+            raise HTTPException(409, "Campaign execution policy not found.")
+        reservation = float(request_record.reserved_cost_usd or 0)
+        db.execute(
+            update(CampaignApifyExecutionPolicy)
+            .where(CampaignApifyExecutionPolicy.id == policy.id)
+            .values(
+                reserved_spend_usd=case(
+                    (CampaignApifyExecutionPolicy.reserved_spend_usd >= reservation,
+                     CampaignApifyExecutionPolicy.reserved_spend_usd - reservation),
+                    else_=0.0,
+                ),
+                reserved_run_count=case(
+                    (CampaignApifyExecutionPolicy.reserved_run_count > 0,
+                     CampaignApifyExecutionPolicy.reserved_run_count - 1),
+                    else_=0,
+                ),
+            )
+        )
+        db.add(CampaignApifySpendLedger(
+            campaign_id=campaign_id,
+            run_request_id=request_record.id,
+            actor_id=request_record.actor_id,
+            entry_type="RELEASE",
+            amount_usd=reservation,
+            idempotency_key=f"run:{request_record.id}:release:cancel",
+            note="Owner cancelled the staged approval; reservation released.",
+            created_by_email=owner.email,
+        ))
+        request_record.reserved_cost_usd = 0
+
+    request_record.status = "CANCELLED"
+    request_record.approval_note = "Cancelled by campaign owner."
+    db.commit()
+    db.refresh(request_record)
+    return request_record
 
 def _actor_config_errors(value: dict, schema: dict) -> list[str]:
     errors: list[str] = []
