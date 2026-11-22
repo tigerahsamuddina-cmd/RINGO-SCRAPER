@@ -350,3 +350,113 @@ def test_apify_account_limits_rejects_malformed_response_and_sanitizes_numbers(m
     assert result["current"]["monthly_usage_usd"] is None
     assert result["remaining_monthly_usage_usd"] is None
     assert result["monthly_usage_percent"] is None
+
+
+
+def test_apify_actor_run_info_is_read_only_authenticated_and_sanitized(monkeypatch):
+    monkeypatch.setattr(settings, "apify_api_token", "run-status-token")
+    calls = []
+
+    def handler(request):
+        calls.append(request)
+        assert request.url.path == "/v2/actor-runs/run-abc123"
+        assert request.url.params["waitForFinish"] == "0"
+        assert request.headers["authorization"] == "Bearer run-status-token"
+        return httpx.Response(200, json={"data": {
+            "id": "run-abc123",
+            "actId": "trusted-builder~business-directory",
+            "status": "SUCCEEDED",
+            "statusMessage": "Finished safely.",
+            "startedAt": "2026-11-22T22:00:00.000Z",
+            "finishedAt": "2026-11-22T22:01:00.000Z",
+            "usageTotalUsd": 1.2345,
+            "stats": {"runTimeSecs": 60, "cpuCurrentUsage": 0},
+            "options": {"maxItems": 100, "maxTotalChargeUsd": 2},
+            "defaultDatasetId": "dataset-123",
+            "userId": "private-user-id",
+            "input": {"private": "must-not-be-returned"},
+            "usageUsd": {"ACTOR_COMPUTE_UNITS": 1},
+        }}, request=request)
+
+    real = httpx.Client
+
+    def mock_client(*args, **kwargs):
+        kwargs["transport"] = httpx.MockTransport(handler)
+        return real(*args, **kwargs)
+
+    monkeypatch.setattr("app.services.providers.apify.httpx.Client", mock_client)
+    result = ApifyProvider().actor_run_info("run-abc123")
+
+    assert len(calls) == 1
+    assert result == {
+        "run_id": "run-abc123",
+        "actor_id": "trusted-builder~business-directory",
+        "status": "SUCCEEDED",
+        "status_message": "Finished safely.",
+        "started_at": "2026-11-22T22:00:00.000Z",
+        "finished_at": "2026-11-22T22:01:00.000Z",
+        "usage_total_usd": 1.2345,
+        "run_time_seconds": 60,
+        "dataset_id": "dataset-123",
+        "max_items": 100,
+        "max_total_charge_usd": 2,
+    }
+    assert "input" not in result
+    assert "usageUsd" not in result
+    assert "userId" not in result
+
+
+def test_apify_actor_run_info_rejects_invalid_ids_and_handles_auth_errors(monkeypatch):
+    monkeypatch.setattr(settings, "apify_api_token", "run-status-token")
+
+    def unexpected_client(*args, **kwargs):
+        raise AssertionError("Invalid run IDs must be rejected before network access")
+
+    monkeypatch.setattr("app.services.providers.apify.httpx.Client", unexpected_client)
+    try:
+        ApifyProvider().actor_run_info("../users/me")
+        assert False, "Invalid run ID must be rejected"
+    except ApifyProviderError as exc:
+        assert "Invalid Apify run ID" in str(exc)
+
+    real = httpx.Client
+
+    def unauthorized_client(*args, **kwargs):
+        def handler(request):
+            return httpx.Response(401, request=request)
+        kwargs["transport"] = httpx.MockTransport(handler)
+        return real(*args, **kwargs)
+
+    monkeypatch.setattr("app.services.providers.apify.httpx.Client", unauthorized_client)
+    try:
+        ApifyProvider().actor_run_info("run-abc123")
+        assert False, "Unauthorized access must be rejected"
+    except ApifyProviderError as exc:
+        assert exc.status_code == 401
+        assert "run-status-token" not in str(exc)
+
+
+def test_apify_actor_run_info_rejects_non_finite_cost_and_unknown_status(monkeypatch):
+    monkeypatch.setattr(settings, "apify_api_token", "run-status-token")
+    real = httpx.Client
+    payloads = [
+        {"data": {"id": "run-abc123", "actId": "actor-123", "status": "SUCCEEDED", "usageTotalUsd": "Infinity"}},
+        {"data": {"id": "run-abc123", "actId": "actor-123", "status": "UNKNOWN"}},
+    ]
+
+    def mock_client(*args, **kwargs):
+        payload = payloads.pop(0)
+        def handler(request):
+            return httpx.Response(200, json=payload, request=request)
+        kwargs["transport"] = httpx.MockTransport(handler)
+        return real(*args, **kwargs)
+
+    monkeypatch.setattr("app.services.providers.apify.httpx.Client", mock_client)
+    provider = ApifyProvider()
+    first = provider.actor_run_info("run-abc123")
+    assert first["usage_total_usd"] is None
+    try:
+        provider.actor_run_info("run-abc123")
+        assert False, "Unsupported statuses must not be accepted"
+    except ApifyProviderError as exc:
+        assert "unsupported run status" in str(exc).lower()

@@ -100,6 +100,7 @@ def settle_apify_run(
     actual_cost_usd: object,
     final_status: str,
     actor_email: str,
+    finished_at: datetime | None = None,
 ) -> CampaignApifyRunRequest:
     """Reconcile the reserved amount against actual Apify cost exactly once."""
     if final_status not in {"SUCCEEDED", "FAILED"}:
@@ -184,7 +185,7 @@ def settle_apify_run(
         actual > _money(request.requested_cost_cap_usd or 0)
         or new_spent + _money(policy.reserved_spend_usd) > budget
     )
-    request.finished_at = datetime.now(timezone.utc)
+    request.finished_at = finished_at or datetime.now(timezone.utc)
     db.commit()
     db.refresh(request)
     return request

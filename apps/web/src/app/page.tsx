@@ -211,6 +211,27 @@ type ApifyRunRequest = {
   finished_at: string | null;
 };
 
+type ApifyLiveRunStatus = {
+  request: ApifyRunRequest;
+  apify_run: {
+    run_id: string;
+    actor_id: string | null;
+    status: string;
+    status_message: string | null;
+    started_at: string | null;
+    finished_at: string | null;
+    usage_total_usd: number | null;
+    run_time_seconds: number | null;
+    dataset_id: string | null;
+    max_items: number | null;
+    max_total_charge_usd: number | null;
+  };
+  terminal: boolean;
+  reconciliation_ready: boolean;
+  reconciled?: boolean;
+  note?: string;
+};
+
 type ApifySpendLedgerEntry = {
   id: number;
   campaign_id: number;
@@ -370,6 +391,9 @@ function DashboardWorkspace() {
   const [actorRunActionId, setActorRunActionId] = useState<number | null>(null);
   const [actorSpendLedger, setActorSpendLedger] = useState<ApifySpendLedgerEntry[]>([]);
   const [actorSpendLedgerLoading, setActorSpendLedgerLoading] = useState(false);
+  const [actorLiveRunStatuses, setActorLiveRunStatuses] = useState<Record<number, ApifyLiveRunStatus>>({});
+  const [actorRunRefreshingId, setActorRunRefreshingId] = useState<number | null>(null);
+  const [actorRunReconcilingId, setActorRunReconcilingId] = useState<number | null>(null);
   const [actorUsage, setActorUsage] = useState<ApifyAccountUsage | null>(null);
   const [actorUsageLoading, setActorUsageLoading] = useState(false);
   const [actorUsageMessage, setActorUsageMessage] = useState("");
@@ -598,6 +622,53 @@ function DashboardWorkspace() {
     }
   }
 
+  async function refreshActorRunStatus(request: ApifyRunRequest) {
+    const campaignId = activeId;
+    if (campaignId === null || !request.apify_run_id || user.role !== "owner") return;
+    setActorRunRefreshingId(request.id);
+    try {
+      const live = await api<ApifyLiveRunStatus>(
+        `/campaigns/${campaignId}/apify-run-requests/${request.id}/status`
+      );
+      setActorLiveRunStatuses((current) => ({ ...current, [request.id]: live }));
+      setActorRunRequestMessage(
+        live.terminal
+          ? live.reconciliation_ready
+            ? `Apify reports ${live.apify_run.status}. Its cost figures are ready for owner reconciliation.`
+            : "Apify reports completion, but its cost figures may still be settling."
+          : `Apify reports ${live.apify_run.status}.`
+      );
+    } catch (err) {
+      setActorRunRequestMessage(err instanceof Error ? err.message : "Could not refresh this Apify run.");
+    } finally {
+      setActorRunRefreshingId(null);
+    }
+  }
+
+  async function reconcileActorRun(request: ApifyRunRequest) {
+    const campaignId = activeId;
+    if (campaignId === null || !request.apify_run_id || user.role !== "owner") return;
+    setActorRunReconcilingId(request.id);
+    try {
+      const result = await api<ApifyLiveRunStatus>(
+        `/campaigns/${campaignId}/apify-run-requests/${request.id}/reconcile`,
+        { method: "POST" }
+      );
+      setActorRunRequests((current) => current.map((item) =>
+        item.id === request.id ? result.request : item
+      ));
+      setActorLiveRunStatuses((current) => ({ ...current, [request.id]: result }));
+      setActorRunRequestMessage(
+        `Actual Apify charge reconciled: ${(result.request.actual_cost_usd ?? 0).toFixed(4)}. The spend ledger has been updated.`
+      );
+      await Promise.all([loadActorPolicy(campaignId), loadActorSpendLedger(campaignId)]);
+    } catch (err) {
+      setActorRunRequestMessage(err instanceof Error ? err.message : "Could not reconcile Apify run billing.");
+    } finally {
+      setActorRunReconcilingId(null);
+    }
+  }
+
   const loadActorUsage = useCallback(async () => {
     setActorUsageLoading(true);
     setActorUsageMessage("");
@@ -691,6 +762,7 @@ function DashboardWorkspace() {
     setSelectedActorSchema(null);
     setActorSchemaMessage("");
     setActorConfigDraft("{}");
+    setActorLiveRunStatuses({});
   }, [activeId]);
 
   async function toggleActorShortlist(actor: ApifyActor) {
@@ -1969,6 +2041,28 @@ function DashboardWorkspace() {
                             {request.actual_cost_usd !== null && <span>Actual <strong>${request.actual_cost_usd.toFixed(2)}</strong></span>}
                             {request.budget_overrun && <Badge tone="red">Budget overrun</Badge>}
                           </div>
+                          {request.apify_run_id && (
+                            <div className="actor-live-run-tools">
+                              <button type="button" onClick={() => void refreshActorRunStatus(request)} disabled={actorRunRefreshingId === request.id || actorRunReconcilingId === request.id}>
+                                {actorRunRefreshingId === request.id ? <LoaderCircle size={12} className="spin" /> : <RefreshCw size={12} />}
+                                Refresh Apify status
+                              </button>
+                              {actorLiveRunStatuses[request.id] && (
+                                <span>
+                                  Apify: <strong>{actorLiveRunStatuses[request.id].apify_run.status}</strong>
+                                  {actorLiveRunStatuses[request.id].apify_run.usage_total_usd !== null
+                                    ? ` · ${actorLiveRunStatuses[request.id].apify_run.usage_total_usd.toFixed(4)} reported`
+                                    : " · cost not reported"}
+                                </span>
+                              )}
+                              {actorLiveRunStatuses[request.id]?.reconciliation_ready && user.role === "owner" && (
+                                <button type="button" className="reconcile" onClick={() => void reconcileActorRun(request)} disabled={actorRunReconcilingId === request.id}>
+                                  {actorRunReconcilingId === request.id ? <LoaderCircle size={12} className="spin" /> : <ShieldCheck size={12} />}
+                                  {actorRunReconcilingId === request.id ? "Reconciling…" : "Reconcile actual charge"}
+                                </button>
+                              )}
+                            </div>
+                          )}
                         </div>
                         <div className="actor-approval-actions">
                           {user.role === "owner" && request.status === "PENDING_APPROVAL" && (

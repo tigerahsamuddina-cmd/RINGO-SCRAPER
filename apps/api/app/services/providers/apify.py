@@ -317,6 +317,90 @@ class ApifyProvider:
         return {"total": total, "actors": actors, "sort_by": selected_sort, "free_only": free_only}
 
 
+    def actor_run_info(self, run_id: str) -> dict:
+        """Read one known Apify run using the configured owner token; never starts or modifies a run."""
+        normalized_id = str(run_id or "").strip()
+        if not re.fullmatch(r"[A-Za-z0-9_-]{5,120}", normalized_id):
+            raise ApifyProviderError(None, "Invalid Apify run ID format.")
+
+        token = (settings.apify_api_token or "").strip()
+        if not token:
+            raise ApifyProviderError(None, "Apify API token is not configured.")
+
+        endpoint = f"https://api.apify.com/v2/actor-runs/{quote(normalized_id, safe='')}"
+        try:
+            with httpx.Client(
+                timeout=settings.apify_timeout_seconds,
+                headers={
+                    "Authorization": f"Bearer {token}",
+                    "Accept": "application/json",
+                },
+                follow_redirects=False,
+            ) as client:
+                response = client.get(endpoint, params={"waitForFinish": 0})
+                if response.status_code >= 400:
+                    status = response.status_code
+                    messages = {
+                        401: "Apify rejected the configured API token.",
+                        403: "Apify denied access to this run.",
+                        404: "Apify could not find this run.",
+                        429: "Apify rate limit reached. Try again later.",
+                    }
+                    raise ApifyProviderError(
+                        status,
+                        messages.get(status, f"Apify run lookup failed (HTTP {status})."),
+                    )
+                payload = response.json()
+        except ApifyProviderError:
+            raise
+        except httpx.TimeoutException:
+            raise ApifyProviderError(None, "Apify run status lookup timed out.")
+        except httpx.RequestError:
+            raise ApifyProviderError(None, "Could not connect to Apify run status.")
+        except ValueError:
+            raise ApifyProviderError(None, "Apify returned an invalid run response.")
+
+        data = payload.get("data") if isinstance(payload, dict) else None
+        if not isinstance(data, dict) or str(data.get("id") or "") != normalized_id:
+            raise ApifyProviderError(None, "Apify returned an unexpected run response.")
+
+        allowed_statuses = {
+            "READY", "RUNNING", "SUCCEEDED", "FAILED",
+            "TIMING-OUT", "TIMED-OUT", "ABORTING", "ABORTED",
+        }
+        status = str(data.get("status") or "").upper()
+        if status not in allowed_statuses:
+            raise ApifyProviderError(None, "Apify returned an unsupported run status.")
+
+        def safe_number(value):
+            if value is None or isinstance(value, bool):
+                return None
+            try:
+                number = float(value)
+            except (TypeError, ValueError, OverflowError):
+                return None
+            if not math.isfinite(number) or number < 0:
+                return None
+            return number
+
+        stats = data.get("stats") if isinstance(data.get("stats"), dict) else {}
+        options = data.get("options") if isinstance(data.get("options"), dict) else {}
+        usage_total = safe_number(data.get("usageTotalUsd"))
+
+        return {
+            "run_id": normalized_id,
+            "actor_id": str(data.get("actId") or "")[:180] or None,
+            "status": status,
+            "status_message": str(data.get("statusMessage") or "")[:500] or None,
+            "started_at": str(data.get("startedAt") or "")[:40] or None,
+            "finished_at": str(data.get("finishedAt") or "")[:40] or None,
+            "usage_total_usd": usage_total,
+            "run_time_seconds": safe_number(stats.get("runTimeSecs")),
+            "dataset_id": str(data.get("defaultDatasetId") or "")[:100] or None,
+            "max_items": safe_number(options.get("maxItems")),
+            "max_total_charge_usd": safe_number(options.get("maxTotalChargeUsd")),
+        }
+
     def actor_input_schema(self, actor_id: str) -> dict | None:
         """Fetch the public default-build input schema without running the Actor."""
         normalized_id = str(actor_id or "").strip()

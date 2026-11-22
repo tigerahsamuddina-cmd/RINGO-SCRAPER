@@ -22,6 +22,7 @@ from app.schemas.entities import (
     DiscoveryRequest, JobRead, LeadRead,
 )
 from app.services.auth import get_current_user, require_owner
+from app.services.apify_accounting import ApifyAccountingError, settle_apify_run
 from app.services.decision_makers import merge_decision_makers
 from app.services.discovery import run_discovery_job
 from app.services.getprospect import GetProspectProvider
@@ -625,6 +626,132 @@ def cancel_campaign_apify_run_request(
     db.commit()
     db.refresh(request_record)
     return request_record
+
+
+def _get_tracked_apify_run_status(request_record: CampaignApifyRunRequest) -> dict:
+    if not request_record.apify_run_id:
+        raise HTTPException(409, "This approval has not been linked to an Apify run.")
+    try:
+        run_info = ApifyProvider().actor_run_info(request_record.apify_run_id)
+    except ApifyProviderError as exc:
+        status_code = 503 if exc.status_code is None or exc.status_code == 429 else (
+            401 if exc.status_code == 401 else
+            403 if exc.status_code == 403 else
+            404 if exc.status_code == 404 else 502
+        )
+        raise HTTPException(status_code=status_code, detail=str(exc)) from exc
+
+    if run_info["run_id"] != request_record.apify_run_id:
+        raise HTTPException(502, "Apify returned a different run ID.")
+    if run_info["actor_id"] != request_record.actor_id:
+        raise HTTPException(409, "The Apify run Actor ID does not match the approved campaign Actor.")
+    return run_info
+
+
+@router.get(
+    "/{campaign_id}/apify-run-requests/{request_id}/status",
+)
+def get_campaign_apify_run_status(
+    campaign_id: int,
+    request_id: int,
+    owner: User = Depends(require_owner),
+    db: Session = Depends(get_db),
+):
+    """Read the live status of a linked run. This does not change request or billing records."""
+    request_record = db.scalar(select(CampaignApifyRunRequest).where(
+        CampaignApifyRunRequest.id == request_id,
+        CampaignApifyRunRequest.campaign_id == campaign_id,
+    ))
+    if request_record is None:
+        raise HTTPException(404, "Actor run approval request not found.")
+    if request_record.status not in {"RUNNING", "SUCCEEDED", "FAILED"}:
+        raise HTTPException(409, "Only a linked running or settled Actor run can be refreshed.")
+
+    run_info = _get_tracked_apify_run_status(request_record)
+    terminal = run_info["status"] in {"SUCCEEDED", "FAILED", "TIMED-OUT", "ABORTED"}
+    return {
+        "request": ApifyRunRequestRead.model_validate(request_record),
+        "apify_run": run_info,
+        "terminal": terminal,
+        "reconciliation_ready": (
+            terminal
+            and run_info["finished_at"] is not None
+            and run_info["usage_total_usd"] is not None
+        ),
+        "note": (
+            "Read-only status refresh. Apify's first terminal response may contain preliminary cost figures."
+            if terminal else
+            "Run is not yet terminal. No billing ledger entries were changed."
+        ),
+    }
+
+
+@router.post(
+    "/{campaign_id}/apify-run-requests/{request_id}/reconcile",
+)
+def reconcile_campaign_apify_run(
+    campaign_id: int,
+    request_id: int,
+    owner: User = Depends(require_owner),
+    db: Session = Depends(get_db),
+):
+    """Reconcile verified Apify actual cost after terminal figures have stabilized."""
+    request_record = db.scalar(select(CampaignApifyRunRequest).where(
+        CampaignApifyRunRequest.id == request_id,
+        CampaignApifyRunRequest.campaign_id == campaign_id,
+    ).with_for_update())
+    if request_record is None:
+        raise HTTPException(404, "Actor run approval request not found.")
+    if request_record.status not in {"RUNNING", "SUCCEEDED", "FAILED"}:
+        raise HTTPException(409, "Only a linked running or settled Actor run can be reconciled.")
+
+    run_info = _get_tracked_apify_run_status(request_record)
+    terminal_statuses = {"SUCCEEDED", "FAILED", "TIMED-OUT", "ABORTED"}
+    if run_info["status"] not in terminal_statuses:
+        raise HTTPException(409, "Apify has not reported a terminal status yet.")
+    if not run_info["finished_at"]:
+        raise HTTPException(409, "Apify has not supplied a run completion timestamp.")
+    if run_info["usage_total_usd"] is None:
+        raise HTTPException(409, "Apify did not return a trusted total run cost. No spend was recorded.")
+
+    try:
+        finished_at = datetime.fromisoformat(
+            run_info["finished_at"].replace("Z", "+00:00")
+        )
+        if finished_at.tzinfo is None:
+            finished_at = finished_at.replace(tzinfo=timezone.utc)
+    except (TypeError, ValueError):
+        raise HTTPException(502, "Apify returned an invalid run completion timestamp.")
+
+    # Apify warns that the first terminal response can carry preliminary costs.
+    # Wait ten seconds after completion before writing actual charges to the ledger.
+    stable_after = finished_at.astimezone(timezone.utc) + timedelta(seconds=10)
+    if datetime.now(timezone.utc) < stable_after:
+        raise HTTPException(
+            status_code=409,
+            detail="Apify's completed-run figures may still be preliminary. Refresh again after the ten-second stabilization window.",
+        )
+
+    final_status = "SUCCEEDED" if run_info["status"] == "SUCCEEDED" else "FAILED"
+    try:
+        settled = settle_apify_run(
+            db,
+            request_record.id,
+            request_record.apify_run_id,
+            actual_cost_usd=run_info["usage_total_usd"],
+            final_status=final_status,
+            actor_email=owner.email,
+            finished_at=finished_at.astimezone(timezone.utc),
+        )
+    except ApifyAccountingError as exc:
+        raise HTTPException(409, str(exc)) from exc
+
+    return {
+        "request": ApifyRunRequestRead.model_validate(settled),
+        "apify_run": run_info,
+        "reconciled": True,
+        "note": "Apify-reported actual cost was recorded through the idempotent spend ledger.",
+    }
 
 def _actor_config_errors(value: dict, schema: dict) -> list[str]:
     errors: list[str] = []

@@ -761,3 +761,240 @@ def test_policy_cannot_remove_pricing_or_actor_permission_while_approval_is_stag
             },
         )
         assert blocked.status_code == 409
+
+
+
+def _start_test_apify_run(client, campaign_id, monkeypatch, idempotency_key):
+    from app.db.session import SessionLocal
+    from app.models import CampaignApifyExecutionPolicy
+    from app.services.apify_accounting import mark_apify_run_started
+
+    actor_id = _prepare_apify_approval(
+        client,
+        monkeypatch,
+        campaign_id,
+        pricing_model="PAY_PER_EVENT",
+        max_cost_usd=1.5,
+        campaign_budget_usd=3,
+    )
+    created = _create_apify_run_request(
+        client, campaign_id, actor_id, idempotency_key
+    )
+    assert created.status_code == 201
+    request_id = created.json()["id"]
+
+    approved = client.post(
+        f"/api/campaigns/{campaign_id}/apify-run-requests/{request_id}/approve",
+        json={},
+    )
+    assert approved.status_code == 200
+
+    with SessionLocal() as db:
+        policy = db.query(CampaignApifyExecutionPolicy).filter_by(
+            campaign_id=campaign_id
+        ).one()
+        # Test-only simulation of an already released, explicitly enabled execution worker.
+        policy.execution_enabled = True
+        db.commit()
+        started = mark_apify_run_started(db, request_id, "run-abc123")
+        assert started.status == "RUNNING"
+
+    return actor_id, request_id
+
+
+def test_apify_run_status_refresh_is_read_only_and_owner_only(monkeypatch):
+    from app.services.providers.apify import ApifyProvider
+    from app.services.auth import get_current_user
+    from app.db.session import SessionLocal
+    from app.models import CampaignApifyExecutionPolicy, CampaignApifySpendLedger
+    from types import SimpleNamespace
+    from datetime import datetime, timezone
+
+    run_info = {
+        "run_id": "run-abc123",
+        "actor_id": ACTOR_PAYLOAD["actor_id"],
+        "status": "RUNNING",
+        "status_message": "Still processing.",
+        "started_at": datetime.now(timezone.utc).isoformat(),
+        "finished_at": None,
+        "usage_total_usd": 0.75,
+        "run_time_seconds": 30,
+        "dataset_id": "dataset-123",
+        "max_items": 100,
+        "max_total_charge_usd": 1.5,
+    }
+
+    monkeypatch.setattr(ApifyProvider, "actor_run_info", lambda self, run_id: run_info)
+
+    with TestClient(app) as client:
+        campaign_id = _create_campaign(client)
+        _, request_id = _start_test_apify_run(
+            client, campaign_id, monkeypatch, "run-status-readonly-key-01"
+        )
+
+        refreshed = client.get(
+            f"/api/campaigns/{campaign_id}/apify-run-requests/{request_id}/status"
+        )
+        assert refreshed.status_code == 200
+        assert refreshed.json()["apify_run"]["status"] == "RUNNING"
+        assert refreshed.json()["terminal"] is False
+        assert refreshed.json()["reconciliation_ready"] is False
+
+        with SessionLocal() as db:
+            policy = db.query(CampaignApifyExecutionPolicy).filter_by(
+                campaign_id=campaign_id
+            ).one()
+            assert policy.spent_to_date_usd == 0
+            assert policy.reserved_spend_usd == 1.5
+            assert policy.reserved_run_count == 1
+            ledger = db.query(CampaignApifySpendLedger).filter_by(
+                campaign_id=campaign_id
+            ).all()
+            assert [entry.entry_type for entry in ledger] == ["RESERVE"]
+
+        app.dependency_overrides[get_current_user] = lambda: SimpleNamespace(
+            id=10002, email="admin@example.test", role="admin", is_active=True
+        )
+        forbidden = client.get(
+            f"/api/campaigns/{campaign_id}/apify-run-requests/{request_id}/status"
+        )
+        assert forbidden.status_code == 403
+        app.dependency_overrides.pop(get_current_user, None)
+
+
+def test_apify_run_reconciliation_waits_for_stable_cost_then_records_once(monkeypatch):
+    from app.services.providers.apify import ApifyProvider
+    from app.db.session import SessionLocal
+    from app.models import CampaignApifyExecutionPolicy, CampaignApifySpendLedger
+    from datetime import datetime, timedelta, timezone
+
+    finished_at = (datetime.now(timezone.utc) - timedelta(seconds=20)).isoformat()
+    run_info = {
+        "run_id": "run-abc123",
+        "actor_id": ACTOR_PAYLOAD["actor_id"],
+        "status": "SUCCEEDED",
+        "status_message": "Finished.",
+        "started_at": (datetime.now(timezone.utc) - timedelta(minutes=2)).isoformat(),
+        "finished_at": finished_at,
+        "usage_total_usd": 1.25,
+        "run_time_seconds": 60,
+        "dataset_id": "dataset-123",
+        "max_items": 100,
+        "max_total_charge_usd": 1.5,
+    }
+    monkeypatch.setattr(ApifyProvider, "actor_run_info", lambda self, run_id: run_info)
+
+    with TestClient(app) as client:
+        campaign_id = _create_campaign(client)
+        _, request_id = _start_test_apify_run(
+            client, campaign_id, monkeypatch, "run-reconcile-stable-key-01"
+        )
+
+        reconciled = client.post(
+            f"/api/campaigns/{campaign_id}/apify-run-requests/{request_id}/reconcile"
+        )
+        assert reconciled.status_code == 200
+        assert reconciled.json()["reconciled"] is True
+        assert reconciled.json()["request"]["status"] == "SUCCEEDED"
+        assert reconciled.json()["request"]["actual_cost_usd"] == 1.25
+
+        # Repeated reconciliation sees the existing idempotent charge and adds no rows.
+        second = client.post(
+            f"/api/campaigns/{campaign_id}/apify-run-requests/{request_id}/reconcile"
+        )
+        assert second.status_code == 200
+        assert second.json()["request"]["status"] == "SUCCEEDED"
+
+        with SessionLocal() as db:
+            policy = db.query(CampaignApifyExecutionPolicy).filter_by(
+                campaign_id=campaign_id
+            ).one()
+            assert policy.spent_to_date_usd == 1.25
+            assert policy.reserved_spend_usd == 0
+            assert policy.reserved_run_count == 0
+
+            ledger = db.query(CampaignApifySpendLedger).filter_by(
+                run_request_id=request_id
+            ).all()
+            assert sorted(entry.entry_type for entry in ledger) == [
+                "ACTUAL_CHARGE",
+                "RELEASE",
+                "RESERVE",
+            ]
+            assert len(ledger) == 3
+
+
+def test_apify_run_reconciliation_does_not_settle_preliminary_or_missing_usage(monkeypatch):
+    from app.services.providers.apify import ApifyProvider
+    from datetime import datetime, timedelta, timezone
+
+    with TestClient(app) as client:
+        campaign_id = _create_campaign(client)
+        _, request_id = _start_test_apify_run(
+            client, campaign_id, monkeypatch, "run-reconcile-prelim-key-01"
+        )
+
+        preliminary = {
+            "run_id": "run-abc123",
+            "actor_id": ACTOR_PAYLOAD["actor_id"],
+            "status": "SUCCEEDED",
+            "status_message": "Just finished.",
+            "started_at": None,
+            "finished_at": datetime.now(timezone.utc).isoformat(),
+            "usage_total_usd": 1.25,
+            "run_time_seconds": 60,
+            "dataset_id": "dataset-123",
+            "max_items": 100,
+            "max_total_charge_usd": 1.5,
+        }
+        monkeypatch.setattr(ApifyProvider, "actor_run_info", lambda self, run_id: preliminary)
+        too_early = client.post(
+            f"/api/campaigns/{campaign_id}/apify-run-requests/{request_id}/reconcile"
+        )
+        assert too_early.status_code == 409
+        assert "preliminary" in too_early.json()["detail"].lower()
+
+        missing_cost = {**preliminary, "finished_at": (
+            datetime.now(timezone.utc) - timedelta(seconds=30)
+        ).isoformat(), "usage_total_usd": None}
+        monkeypatch.setattr(ApifyProvider, "actor_run_info", lambda self, run_id: missing_cost)
+        no_cost = client.post(
+            f"/api/campaigns/{campaign_id}/apify-run-requests/{request_id}/reconcile"
+        )
+        assert no_cost.status_code == 409
+        assert "trusted total run cost" in no_cost.json()["detail"].lower()
+
+        pending = client.get(
+            f"/api/campaigns/{campaign_id}/apify-run-requests"
+        ).json()[0]
+        assert pending["status"] == "RUNNING"
+        assert pending["actual_cost_usd"] is None
+
+
+def test_apify_run_status_rejects_actor_id_mismatch(monkeypatch):
+    from app.services.providers.apify import ApifyProvider
+
+    with TestClient(app) as client:
+        campaign_id = _create_campaign(client)
+        _, request_id = _start_test_apify_run(
+            client, campaign_id, monkeypatch, "run-actor-mismatch-key-01"
+        )
+        mismatch = {
+            "run_id": "run-abc123",
+            "actor_id": "another~actor",
+            "status": "RUNNING",
+            "status_message": None,
+            "started_at": None,
+            "finished_at": None,
+            "usage_total_usd": 0.1,
+            "run_time_seconds": None,
+            "dataset_id": None,
+            "max_items": None,
+            "max_total_charge_usd": None,
+        }
+        monkeypatch.setattr(ApifyProvider, "actor_run_info", lambda self, run_id: mismatch)
+        response = client.get(
+            f"/api/campaigns/{campaign_id}/apify-run-requests/{request_id}/status"
+        )
+        assert response.status_code == 409
+        assert "Actor ID does not match" in response.json()["detail"]

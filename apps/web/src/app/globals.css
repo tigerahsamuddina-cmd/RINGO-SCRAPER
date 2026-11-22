@@ -1195,3 +1195,12 @@ button:focus-visible, a:focus-visible, input:focus-visible, select:focus-visible
   .actor-ledger-row { grid-template-columns: 1fr auto; }
   .actor-ledger-row > small { grid-column: 1 / -1; text-align: left; }
 }
+
+
+/* Read-only linked Actor run status and owner reconciliation controls */
+.actor-live-run-tools { display: flex; align-items: center; flex-wrap: wrap; gap: 7px; margin-top: 3px; }
+.actor-live-run-tools button { min-height: 28px; display: inline-flex; align-items: center; gap: 5px; padding: 0 8px; border: 1px solid var(--line); border-radius: 7px; color: var(--ink); background: #fff; font: inherit; font-size: 9px; font-weight: 700; cursor: pointer; }
+.actor-live-run-tools button.reconcile { color: #17694e; border-color: #b8dfcf; background: #effaf5; }
+.actor-live-run-tools button:disabled { opacity: .5; cursor: wait; }
+.actor-live-run-tools > span { color: var(--muted); font-size: 9px; }
+.actor-live-run-tools > span strong { color: var(--ink); }
