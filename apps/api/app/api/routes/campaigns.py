@@ -262,7 +262,7 @@ def refresh_campaign_apify_actor_schema(
     return {
         "actor_id": actor_id,
         "schema_available": schema is not None,
-        "schema": schema,
+        "input_schema": schema,
         "fetched_at": fetched_at,
         "message": (
             "Input schema loaded. Secret fields are identified and cannot be saved in RINGO."

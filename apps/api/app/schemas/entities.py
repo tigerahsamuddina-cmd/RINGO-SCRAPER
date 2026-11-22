@@ -259,6 +259,6 @@ class ApifyActorInputConfigRead(BaseModel):
 class ApifyActorInputSchemaRead(BaseModel):
     actor_id: str
     schema_available: bool
-    schema: dict[str, Any] | None = None
+    input_schema: dict[str, Any] | None = None
     fetched_at: str
     message: str

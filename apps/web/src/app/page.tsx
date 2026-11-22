@@ -155,7 +155,7 @@ type ApifyInputSchema = {
 type ApifyInputSchemaResponse = {
   actor_id: string;
   schema_available: boolean;
-  schema: ApifyInputSchema | null;
+  input_schema: ApifyInputSchema | null;
   fetched_at: string;
   message: string;
 };
@@ -489,10 +489,10 @@ function DashboardWorkspace() {
       const result = await api<ApifyInputSchemaResponse>(
         `/campaigns/${campaignId}/apify-actors/${encodeURIComponent(actor.actor_id)}/input-schema`
       );
-      setSelectedActorSchema(result.schema);
+      setSelectedActorSchema(result.input_schema);
       setActorSchemaMessage(result.message);
       const safeDefaults = Object.fromEntries(
-        Object.entries(result.schema?.properties || {})
+        Object.entries(result.input_schema?.properties || {})
           .filter(([, field]) => !field.isSecret && field.default !== undefined)
           .map(([key, field]) => [key, field.default])
       );

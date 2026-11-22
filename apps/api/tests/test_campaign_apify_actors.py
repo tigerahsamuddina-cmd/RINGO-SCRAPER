@@ -117,7 +117,7 @@ def test_campaign_actor_input_schema_and_non_secret_config_are_persisted(monkeyp
         )
         assert fetched.status_code == 200
         assert fetched.json()["schema_available"] is True
-        assert fetched.json()["schema"]["title"] == "Business directory input"
+        assert fetched.json()["input_schema"]["title"] == "Business directory input"
 
         valid_config = {"searchTerms": ["HVAC", "plumbing"], "maxItems": 25}
         configured = client.put(
