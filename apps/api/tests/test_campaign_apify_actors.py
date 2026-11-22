@@ -948,6 +948,13 @@ def test_apify_run_reconciliation_does_not_settle_preliminary_or_missing_usage(m
             "max_total_charge_usd": 1.5,
         }
         monkeypatch.setattr(ApifyProvider, "actor_run_info", lambda self, run_id: preliminary)
+        live_status = client.get(
+            f"/api/campaigns/{campaign_id}/apify-run-requests/{request_id}/status"
+        )
+        assert live_status.status_code == 200
+        assert live_status.json()["terminal"] is True
+        assert live_status.json()["reconciliation_ready"] is False
+
         too_early = client.post(
             f"/api/campaigns/{campaign_id}/apify-run-requests/{request_id}/reconcile"
         )

@@ -628,6 +628,26 @@ def cancel_campaign_apify_run_request(
     return request_record
 
 
+def _parse_apify_finished_at(value: str | None) -> datetime | None:
+    if not value:
+        return None
+    try:
+        parsed = datetime.fromisoformat(value.replace("Z", "+00:00"))
+    except (TypeError, ValueError):
+        return None
+    if parsed.tzinfo is None:
+        parsed = parsed.replace(tzinfo=timezone.utc)
+    return parsed.astimezone(timezone.utc)
+
+
+def _apify_run_cost_is_stable(finished_at: str | None) -> bool:
+    parsed = _parse_apify_finished_at(finished_at)
+    return bool(
+        parsed is not None
+        and datetime.now(timezone.utc) >= parsed + timedelta(seconds=10)
+    )
+
+
 def _get_tracked_apify_run_status(request_record: CampaignApifyRunRequest) -> dict:
     if not request_record.apify_run_id:
         raise HTTPException(409, "This approval has not been linked to an Apify run.")
@@ -675,8 +695,8 @@ def get_campaign_apify_run_status(
         "terminal": terminal,
         "reconciliation_ready": (
             terminal
-            and run_info["finished_at"] is not None
             and run_info["usage_total_usd"] is not None
+            and _apify_run_cost_is_stable(run_info["finished_at"])
         ),
         "note": (
             "Read-only status refresh. Apify's first terminal response may contain preliminary cost figures."
@@ -714,19 +734,13 @@ def reconcile_campaign_apify_run(
     if run_info["usage_total_usd"] is None:
         raise HTTPException(409, "Apify did not return a trusted total run cost. No spend was recorded.")
 
-    try:
-        finished_at = datetime.fromisoformat(
-            run_info["finished_at"].replace("Z", "+00:00")
-        )
-        if finished_at.tzinfo is None:
-            finished_at = finished_at.replace(tzinfo=timezone.utc)
-    except (TypeError, ValueError):
+    finished_at = _parse_apify_finished_at(run_info["finished_at"])
+    if finished_at is None:
         raise HTTPException(502, "Apify returned an invalid run completion timestamp.")
 
     # Apify warns that the first terminal response can carry preliminary costs.
     # Wait ten seconds after completion before writing actual charges to the ledger.
-    stable_after = finished_at.astimezone(timezone.utc) + timedelta(seconds=10)
-    if datetime.now(timezone.utc) < stable_after:
+    if not _apify_run_cost_is_stable(run_info["finished_at"]):
         raise HTTPException(
             status_code=409,
             detail="Apify's completed-run figures may still be preliminary. Refresh again after the ten-second stabilization window.",
