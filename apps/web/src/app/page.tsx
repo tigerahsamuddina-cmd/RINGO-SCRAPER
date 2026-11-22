@@ -1706,7 +1706,7 @@ function DashboardWorkspace() {
                             </label>
                           ))}
                         </div>
-                        <small>Per-run cost cannot exceed the campaign's total spend cap. Recorded spend is read-only and will be updated by the execution ledger once Actor runs are enabled. Flat monthly subscriptions remain blocked.</small>
+                        <small>Per-run cost cannot exceed the total campaign spend cap. Recorded spend is read-only and will be updated by the execution ledger once Actor runs are enabled. Flat monthly subscriptions remain blocked.</small>
                       </div>
                     )}
                     <div className="actor-policy-actors">
