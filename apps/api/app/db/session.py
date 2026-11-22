@@ -12,6 +12,13 @@ class Base(DeclarativeBase):
 
 def _make_engine():
     url = settings.database_url
+
+    # Railway may provide postgres:// or postgresql://.
+    # Explicitly select Psycopg 3 for SQLAlchemy.
+    if url.startswith("postgres://"):
+        url = "postgresql+psycopg://" + url[len("postgres://"):]
+    elif url.startswith("postgresql://"):
+        url = "postgresql+psycopg://" + url[len("postgresql://"):]
     if url.startswith("sqlite:"):
         if url.startswith("sqlite:///./"):
             relative_path = url.replace("sqlite:///./", "", 1)
