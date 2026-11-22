@@ -1,7 +1,8 @@
 from __future__ import annotations
 
-import httpx
 from urllib.parse import urlsplit
+
+import httpx
 
 from app.core.config import settings
 
@@ -84,7 +85,7 @@ class ApifyProvider:
             "limit": bounded,
             "offset": 0,
             "sortBy": selected_sort,
-            "responseFormat": "agent",
+            "responseFormat": "full",
             # Keep Apify's default safety filtering; never request unrunnable Actors.
             "includeUnrunnableActors": "false",
         }
