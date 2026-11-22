@@ -11,13 +11,14 @@ from sqlalchemy.orm import Session
 
 from app.core.config import settings
 from app.db.session import get_db, SessionLocal
-from app.models import Campaign, CampaignApifyActor, DiscoveryJob, Lead, User, WebsiteEnrichmentCache
+from app.models import Campaign, CampaignApifyActor, CampaignApifyExecutionPolicy, DiscoveryJob, Lead, User, WebsiteEnrichmentCache
 from app.schemas.entities import (
     ApifyActorInputConfigRead, ApifyActorInputConfigUpdate, ApifyActorInputSchemaRead,
-    ApifyActorSelectionCreate, ApifyActorSelectionRead, CampaignCreate, CampaignRead,
+    ApifyActorSelectionCreate, ApifyActorSelectionRead, ApifyExecutionPolicyRead,
+    ApifyExecutionPolicyUpdate, CampaignCreate, CampaignRead,
     DiscoveryRequest, JobRead, LeadRead,
 )
-from app.services.auth import get_current_user
+from app.services.auth import get_current_user, require_owner
 from app.services.decision_makers import merge_decision_makers
 from app.services.discovery import run_discovery_job
 from app.services.getprospect import GetProspectProvider
@@ -153,6 +154,79 @@ def remove_campaign_apify_actor(
     db.commit()
     return Response(status_code=204)
 
+
+
+@router.get(
+    "/{campaign_id}/apify-execution-policy",
+    response_model=ApifyExecutionPolicyRead,
+)
+def get_campaign_apify_execution_policy(
+    campaign_id: int,
+    db: Session = Depends(get_db),
+):
+    """Return staged Actor guardrails. Missing policies use safe defaults without writing."""
+    if db.get(Campaign, campaign_id) is None:
+        raise HTTPException(404, "Campaign not found")
+
+    policy = db.scalar(select(CampaignApifyExecutionPolicy).where(
+        CampaignApifyExecutionPolicy.campaign_id == campaign_id
+    ))
+    if policy is not None:
+        return policy
+    return ApifyExecutionPolicyRead(campaign_id=campaign_id)
+
+
+@router.put(
+    "/{campaign_id}/apify-execution-policy",
+    response_model=ApifyExecutionPolicyRead,
+)
+def update_campaign_apify_execution_policy(
+    campaign_id: int,
+    payload: ApifyExecutionPolicyUpdate,
+    owner: User = Depends(require_owner),
+    db: Session = Depends(get_db),
+):
+    """Save owner-controlled spend/resource limits. This endpoint cannot enable or run Actors."""
+    if db.get(Campaign, campaign_id) is None:
+        raise HTTPException(404, "Campaign not found")
+
+    shortlisted_ids = set(db.scalars(
+        select(CampaignApifyActor.actor_id).where(
+            CampaignApifyActor.campaign_id == campaign_id
+        )
+    ).all())
+    requested_ids = set(payload.allowed_actor_ids)
+    unknown_ids = sorted(requested_ids - shortlisted_ids)
+    if unknown_ids:
+        raise HTTPException(
+            status_code=422,
+            detail={
+                "message": "Only Actors already shortlisted for this campaign can be allowlisted.",
+                "unknown_actor_ids": unknown_ids[:20],
+            },
+        )
+
+    policy = db.scalar(select(CampaignApifyExecutionPolicy).where(
+        CampaignApifyExecutionPolicy.campaign_id == campaign_id
+    ))
+    values = payload.model_dump()
+    if policy is None:
+        policy = CampaignApifyExecutionPolicy(
+            campaign_id=campaign_id,
+            updated_by_email=owner.email,
+            execution_enabled=False,
+            **values,
+        )
+        db.add(policy)
+    else:
+        for key, value in values.items():
+            setattr(policy, key, value)
+        policy.updated_by_email = owner.email
+        policy.execution_enabled = False
+
+    db.commit()
+    db.refresh(policy)
+    return policy
 
 def _actor_config_errors(value: dict, schema: dict) -> list[str]:
     errors: list[str] = []

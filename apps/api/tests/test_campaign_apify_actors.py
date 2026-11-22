@@ -167,3 +167,102 @@ def test_campaign_actor_config_requires_schema_before_saving():
             json={"input_config": {"searchTerms": ["HVAC"]}},
         )
         assert response.status_code == 409
+
+
+
+def test_apify_execution_policy_defaults_are_disabled_and_zero_spend():
+    with TestClient(app) as client:
+        campaign_id = _create_campaign(client)
+        result = client.get(f"/api/campaigns/{campaign_id}/apify-execution-policy")
+        assert result.status_code == 200
+        policy = result.json()
+        assert policy["free_only"] is True
+        assert policy["max_cost_usd"] == 0
+        assert policy["allowed_actor_ids"] == []
+        assert policy["allowed_pricing_models"] == ["FREE"]
+        assert policy["execution_enabled"] is False
+        assert policy["requires_explicit_approval"] is True
+
+
+def test_apify_execution_policy_is_owner_managed_and_allowlist_is_campaign_scoped():
+    from types import SimpleNamespace
+    from app.services.auth import get_current_user
+
+    with TestClient(app) as client:
+        campaign_id = _create_campaign(client)
+        saved = client.post(
+            f"/api/campaigns/{campaign_id}/apify-actors",
+            json=ACTOR_PAYLOAD,
+        )
+        assert saved.status_code == 201
+
+        payload = {
+            "free_only": True,
+            "max_cost_usd": 0,
+            "max_concurrent_runs": 1,
+            "max_runtime_seconds": 600,
+            "max_memory_mb": 2048,
+            "max_result_items": 500,
+            "allowed_actor_ids": [ACTOR_PAYLOAD["actor_id"]],
+            "allowed_pricing_models": ["FREE"],
+        }
+        updated = client.put(
+            f"/api/campaigns/{campaign_id}/apify-execution-policy",
+            json=payload,
+        )
+        assert updated.status_code == 200
+        assert updated.json()["allowed_actor_ids"] == [ACTOR_PAYLOAD["actor_id"]]
+        assert updated.json()["execution_enabled"] is False
+        assert updated.json()["updated_by_email"] == "test-owner@example.test"
+
+        not_shortlisted = {**payload, "allowed_actor_ids": ["someone~else"]}
+        rejected = client.put(
+            f"/api/campaigns/{campaign_id}/apify-execution-policy",
+            json=not_shortlisted,
+        )
+        assert rejected.status_code == 422
+
+        app.dependency_overrides[get_current_user] = lambda: SimpleNamespace(
+            id=10001, email="admin@example.test", role="admin", is_active=True
+        )
+        forbidden = client.put(
+            f"/api/campaigns/{campaign_id}/apify-execution-policy",
+            json=payload,
+        )
+        assert forbidden.status_code == 403
+        app.dependency_overrides.pop(get_current_user, None)
+
+
+def test_apify_execution_policy_rejects_unbounded_paid_pricing_and_invalid_memory():
+    with TestClient(app) as client:
+        campaign_id = _create_campaign(client)
+        base = {
+            "free_only": False,
+            "max_cost_usd": 0,
+            "max_concurrent_runs": 1,
+            "max_runtime_seconds": 300,
+            "max_memory_mb": 1024,
+            "max_result_items": 1000,
+            "allowed_actor_ids": [],
+            "allowed_pricing_models": ["PAY_PER_EVENT"],
+        }
+        no_spend_ceiling = client.put(
+            f"/api/campaigns/{campaign_id}/apify-execution-policy",
+            json=base,
+        )
+        assert no_spend_ceiling.status_code == 422
+
+        invalid_memory = client.put(
+            f"/api/campaigns/{campaign_id}/apify-execution-policy",
+            json={**base, "max_cost_usd": 1.5, "max_memory_mb": 1000},
+        )
+        assert invalid_memory.status_code == 422
+
+        paid_capped = client.put(
+            f"/api/campaigns/{campaign_id}/apify-execution-policy",
+            json={**base, "max_cost_usd": 1.5},
+        )
+        assert paid_capped.status_code == 200
+        assert paid_capped.json()["free_only"] is False
+        assert paid_capped.json()["max_cost_usd"] == 1.5
+        assert paid_capped.json()["execution_enabled"] is False

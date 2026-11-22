@@ -259,3 +259,39 @@ class CampaignApifyActor(Base):
     updated_at: Mapped[datetime] = mapped_column(
         DateTime(timezone=True), default=utcnow, onupdate=utcnow, nullable=False
     )
+
+
+class CampaignApifyExecutionPolicy(Base):
+    """Owner-managed cost and resource policy. This record never starts an Actor."""
+
+    __tablename__ = "campaign_apify_execution_policies"
+    __table_args__ = (
+        UniqueConstraint("campaign_id", name="uq_campaign_apify_execution_policy"),
+        Index("ix_campaign_apify_execution_policy_campaign", "campaign_id"),
+    )
+
+    id: Mapped[int] = mapped_column(Integer, primary_key=True)
+    campaign_id: Mapped[int] = mapped_column(
+        ForeignKey("campaigns.id", ondelete="CASCADE"), nullable=False
+    )
+    free_only: Mapped[bool] = mapped_column(Boolean, default=True, server_default=text("1"), nullable=False)
+    max_cost_usd: Mapped[float] = mapped_column(Float, default=0.0, server_default=text("0"), nullable=False)
+    max_concurrent_runs: Mapped[int] = mapped_column(Integer, default=1, server_default=text("1"), nullable=False)
+    max_runtime_seconds: Mapped[int] = mapped_column(Integer, default=300, server_default=text("300"), nullable=False)
+    max_memory_mb: Mapped[int] = mapped_column(Integer, default=1024, server_default=text("1024"), nullable=False)
+    max_result_items: Mapped[int] = mapped_column(Integer, default=1000, server_default=text("1000"), nullable=False)
+    allowed_actor_ids: Mapped[list] = mapped_column(
+        JSON, default=list, server_default=text("'[]'"), nullable=False
+    )
+    allowed_pricing_models: Mapped[list] = mapped_column(
+        JSON, default=lambda: ["FREE"], server_default=text("'[\"FREE\"]'"), nullable=False
+    )
+    # This latch is deliberately not editable through the policy API.
+    execution_enabled: Mapped[bool] = mapped_column(Boolean, default=False, server_default=text("0"), nullable=False)
+    updated_by_email: Mapped[str | None] = mapped_column(String(320), nullable=True)
+    created_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), default=utcnow, nullable=False
+    )
+    updated_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), default=utcnow, onupdate=utcnow, nullable=False
+    )

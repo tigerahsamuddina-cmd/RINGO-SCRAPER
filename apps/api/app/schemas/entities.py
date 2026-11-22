@@ -3,7 +3,7 @@ from __future__ import annotations
 from datetime import datetime
 from typing import Any
 from urllib.parse import urlsplit
-from pydantic import BaseModel, ConfigDict, Field, field_validator
+from pydantic import BaseModel, ConfigDict, Field, field_validator, model_validator
 from app.core.config import settings
 
 
@@ -264,3 +264,95 @@ class ApifyActorInputSchemaRead(BaseModel):
     input_schema: dict[str, Any] | None = None
     fetched_at: str
     message: str
+
+
+
+APIFY_PRICING_MODELS = (
+    "FREE",
+    "PRICE_PER_DATASET_ITEM",
+    "PAY_PER_EVENT",
+    "FLAT_PRICE_PER_MONTH",
+)
+
+
+class ApifyExecutionPolicyUpdate(BaseModel):
+    """Staged safety controls. Updating this policy never starts an Actor."""
+
+    free_only: bool = True
+    max_cost_usd: float = Field(default=0.0, ge=0.0, le=250.0)
+    max_concurrent_runs: int = Field(default=1, ge=1, le=3)
+    max_runtime_seconds: int = Field(default=300, ge=60, le=3600)
+    max_memory_mb: int = Field(default=1024, ge=128, le=32768)
+    max_result_items: int = Field(default=1000, ge=1, le=10000)
+    allowed_actor_ids: list[str] = Field(default_factory=list, max_length=100)
+    allowed_pricing_models: list[str] = Field(default_factory=lambda: ["FREE"], min_length=1, max_length=4)
+
+    @field_validator("max_memory_mb")
+    @classmethod
+    def validate_memory_size(cls, value: int) -> int:
+        if value & (value - 1):
+            raise ValueError("Memory must be a power of two (128 MB or higher)")
+        return value
+
+    @field_validator("allowed_actor_ids", mode="before")
+    @classmethod
+    def normalize_allowed_actor_ids(cls, values):
+        result = []
+        seen = set()
+        for raw in values or []:
+            value = str(raw).strip()
+            if not value or len(value) > 180:
+                raise ValueError("Actor IDs must be non-empty and 180 characters or fewer")
+            if value not in seen:
+                result.append(value)
+                seen.add(value)
+        return result
+
+    @field_validator("allowed_pricing_models", mode="before")
+    @classmethod
+    def normalize_allowed_pricing_models(cls, values):
+        result = []
+        seen = set()
+        for raw in values or []:
+            value = str(raw).strip().upper()
+            if value not in APIFY_PRICING_MODELS:
+                raise ValueError("Unsupported Apify pricing model")
+            if value not in seen:
+                result.append(value)
+                seen.add(value)
+        if not result:
+            raise ValueError("At least one pricing model must be explicitly allowed")
+        return result
+
+    @model_validator(mode="after")
+    def enforce_spend_policy(self):
+        paid_models = set(self.allowed_pricing_models) - {"FREE"}
+        if self.free_only:
+            if paid_models:
+                raise ValueError("Free-only mode can allow only FREE Actors")
+            if self.max_cost_usd != 0:
+                raise ValueError("Free-only mode must keep the per-run cost ceiling at $0")
+        else:
+            if not paid_models:
+                raise ValueError("Paid mode must explicitly allow at least one paid pricing model")
+            if self.max_cost_usd <= 0:
+                raise ValueError("Paid pricing models require a positive per-run USD ceiling")
+        return self
+
+
+class ApifyExecutionPolicyRead(BaseModel):
+    model_config = ConfigDict(from_attributes=True)
+
+    campaign_id: int
+    free_only: bool = True
+    max_cost_usd: float = 0.0
+    max_concurrent_runs: int = 1
+    max_runtime_seconds: int = 300
+    max_memory_mb: int = 1024
+    max_result_items: int = 1000
+    allowed_actor_ids: list[str] = Field(default_factory=list)
+    allowed_pricing_models: list[str] = Field(default_factory=lambda: ["FREE"])
+    execution_enabled: bool = False
+    requires_explicit_approval: bool = True
+    updated_by_email: str | None = None
+    updated_at: datetime | None = None
