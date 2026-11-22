@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 from datetime import datetime
+from typing import Any
 from urllib.parse import urlsplit
 from pydantic import BaseModel, ConfigDict, Field, field_validator
 from app.core.config import settings
@@ -241,3 +242,23 @@ class ApifyActorSelectionRead(ApifyActorSelectionCreate):
     selected_by_email: str | None
     created_at: datetime
     updated_at: datetime
+
+
+class ApifyActorInputConfigUpdate(BaseModel):
+    """Non-secret JSON input values saved for a campaign Actor."""
+
+    input_config: dict[str, Any] = Field(default_factory=dict)
+
+
+class ApifyActorInputConfigRead(BaseModel):
+    actor_id: str
+    input_config: dict[str, Any]
+    updated_at: datetime
+
+
+class ApifyActorInputSchemaRead(BaseModel):
+    actor_id: str
+    schema_available: bool
+    schema: dict[str, Any] | None = None
+    fetched_at: str
+    message: str

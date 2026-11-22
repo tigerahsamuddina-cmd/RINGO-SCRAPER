@@ -1060,3 +1060,50 @@ button:focus-visible, a:focus-visible, input:focus-visible, select:focus-visible
 .actor-campaign-picker option { color: #182742; background: #fff; }
 .actor-store-card-actions button:disabled { opacity: .45; cursor: not-allowed; }
 @media (max-width: 720px) { .actor-campaign-picker { width: 100%; min-width: 0; } }
+
+
+/* Campaign-specific Apify input preparation */
+.actor-saved-section, .actor-input-inspector { padding: 18px; border: 1px solid var(--line); border-radius: 15px; background: #fff; }
+.actor-saved-heading, .actor-input-inspector-heading { display: flex; justify-content: space-between; align-items: center; gap: 14px; }
+.actor-saved-heading > div, .actor-input-inspector-heading > div { display: flex; flex-direction: column; gap: 4px; }
+.actor-saved-heading strong, .actor-input-inspector-heading h3 { margin: 0; color: var(--ink); font-size: 15px; }
+.actor-saved-heading span { color: var(--muted); font-size: 11px; }
+.actor-saved-list { display: flex; flex-direction: column; gap: 8px; margin-top: 14px; }
+.actor-saved-row { display: flex; justify-content: space-between; align-items: center; gap: 14px; padding: 10px; border: 1px solid #edf1f6; border-radius: 10px; }
+.actor-saved-identity { min-width: 0; display: flex; align-items: center; gap: 11px; }
+.actor-saved-identity > div:last-child { min-width: 0; display: flex; flex-direction: column; gap: 3px; }
+.actor-saved-identity strong { overflow: hidden; color: var(--ink); font-size: 12px; text-overflow: ellipsis; white-space: nowrap; }
+.actor-saved-identity span { overflow: hidden; color: var(--muted); font-size: 10px; text-overflow: ellipsis; white-space: nowrap; }
+.actor-saved-actions { display: flex; gap: 7px; flex-shrink: 0; }
+.actor-saved-actions button, .actor-input-inspector-heading > button { min-height: 32px; display: inline-flex; align-items: center; justify-content: center; gap: 6px; padding: 0 10px; border: 1px solid var(--line); border-radius: 8px; background: #fff; color: var(--ink); font: inherit; font-size: 11px; font-weight: 700; cursor: pointer; }
+.actor-saved-actions button.remove { color: #a64c55; }
+.actor-saved-actions button:disabled { opacity: .5; cursor: wait; }
+.actor-saved-empty { margin-top: 13px; padding: 15px; border: 1px dashed #dce3ed; border-radius: 9px; color: var(--muted); font-size: 12px; }
+.actor-input-inspector { display: flex; flex-direction: column; gap: 15px; border-color: rgba(200,137,45,.32); }
+.actor-input-inspector-heading { padding-bottom: 13px; border-bottom: 1px solid #edf1f5; }
+.actor-input-inspector-heading .section-kicker { color: var(--amber); }
+.actor-input-inspector-heading h3 { font-size: 17px; }
+.actor-schema-message { padding: 10px 12px; border-radius: 8px; color: #386452; background: #eef9f4; font-size: 11px; line-height: 1.55; }
+.actor-input-schema-meta strong { color: var(--ink); font-size: 13px; }
+.actor-input-schema-meta p { margin: 5px 0 0; color: var(--muted); font-size: 11px; line-height: 1.6; }
+.actor-input-fields { display: grid; grid-template-columns: repeat(2,minmax(0,1fr)); gap: 8px; }
+.actor-input-field { min-width: 0; padding: 11px; border: 1px solid #edf1f5; border-radius: 9px; }
+.actor-input-field > div:first-child { display: flex; justify-content: space-between; align-items: baseline; gap: 8px; }
+.actor-input-field strong { color: var(--ink); font-size: 11px; }
+.actor-input-field code { overflow: hidden; color: #8590a2; font-size: 10px; text-overflow: ellipsis; }
+.actor-input-field-meta { display: flex; flex-wrap: wrap; align-items: center; gap: 5px; margin-top: 7px; }
+.actor-input-field-meta > span { color: var(--muted); font-size: 9px; }
+.actor-input-field p { margin: 7px 0 0; color: var(--muted); font-size: 10px; line-height: 1.5; }
+.actor-config-editor { display: flex; flex-direction: column; align-items: flex-start; gap: 10px; padding-top: 14px; border-top: 1px solid #edf1f5; }
+.actor-config-editor > div { display: flex; flex-direction: column; gap: 3px; }
+.actor-config-editor strong { color: var(--ink); font-size: 12px; }
+.actor-config-editor span { color: var(--muted); font-size: 10px; }
+.actor-config-editor textarea { width: 100%; min-height: 190px; resize: vertical; padding: 13px; border: 1px solid #dfe5ee; border-radius: 9px; outline: none; color: #e2e9f4; background: #111c32; font: 11px/1.6 ui-monospace,SFMono-Regular,Consolas,monospace; }
+.actor-config-editor textarea:focus { border-color: #bd8c3f; box-shadow: 0 0 0 3px rgba(189,140,63,.12); }
+.actor-empty-state.compact { min-height: 120px; }
+@media (max-width: 720px) {
+  .actor-saved-row { align-items: flex-start; flex-direction: column; }
+  .actor-saved-actions { width: 100%; }
+  .actor-saved-actions button { flex: 1; }
+  .actor-input-fields { grid-template-columns: 1fr; }
+}

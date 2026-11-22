@@ -84,3 +84,86 @@ def test_campaign_actor_shortlist_rejects_non_apify_urls_and_limits_missing_camp
 
         missing = client.get("/api/campaigns/999999/apify-actors")
         assert missing.status_code == 404
+
+
+
+def test_campaign_actor_input_schema_and_non_secret_config_are_persisted(monkeypatch):
+    from app.services.providers.apify import ApifyProvider
+
+    schema = {
+        "title": "Business directory input",
+        "type": "object",
+        "required": ["searchTerms"],
+        "additionalProperties": False,
+        "properties": {
+            "searchTerms": {"type": "array", "items": {"type": "string"}},
+            "maxItems": {"type": "integer", "minimum": 1, "maximum": 100},
+            "apiToken": {"type": "string", "isSecret": True},
+        },
+    }
+    monkeypatch.setattr(ApifyProvider, "actor_input_schema", lambda self, actor_id: schema)
+
+    with TestClient(app) as client:
+        campaign_id = _create_campaign(client)
+        saved = client.post(
+            f"/api/campaigns/{campaign_id}/apify-actors",
+            json=ACTOR_PAYLOAD,
+        )
+        assert saved.status_code == 201
+
+        fetched = client.get(
+            f"/api/campaigns/{campaign_id}/apify-actors/"
+            f"{ACTOR_PAYLOAD['actor_id']}/input-schema"
+        )
+        assert fetched.status_code == 200
+        assert fetched.json()["schema_available"] is True
+        assert fetched.json()["schema"]["title"] == "Business directory input"
+
+        valid_config = {"searchTerms": ["HVAC", "plumbing"], "maxItems": 25}
+        configured = client.put(
+            f"/api/campaigns/{campaign_id}/apify-actors/"
+            f"{ACTOR_PAYLOAD['actor_id']}/input-config",
+            json={"input_config": valid_config},
+        )
+        assert configured.status_code == 200
+        assert configured.json()["input_config"] == valid_config
+
+        # Secret Actor values are never persisted by RINGO.
+        secret_config = {**valid_config, "apiToken": "private-secret"}
+        rejected_secret = client.put(
+            f"/api/campaigns/{campaign_id}/apify-actors/"
+            f"{ACTOR_PAYLOAD['actor_id']}/input-config",
+            json={"input_config": secret_config},
+        )
+        assert rejected_secret.status_code == 422
+        assert "secret fields" in str(rejected_secret.json()).lower()
+
+        rejected_required = client.put(
+            f"/api/campaigns/{campaign_id}/apify-actors/"
+            f"{ACTOR_PAYLOAD['actor_id']}/input-config",
+            json={"input_config": {"maxItems": 25}},
+        )
+        assert rejected_required.status_code == 422
+
+        listed = client.get(f"/api/campaigns/{campaign_id}/apify-actors")
+        assert listed.status_code == 200
+        stored = listed.json()[0]
+        assert stored["input_config"] == valid_config
+        assert stored["input_schema_fetched_at"] is not None
+        assert "private-secret" not in str(stored)
+
+
+def test_campaign_actor_config_requires_schema_before_saving():
+    with TestClient(app) as client:
+        campaign_id = _create_campaign(client)
+        saved = client.post(
+            f"/api/campaigns/{campaign_id}/apify-actors",
+            json=ACTOR_PAYLOAD,
+        )
+        assert saved.status_code == 201
+        response = client.put(
+            f"/api/campaigns/{campaign_id}/apify-actors/"
+            f"{ACTOR_PAYLOAD['actor_id']}/input-config",
+            json={"input_config": {"searchTerms": ["HVAC"]}},
+        )
+        assert response.status_code == 409

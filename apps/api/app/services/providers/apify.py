@@ -1,6 +1,8 @@
 from __future__ import annotations
 
-from urllib.parse import urlsplit
+from urllib.parse import quote, urlsplit
+import json
+import re
 
 import httpx
 
@@ -193,3 +195,113 @@ class ApifyProvider:
         except (TypeError, ValueError):
             total = len(actors)
         return {"total": total, "actors": actors, "sort_by": selected_sort, "free_only": free_only}
+
+
+    def actor_input_schema(self, actor_id: str) -> dict | None:
+        """Fetch the public default-build input schema without running the Actor."""
+        normalized_id = str(actor_id or "").strip()
+        if not re.fullmatch(r"[A-Za-z0-9_-]{5,80}(?:~[A-Za-z0-9_-]{1,100})?", normalized_id):
+            raise ApifyProviderError(None, "Invalid Apify Actor ID format.")
+
+        token = (settings.apify_api_token or "").strip()
+        headers = {"Accept": "application/json"}
+        if token:
+            headers["Authorization"] = f"Bearer {token}"
+
+        endpoint = (
+            "https://api.apify.com/v2/actors/"
+            f"{quote(normalized_id, safe='~')}/builds/default"
+        )
+        try:
+            with httpx.Client(
+                timeout=settings.apify_timeout_seconds,
+                headers=headers,
+                follow_redirects=False,
+            ) as client:
+                response = client.get(endpoint)
+                if response.status_code >= 400:
+                    status = response.status_code
+                    messages = {
+                        401: "Apify rejected the configured API token.",
+                        403: "Apify denied access to this Actor build.",
+                        404: "Apify could not find a default build for this Actor.",
+                        429: "Apify rate limit reached. Try again later.",
+                    }
+                    raise ApifyProviderError(
+                        status,
+                        messages.get(status, f"Apify input schema lookup failed (HTTP {status})."),
+                    )
+                payload = response.json()
+        except ApifyProviderError:
+            raise
+        except httpx.TimeoutException:
+            raise ApifyProviderError(None, "Apify input schema lookup timed out.")
+        except httpx.RequestError:
+            raise ApifyProviderError(None, "Could not connect to Apify.")
+        except ValueError:
+            raise ApifyProviderError(None, "Apify returned an invalid build response.")
+
+        data = payload.get("data") if isinstance(payload, dict) else None
+        if not isinstance(data, dict):
+            raise ApifyProviderError(None, "Apify returned an unexpected build response.")
+
+        definition = data.get("actorDefinition")
+        schema = definition.get("input") if isinstance(definition, dict) else None
+        # Older builds expose the schema through the deprecated inputSchema field.
+        if not isinstance(schema, dict):
+            legacy = data.get("inputSchema")
+            if isinstance(legacy, str):
+                try:
+                    legacy = json.loads(legacy)
+                except (TypeError, ValueError):
+                    legacy = None
+            schema = legacy if isinstance(legacy, dict) else None
+
+        if schema is None:
+            return None
+        if schema.get("type") != "object" or not isinstance(schema.get("properties", {}), dict):
+            raise ApifyProviderError(None, "The Actor published an unsupported input schema.")
+        if len(json.dumps(schema, ensure_ascii=False).encode("utf-8")) > 500_000:
+            raise ApifyProviderError(None, "The Actor input schema exceeds Apify's supported size.")
+
+        def sanitize_field(field: dict, depth: int = 0) -> dict:
+            if depth > 8:
+                raise ApifyProviderError(None, "The Actor input schema is nested too deeply.")
+            allowed = {
+                "title", "description", "type", "default", "prefill", "example",
+                "editor", "enum", "enumTitles", "minimum", "maximum", "minLength",
+                "maxLength", "minItems", "maxItems", "pattern", "items",
+                "properties", "required", "additionalProperties", "sectionCaption",
+                "sectionDescription", "isSecret", "nullable", "format", "uniqueItems",
+            }
+            clean = {key: value for key, value in field.items() if key in allowed}
+            if clean.get("isSecret") is True:
+                clean.pop("default", None)
+                clean.pop("prefill", None)
+                clean.pop("example", None)
+            nested = clean.get("properties")
+            if isinstance(nested, dict):
+                clean["properties"] = {
+                    str(key)[:100]: sanitize_field(value, depth + 1)
+                    for key, value in list(nested.items())[:100]
+                    if isinstance(value, dict)
+                }
+            items = clean.get("items")
+            if isinstance(items, dict):
+                clean["items"] = sanitize_field(items, depth + 1)
+            return clean
+
+        properties = schema.get("properties") or {}
+        if len(properties) > 150:
+            raise ApifyProviderError(None, "The Actor input schema has too many fields.")
+        safe_schema = {
+            key: schema[key]
+            for key in ("title", "description", "type", "schemaVersion", "required", "additionalProperties")
+            if key in schema
+        }
+        safe_schema["properties"] = {
+            str(key)[:100]: sanitize_field(value)
+            for key, value in properties.items()
+            if isinstance(value, dict)
+        }
+        return safe_schema

@@ -245,6 +245,11 @@ class CampaignApifyActor(Base):
     total_runs: Mapped[int] = mapped_column(Integer, default=0, nullable=False)
     total_users: Mapped[int] = mapped_column(Integer, default=0, nullable=False)
     modified_at: Mapped[str] = mapped_column(String(40), default="", nullable=False)
+    input_schema: Mapped[dict | None] = mapped_column(JSON, nullable=True)
+    input_config: Mapped[dict] = mapped_column(
+        JSON, default=dict, server_default=text("'{}'"), nullable=False
+    )
+    input_schema_fetched_at: Mapped[str | None] = mapped_column(String(40), nullable=True)
     rating: Mapped[float | None] = mapped_column(Float, nullable=True)
     review_count: Mapped[int] = mapped_column(Integer, default=0, nullable=False)
     selected_by_email: Mapped[str | None] = mapped_column(String(320), nullable=True)

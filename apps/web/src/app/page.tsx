@@ -125,7 +125,45 @@ type SavedApifyActor = {
   username: string;
   actor_url: string;
   selected_by_email: string | null;
+  input_config: Record<string, unknown>;
+  input_schema_fetched_at: string | null;
   created_at: string;
+};
+
+type ApifyInputField = {
+  title?: string;
+  description?: string;
+  type?: string;
+  isSecret?: boolean;
+  required?: boolean;
+  editor?: string;
+  enum?: unknown[];
+  enumTitles?: string[];
+  default?: unknown;
+  properties?: Record<string, ApifyInputField>;
+  items?: ApifyInputField;
+};
+
+type ApifyInputSchema = {
+  title?: string;
+  description?: string;
+  required?: string[];
+  additionalProperties?: boolean;
+  properties: Record<string, ApifyInputField>;
+};
+
+type ApifyInputSchemaResponse = {
+  actor_id: string;
+  schema_available: boolean;
+  schema: ApifyInputSchema | null;
+  fetched_at: string;
+  message: string;
+};
+
+type ApifyInputConfigResponse = {
+  actor_id: string;
+  input_config: Record<string, unknown>;
+  updated_at: string;
 };
 
 type Provider = {
@@ -233,6 +271,12 @@ function DashboardWorkspace() {
   const [actorTotal, setActorTotal] = useState(0);
   const [savedActors, setSavedActors] = useState<SavedApifyActor[]>([]);
   const [savingActorId, setSavingActorId] = useState<string | null>(null);
+  const [selectedActorInputId, setSelectedActorInputId] = useState<string | null>(null);
+  const [selectedActorSchema, setSelectedActorSchema] = useState<ApifyInputSchema | null>(null);
+  const [actorSchemaLoadingId, setActorSchemaLoadingId] = useState<string | null>(null);
+  const [actorSchemaMessage, setActorSchemaMessage] = useState("");
+  const [actorConfigDraft, setActorConfigDraft] = useState("{}");
+  const [actorConfigSaving, setActorConfigSaving] = useState(false);
   const [summary, setSummary] = useState<Summary>({
     campaigns: 0, leads: 0, qualified: 0, needs_review: 0,
     with_email: 0, with_phone: 0, recent_jobs: [],
@@ -360,6 +404,13 @@ function DashboardWorkspace() {
     }
   }, [activeView, activeId, loadSavedActors]);
 
+  useEffect(() => {
+    setSelectedActorInputId(null);
+    setSelectedActorSchema(null);
+    setActorSchemaMessage("");
+    setActorConfigDraft("{}");
+  }, [activeId]);
+
   async function toggleActorShortlist(actor: ApifyActor) {
     const campaignId = activeId;
     if (campaignId === null) {
@@ -401,6 +452,95 @@ function DashboardWorkspace() {
       setSavingActorId(null);
     }
   }
+  
+  async function removeSavedActor(actorId: string) {
+    const campaignId = activeId;
+    if (campaignId === null) return;
+    setSavingActorId(actorId);
+    setActorError("");
+    try {
+      await api<void>(`/campaigns/${campaignId}/apify-actors/${encodeURIComponent(actorId)}`, {
+        method: "DELETE",
+      });
+      await loadSavedActors(campaignId);
+      if (selectedActorInputId === actorId) {
+        setSelectedActorInputId(null);
+        setSelectedActorSchema(null);
+        setActorSchemaMessage("");
+        setActorConfigDraft("{}");
+      }
+    } catch (err) {
+      setActorError(err instanceof Error ? err.message : "Could not remove this Actor from the campaign.");
+    } finally {
+      setSavingActorId(null);
+    }
+  }
+
+  async function inspectActorInput(actor: SavedApifyActor) {
+    const campaignId = activeId;
+    if (campaignId === null) return;
+    setActorSchemaLoadingId(actor.actor_id);
+    setActorError("");
+    setActorSchemaMessage("");
+    setSelectedActorInputId(actor.actor_id);
+    setSelectedActorSchema(null);
+    setActorConfigDraft(JSON.stringify(actor.input_config || {}, null, 2));
+    try {
+      const result = await api<ApifyInputSchemaResponse>(
+        `/campaigns/${campaignId}/apify-actors/${encodeURIComponent(actor.actor_id)}/input-schema`
+      );
+      setSelectedActorSchema(result.schema);
+      setActorSchemaMessage(result.message);
+      const safeDefaults = Object.fromEntries(
+        Object.entries(result.schema?.properties || {})
+          .filter(([, field]) => !field.isSecret && field.default !== undefined)
+          .map(([key, field]) => [key, field.default])
+      );
+      if (!Object.keys(actor.input_config || {}).length && Object.keys(safeDefaults).length) {
+        setActorConfigDraft(JSON.stringify(safeDefaults, null, 2));
+      }
+      await loadSavedActors(campaignId);
+    } catch (err) {
+      setActorSchemaMessage(err instanceof Error ? err.message : "Could not inspect this Actor's input schema.");
+    } finally {
+      setActorSchemaLoadingId(null);
+    }
+  }
+
+  async function saveActorInputConfig() {
+    const campaignId = activeId;
+    if (campaignId === null || selectedActorInputId === null || !selectedActorSchema) return;
+    let parsed: Record<string, unknown>;
+    try {
+      const value = JSON.parse(actorConfigDraft);
+      if (!value || Array.isArray(value) || typeof value !== "object") {
+        throw new Error("The configuration must be a JSON object.");
+      }
+      parsed = value as Record<string, unknown>;
+    } catch (err) {
+      setActorError(err instanceof Error ? err.message : "Enter valid JSON.");
+      return;
+    }
+    setActorConfigSaving(true);
+    setActorError("");
+    try {
+      const result = await api<ApifyInputConfigResponse>(
+        `/campaigns/${campaignId}/apify-actors/${encodeURIComponent(selectedActorInputId)}/input-config`,
+        { method: "PUT", body: JSON.stringify({ input_config: parsed }) }
+      );
+      setSavedActors((current) => current.map((actor) =>
+        actor.actor_id === selectedActorInputId
+          ? { ...actor, input_config: result.input_config }
+          : actor
+      ));
+      setActorSchemaMessage("Campaign input configuration saved. Actor execution remains disabled.");
+    } catch (err) {
+      setActorError(err instanceof Error ? err.message : "Could not save the Actor input configuration.");
+    } finally {
+      setActorConfigSaving(false);
+    }
+  }
+
 
   useEffect(() => {
     void refreshOverview();
@@ -1263,6 +1403,86 @@ function DashboardWorkspace() {
                 <div><strong>{actorLoading ? "Searching Apify Store…" : `${actorTotal.toLocaleString()} Actors in this result page`}</strong><span>Public Store results · max 25 per request</span></div>
                 <a href="https://apify.com/store" target="_blank" rel="noreferrer">Open Apify Store <ExternalLink size={13} /></a>
               </div>
+              <section className="actor-saved-section">
+                <div className="actor-saved-heading">
+                  <div><strong>Campaign Actor shortlist</strong><span>{savedActors.length} saved Actor{savedActors.length === 1 ? "" : "s"} for {activeCampaign?.name || "this campaign"}</span></div>
+                  <Badge tone={savedActors.length ? "green" : "neutral"}>{savedActors.length ? "Saved" : "No Actors yet"}</Badge>
+                </div>
+                {savedActors.length ? (
+                  <div className="actor-saved-list">
+                    {savedActors.map((actor) => (
+                      <article className="actor-saved-row" key={actor.actor_id}>
+                        <div className="actor-saved-identity">
+                          <div className="actor-store-icon"><Layers3 size={18} /></div>
+                          <div><strong>{actor.title}</strong><span>{actor.username || "Apify publisher"} · {actor.actor_id}</span></div>
+                        </div>
+                        <div className="actor-saved-actions">
+                          <button type="button" onClick={() => void inspectActorInput(actor)} disabled={actorSchemaLoadingId === actor.actor_id}>
+                            {actorSchemaLoadingId === actor.actor_id ? <LoaderCircle size={14} className="spin" /> : <SlidersHorizontal size={14} />}
+                            {actorSchemaLoadingId === actor.actor_id ? "Inspecting…" : "Inspect inputs"}
+                          </button>
+                          <button type="button" className="remove" onClick={() => void removeSavedActor(actor.actor_id)} disabled={savingActorId === actor.actor_id}>
+                            {savingActorId === actor.actor_id ? <LoaderCircle size={14} className="spin" /> : <X size={14} />}
+                            Remove
+                          </button>
+                        </div>
+                      </article>
+                    ))}
+                  </div>
+                ) : (
+                  <div className="actor-saved-empty">Save Actors from the Store results below to prepare them for a campaign.</div>
+                )}
+              </section>
+
+              {selectedActorInputId && (
+                <section className="actor-input-inspector">
+                  <div className="actor-input-inspector-heading">
+                    <div><div className="section-kicker">ACTOR INPUT SCHEMA</div><h3>{savedActors.find((actor) => actor.actor_id === selectedActorInputId)?.title || selectedActorInputId}</h3></div>
+                    <button type="button" onClick={() => { setSelectedActorInputId(null); setSelectedActorSchema(null); setActorSchemaMessage(""); }} aria-label="Close input inspector"><X size={17} /></button>
+                  </div>
+                  {actorSchemaMessage && <div className="actor-schema-message">{actorSchemaMessage}</div>}
+                  {selectedActorSchema ? (
+                    <>
+                      <div className="actor-input-schema-meta">
+                        <strong>{selectedActorSchema.title || "Actor input"}</strong>
+                        {selectedActorSchema.description && <p>{selectedActorSchema.description}</p>}
+                      </div>
+                      <div className="actor-input-fields">
+                        {Object.entries(selectedActorSchema.properties || {}).map(([key, field]) => {
+                          const required = (selectedActorSchema.required || []).includes(key);
+                          return (
+                            <div className="actor-input-field" key={key}>
+                              <div><strong>{field.title || key}</strong><code>{key}</code></div>
+                              <div className="actor-input-field-meta">
+                                <Badge tone={required ? "amber" : "neutral"}>{required ? "Required" : field.type || "Input"}</Badge>
+                                {field.isSecret && <Badge tone="red">Secret · never stored</Badge>}
+                                {field.enum && <span>{field.enum.length} allowed values</span>}
+                              </div>
+                              {field.description && <p>{field.description}</p>}
+                            </div>
+                          );
+                        })}
+                      </div>
+                      <div className="actor-config-editor">
+                        <div><strong>Campaign input configuration</strong><span>JSON · maximum 64 KB · secret fields excluded</span></div>
+                        <textarea
+                          value={actorConfigDraft}
+                          onChange={(event) => setActorConfigDraft(event.target.value)}
+                          spellCheck={false}
+                          aria-label="Actor input configuration JSON"
+                        />
+                        <button type="button" className="button button-primary" onClick={() => void saveActorInputConfig()} disabled={actorConfigSaving}>
+                          {actorConfigSaving ? <LoaderCircle size={15} className="spin" /> : <CheckCircle2 size={15} />}
+                          {actorConfigSaving ? "Saving configuration…" : "Save campaign configuration"}
+                        </button>
+                      </div>
+                    </>
+                  ) : (
+                    <div className="actor-empty-state compact"><LoaderCircle size={19} className={actorSchemaLoadingId ? "spin" : ""} /><strong>{actorSchemaLoadingId ? "Inspecting Actor inputs…" : "No structured schema available"}</strong><span>When an Actor publishes a schema, its fields will appear here.</span></div>
+                  )}
+                </section>
+              )}
+
 
               {actorLoading ? (
                 <div className="actor-empty-state"><LoaderCircle size={24} className="spin" /><strong>Loading Actor catalogue</strong><span>Fetching public Store metadata. No Actor is being executed.</span></div>

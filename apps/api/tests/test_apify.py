@@ -158,3 +158,93 @@ def test_apify_store_rejects_unsafe_actor_urls_and_handles_rate_limits(monkeypat
         assert exc.status_code == 429
         assert "rate limit" in str(exc).lower()
         assert "test-token" not in str(exc)
+
+
+
+def test_apify_actor_input_schema_uses_default_build_and_redacts_secret_defaults(monkeypatch):
+    monkeypatch.setattr(settings, "apify_api_token", "apify-test-token")
+    calls = []
+
+    def handler(request):
+        calls.append(request)
+        assert request.url.path == "/v2/actors/publisher~business-directory/builds/default"
+        assert request.headers["authorization"] == "Bearer apify-test-token"
+        return httpx.Response(200, json={"data": {
+            "actorDefinition": {
+                "input": {
+                    "title": "Business directory input",
+                    "description": "Select public business search parameters.",
+                    "type": "object",
+                    "schemaVersion": 1,
+                    "required": ["searchTerms"],
+                    "additionalProperties": False,
+                    "properties": {
+                        "searchTerms": {
+                            "title": "Search terms",
+                            "type": "array",
+                            "editor": "stringList",
+                            "default": ["plumber"],
+                        },
+                        "apiToken": {
+                            "title": "API token",
+                            "type": "string",
+                            "isSecret": True,
+                            "default": "must-not-be-returned",
+                            "prefill": "must-not-be-returned",
+                        },
+                    },
+                }
+            }
+        }}, request=request)
+
+    real = httpx.Client
+
+    def mock_client(*args, **kwargs):
+        kwargs["transport"] = httpx.MockTransport(handler)
+        return real(*args, **kwargs)
+
+    monkeypatch.setattr("app.services.providers.apify.httpx.Client", mock_client)
+    result = ApifyProvider().actor_input_schema("publisher~business-directory")
+
+    assert len(calls) == 1
+    assert result["title"] == "Business directory input"
+    assert result["required"] == ["searchTerms"]
+    assert result["properties"]["searchTerms"]["default"] == ["plumber"]
+    assert result["properties"]["apiToken"]["isSecret"] is True
+    assert "default" not in result["properties"]["apiToken"]
+    assert "prefill" not in result["properties"]["apiToken"]
+
+
+def test_apify_actor_input_schema_supports_legacy_json_and_no_schema(monkeypatch):
+    monkeypatch.setattr(settings, "apify_api_token", "")
+
+    real = httpx.Client
+    responses = [
+        {"data": {"inputSchema": '{"type":"object","properties":{"query":{"type":"string"}}}'}},
+        {"data": {"actorDefinition": {"input": None}}},
+    ]
+
+    def mock_client(*args, **kwargs):
+        payload = responses.pop(0)
+        def handler(request):
+            assert "authorization" not in request.headers
+            return httpx.Response(200, json=payload, request=request)
+        kwargs["transport"] = httpx.MockTransport(handler)
+        return real(*args, **kwargs)
+
+    monkeypatch.setattr("app.services.providers.apify.httpx.Client", mock_client)
+    provider = ApifyProvider()
+    assert provider.actor_input_schema("1234567890")["properties"]["query"]["type"] == "string"
+    assert provider.actor_input_schema("1234567890") is None
+
+
+def test_apify_actor_input_schema_rejects_invalid_actor_ids_without_network(monkeypatch):
+    def unexpected_client(*args, **kwargs):
+        raise AssertionError("network must not be used for an invalid Actor ID")
+
+    monkeypatch.setattr("app.services.providers.apify.httpx.Client", unexpected_client)
+    try:
+        ApifyProvider().actor_input_schema("../../users/me")
+        assert False
+    except ApifyProviderError as exc:
+        assert "Invalid Apify Actor ID" in str(exc)

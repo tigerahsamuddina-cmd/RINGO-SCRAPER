@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import csv
 import io
+import json
 from datetime import datetime, timedelta, timezone
 
 from fastapi import APIRouter, BackgroundTasks, Depends, HTTPException, Query, Response
@@ -12,6 +13,7 @@ from app.core.config import settings
 from app.db.session import get_db, SessionLocal
 from app.models import Campaign, CampaignApifyActor, DiscoveryJob, Lead, User, WebsiteEnrichmentCache
 from app.schemas.entities import (
+    ApifyActorInputConfigRead, ApifyActorInputConfigUpdate, ApifyActorInputSchemaRead,
     ApifyActorSelectionCreate, ApifyActorSelectionRead, CampaignCreate, CampaignRead,
     DiscoveryRequest, JobRead, LeadRead,
 )
@@ -19,6 +21,7 @@ from app.services.auth import get_current_user
 from app.services.decision_makers import merge_decision_makers
 from app.services.discovery import run_discovery_job
 from app.services.getprospect import GetProspectProvider
+from app.services.providers.apify import ApifyProvider, ApifyProviderError
 from app.services.providers.hunter import HunterProvider, HunterProviderError, normalize_domain as hunter_normalize_domain
 from app.services.scoring import score_lead
 
@@ -149,6 +152,168 @@ def remove_campaign_apify_actor(
     db.delete(record)
     db.commit()
     return Response(status_code=204)
+
+
+def _actor_config_errors(value: dict, schema: dict) -> list[str]:
+    errors: list[str] = []
+    properties = schema.get("properties") if isinstance(schema.get("properties"), dict) else {}
+    required = schema.get("required") if isinstance(schema.get("required"), list) else []
+
+    for key in required:
+        if key not in value:
+            errors.append(f"Missing required field: {key}")
+
+    if schema.get("additionalProperties") is False:
+        for key in value:
+            if key not in properties:
+                errors.append(f"Unknown field: {key}")
+
+    def check_field(field_value, field_schema, path: str, depth: int = 0):
+        if len(errors) >= 30:
+            return
+        if depth > 8:
+            errors.append(f"{path}: maximum nested input depth exceeded")
+            return
+        if field_schema.get("isSecret") is True:
+            errors.append(f"{path}: secret fields cannot be saved in RINGO yet")
+            return
+
+        expected = field_schema.get("type")
+        valid = {
+            "string": lambda item: isinstance(item, str),
+            "integer": lambda item: isinstance(item, int) and not isinstance(item, bool),
+            "boolean": lambda item: isinstance(item, bool),
+            "array": lambda item: isinstance(item, list),
+            "object": lambda item: isinstance(item, dict),
+        }.get(expected)
+        if valid and not valid(field_value):
+            errors.append(f"{path}: expected {expected}")
+            return
+
+        if isinstance(field_value, str):
+            if field_schema.get("minLength") is not None and len(field_value) < field_schema["minLength"]:
+                errors.append(f"{path}: value is shorter than allowed")
+            if field_schema.get("maxLength") is not None and len(field_value) > field_schema["maxLength"]:
+                errors.append(f"{path}: value is longer than allowed")
+        if isinstance(field_value, int) and not isinstance(field_value, bool):
+            if field_schema.get("minimum") is not None and field_value < field_schema["minimum"]:
+                errors.append(f"{path}: value is below the minimum")
+            if field_schema.get("maximum") is not None and field_value > field_schema["maximum"]:
+                errors.append(f"{path}: value is above the maximum")
+        if "enum" in field_schema and field_value not in field_schema["enum"]:
+            errors.append(f"{path}: value is not one of the allowed options")
+
+        if isinstance(field_value, dict):
+            nested_props = field_schema.get("properties") if isinstance(field_schema.get("properties"), dict) else {}
+            for key in field_schema.get("required") or []:
+                if key not in field_value:
+                    errors.append(f"{path}.{key}: required field is missing")
+            if field_schema.get("additionalProperties") is False:
+                for key in field_value:
+                    if key not in nested_props:
+                        errors.append(f"{path}.{key}: unknown field")
+            for key, item in field_value.items():
+                nested_schema = nested_props.get(key)
+                if isinstance(nested_schema, dict):
+                    check_field(item, nested_schema, f"{path}.{key}", depth + 1)
+                elif field_schema.get("additionalProperties") is False:
+                    continue
+        if isinstance(field_value, list) and isinstance(field_schema.get("items"), dict):
+            for index, item in enumerate(field_value[:100]):
+                check_field(item, field_schema["items"], f"{path}[{index}]", depth + 1)
+
+    for key, field_value in value.items():
+        field_schema = properties.get(key)
+        if isinstance(field_schema, dict):
+            check_field(field_value, field_schema, key)
+    return errors
+
+
+@router.get(
+    "/{campaign_id}/apify-actors/{actor_id}/input-schema",
+    response_model=ApifyActorInputSchemaRead,
+)
+def refresh_campaign_apify_actor_schema(
+    campaign_id: int,
+    actor_id: str,
+    db: Session = Depends(get_db),
+):
+    """Read the Actor's published input schema and cache it for this campaign."""
+    campaign = db.get(Campaign, campaign_id)
+    if not campaign:
+        raise HTTPException(404, "Campaign not found")
+    record = db.scalar(select(CampaignApifyActor).where(
+        CampaignApifyActor.campaign_id == campaign_id,
+        CampaignApifyActor.actor_id == actor_id,
+    ))
+    if record is None:
+        raise HTTPException(404, "Actor is not shortlisted for this campaign.")
+
+    try:
+        schema = ApifyProvider().actor_input_schema(actor_id)
+    except ApifyProviderError as exc:
+        status_code = 404 if exc.status_code == 404 else (503 if exc.status_code is None else 502)
+        raise HTTPException(status_code=status_code, detail=str(exc)) from exc
+
+    fetched_at = datetime.now(timezone.utc).isoformat()
+    record.input_schema = schema
+    record.input_schema_fetched_at = fetched_at
+    db.commit()
+    return {
+        "actor_id": actor_id,
+        "schema_available": schema is not None,
+        "schema": schema,
+        "fetched_at": fetched_at,
+        "message": (
+            "Input schema loaded. Secret fields are identified and cannot be saved in RINGO."
+            if schema is not None
+            else "This Actor does not publish a structured input schema. A raw JSON configuration can still be reviewed separately."
+        ),
+    }
+
+
+@router.put(
+    "/{campaign_id}/apify-actors/{actor_id}/input-config",
+    response_model=ApifyActorInputConfigRead,
+)
+def save_campaign_apify_actor_config(
+    campaign_id: int,
+    actor_id: str,
+    payload: ApifyActorInputConfigUpdate,
+    db: Session = Depends(get_db),
+):
+    """Save validated, non-secret Actor input values without executing the Actor."""
+    campaign = db.get(Campaign, campaign_id)
+    if not campaign:
+        raise HTTPException(404, "Campaign not found")
+    record = db.scalar(select(CampaignApifyActor).where(
+        CampaignApifyActor.campaign_id == campaign_id,
+        CampaignApifyActor.actor_id == actor_id,
+    ))
+    if record is None:
+        raise HTTPException(404, "Actor is not shortlisted for this campaign.")
+    if record.input_schema is None:
+        raise HTTPException(409, "Fetch this Actor's input schema before saving its input configuration.")
+
+    try:
+        serialized = json.dumps(payload.input_config, ensure_ascii=False, separators=(",", ":"))
+    except (TypeError, ValueError) as exc:
+        raise HTTPException(422, "Actor input configuration must contain valid JSON values.") from exc
+    if len(serialized.encode("utf-8")) > 65_536:
+        raise HTTPException(413, "Actor input configuration cannot exceed 64 KB.")
+    errors = _actor_config_errors(payload.input_config, record.input_schema)
+    if errors:
+        raise HTTPException(422, detail={"message": "Actor input configuration is invalid.", "errors": errors})
+
+    record.input_config = payload.input_config
+    record.updated_at = datetime.now(timezone.utc)
+    db.commit()
+    db.refresh(record)
+    return {
+        "actor_id": record.actor_id,
+        "input_config": record.input_config,
+        "updated_at": record.updated_at,
+    }
 
 
 @router.post("/{campaign_id}/hunter-domain-search")

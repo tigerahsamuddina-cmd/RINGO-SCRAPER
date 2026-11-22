@@ -46,3 +46,22 @@ def run_migrations(engine: Engine) -> None:
         bind=engine,
         checkfirst=True,
     )
+
+    actor_columns = {
+        column["name"]
+        for column in inspect(engine).get_columns("campaign_apify_actors")
+    }
+    actor_column_migrations = {
+        "input_schema": "JSON",
+        "input_config": "JSON NOT NULL DEFAULT '{}'",
+        "input_schema_fetched_at": "VARCHAR(40)",
+    }
+    with engine.begin() as connection:
+        for column_name, column_type in actor_column_migrations.items():
+            if column_name not in actor_columns:
+                connection.execute(
+                    text(
+                        f"ALTER TABLE campaign_apify_actors "
+                        f"ADD COLUMN {column_name} {column_type}"
+                    )
+                )
