@@ -58,3 +58,18 @@ def test_dashboard_counts_leads_with_public_contacts():
     assert summary.status_code == 200
     assert summary.json()["with_email"] == 1
     assert summary.json()["with_phone"] == 1
+
+
+
+def test_provider_catalog_distinguishes_implemented_and_planned_integrations():
+    from app.api.routes.system import _provider_catalog
+
+    catalog = _provider_catalog()
+    by_name = {item["name"]: item for item in catalog}
+
+    assert by_name["GetProspect People Search"]["implemented"] is True
+    assert by_name["Apify Actors"]["implemented"] is False
+    assert by_name["Hunter.io"]["implemented"] is False
+    assert by_name["OpenStreetMap / Overpass"]["configured"] is True
+    assert all("credential_env" in item for item in catalog)
+    assert all("capabilities" in item for item in catalog)

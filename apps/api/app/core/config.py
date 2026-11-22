@@ -14,6 +14,8 @@ class Settings(BaseSettings):
     geoapify_api_key: str = ""
     foursquare_api_key: str = ""
     getprospect_api_key: str = ""
+    apify_api_token: str = ""
+    hunter_api_key: str = ""
     getprospect_cache_ttl_days: int = 30
 
     osm_user_agent: str = "RINGO-SCRAPER/0.1 (local business discovery; configure contact email)"

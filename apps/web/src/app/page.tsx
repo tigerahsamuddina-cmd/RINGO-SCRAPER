@@ -95,7 +95,15 @@ type Summary = {
 
 type Provider = {
   name: string;
+  category?: string;
+  description?: string;
   configured: boolean;
+  implemented?: boolean;
+  status?: string;
+  pricing?: string;
+  credential_env?: string | null;
+  capabilities?: string[];
+  setup_url?: string | null;
   required?: boolean;
 };
 
@@ -1002,27 +1010,39 @@ function DashboardWorkspace() {
 
           {activeView === "providers" && (
             <section className="view-section">
-              <div className="providers-intro"><div><div className="section-kicker">CONNECTED SERVICES</div><h2>Powering your prospect intelligence</h2><p>RINGO combines company discovery, public website enrichment and professional contact search.</p></div><div className="providers-counter"><Network size={20} /><strong>{providers.filter((provider) => provider.configured).length}/{providers.length}</strong><span>Configured</span></div></div>
-              <div className="provider-card-grid">
-                {providers.map((provider, index) => {
-                  const descriptions: Record<string, string> = {
-                    "Geoapify": "Company discovery using geographic and business-place data.",
-                    "Foursquare Places": "Business and place discovery using the Foursquare Places API.",
-                    "GetProspect People Search": "Professional decision-maker search with company matching and LinkedIn profile URLs.",
-                    "OpenStreetMap / Overpass": "Open geographic business discovery using public mapping data.",
-                  };
-                  const Icon = provider.name.includes("GetProspect") ? Users : provider.name.includes("Geoapify") ? Globe2 : provider.name.includes("Foursquare") ? Building2 : Database;
-                  return (
-                    <article className="provider-card" key={provider.name}>
-                      <div className="provider-card-head"><div className={`provider-logo provider-${index}`}><Icon size={22} /></div><Badge tone={provider.configured ? "green" : "neutral"}>{provider.configured ? "Connected" : "Not configured"}</Badge></div>
-                      <h3>{provider.name}</h3>
-                      <p>{descriptions[provider.name] || "Connected data provider for the RINGO discovery workflow."}</p>
-                      <div className="provider-card-bottom"><span><span className={`provider-dot ${provider.configured ? "on" : ""}`} />{provider.configured ? "Ready to use" : "Credential required"}</span>{provider.name.includes("GetProspect") && <Badge tone="blue">People search</Badge>}</div>
-                    </article>
-                  );
-                })}
+              <div className="providers-intro"><div><div className="section-kicker">CONNECTED SERVICES</div><h2>Powering your prospect intelligence</h2><p>RINGO combines company discovery, public website enrichment and professional contact search.</p></div><div className="providers-counter"><Network size={20} /><strong>{providers.filter((provider) => provider.implemented).length}/{providers.length}</strong><span>Adapters implemented</span></div></div>
+              <div className="provider-summary-strip">
+                <div><strong>{providers.filter((provider) => provider.configured && provider.implemented).length}</strong><span>Ready now</span></div>
+                <div><strong>{providers.filter((provider) => !provider.implemented).length}</strong><span>Available to evaluate</span></div>
+                <div><strong>{providers.filter((provider) => provider.implemented && !provider.configured).length}</strong><span>Need credentials</span></div>
               </div>
-              <div className="provider-notice"><ShieldCheck size={18} /><div><strong>Credential safety</strong><p>Provider credentials are kept in the backend environment. RINGO&apos;s frontend does not receive API keys. GetProspect is configured for search only; paid email and phone enrichment are not enabled by this integration.</p></div></div>
+              {Array.from(new Set(providers.map((provider) => provider.category || "Other"))).map((category) => (
+                <section className="provider-category" key={category}>
+                  <div className="provider-category-heading"><h3>{category}</h3><span>{providers.filter((provider) => (provider.category || "Other") === category).length} integrations</span></div>
+                  <div className="provider-card-grid">
+                    {providers.filter((provider) => (provider.category || "Other") === category).map((provider, index) => {
+                      const Icon = category.includes("Decision") ? Users : category.includes("Email") ? Mail : category.includes("Actor") ? Layers3 : category.includes("Website") ? Globe2 : category.includes("Company") ? Building2 : Database;
+                      const badgeTone = provider.status === "ready" ? "green" : provider.status === "planned_review" ? "amber" : "neutral";
+                      const badgeLabel = provider.status === "ready" ? "Ready" : provider.status === "needs_credentials" ? "Needs API key" : provider.status === "dependency_missing" ? "Dependency missing" : provider.status === "disabled" ? "Disabled" : provider.status === "planned_review" ? "Review required" : "Planned";
+                      return (
+                        <article className={`provider-card ${provider.implemented ? "provider-live" : "provider-planned"}`} key={provider.name}>
+                          <div className="provider-card-head"><div className={`provider-logo provider-${index}`}><Icon size={22} /></div><Badge tone={badgeTone}>{badgeLabel}</Badge></div>
+                          <h3>{provider.name}</h3>
+                          <p>{provider.description || "Integration for the RINGO intelligence workflow."}</p>
+                          <div className="provider-capabilities">{(provider.capabilities || []).map((capability) => <span key={capability}>{capability}</span>)}</div>
+                          <div className="provider-pricing">{provider.pricing}</div>
+                          <div className="provider-card-bottom">
+                            <span><span className={`provider-dot ${provider.configured && provider.implemented ? "on" : ""}`} />{provider.implemented ? (provider.configured ? "Available in discovery" : "Adapter installed") : "Not runnable yet"}</span>
+                            {provider.setup_url && <a href={provider.setup_url} target="_blank" rel="noreferrer">Official site <ExternalLink size={12} /></a>}
+                          </div>
+                          {provider.credential_env && <div className="provider-env-hint">Server variable: <code>{provider.credential_env}</code></div>}
+                        </article>
+                      );
+                    })}
+                  </div>
+                </section>
+              ))}
+              <div className="provider-notice"><ShieldCheck size={18} /><div><strong>Safe integration policy</strong><p>Only implemented adapters can run. Planned providers are shown for planning and cannot consume credits. API keys stay on the backend. Paid sources must be explicitly approved, budget-limited and checked against provider licensing before activation.</p></div></div>
             </section>
           )}
 
