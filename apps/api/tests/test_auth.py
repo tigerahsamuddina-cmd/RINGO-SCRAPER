@@ -3,6 +3,7 @@ from fastapi.testclient import TestClient
 from sqlalchemy import select
 
 from app.main import app
+from app.core.config import settings
 from app.db.session import SessionLocal
 from app.models import Invitation, User, UserSession
 from app.services.auth import password_hash, token_digest
@@ -70,6 +71,38 @@ def test_login_creates_session_and_returns_current_user():
         assert current.json()["email"] == "ahsam-test@example.com"
 
         assert client.get("/api/campaigns").status_code == 200
+
+
+def test_production_cookie_domains_are_correct(monkeypatch):
+    monkeypatch.setattr(settings, "auth_cookie_domain", ".ringooutbound.com")
+
+    create_user("cookie-domain-test@example.com")
+
+    with TestClient(app) as client:
+        response = login(client, "cookie-domain-test@example.com")
+
+        cookies = response.headers.get_list("set-cookie")
+        session_cookie = next(c for c in cookies if c.startswith("ringo_session="))
+        csrf_cookie = next(c for c in cookies if c.startswith("ringo_csrf="))
+
+        assert "httponly" in session_cookie.lower()
+        assert "domain=" not in session_cookie.lower()
+        assert "domain=.ringooutbound.com" in csrf_cookie.lower()
+        assert "httponly" not in csrf_cookie.lower()
+
+        csrf_token = csrf_cookie.split(";", 1)[0].split("=", 1)[1]
+
+        logout = client.post(
+            "/api/auth/logout",
+            headers={"X-CSRF-Token": csrf_token},
+        )
+        assert logout.status_code == 204
+
+        deleted_csrf = next(
+            c for c in logout.headers.get_list("set-cookie")
+            if c.startswith("ringo_csrf=")
+        )
+        assert "domain=.ringooutbound.com" in deleted_csrf.lower()
 
 
 def test_login_rejects_bad_credentials_and_untrusted_origin():

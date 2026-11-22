@@ -79,19 +79,25 @@ def _set_session_cookies(
         secure=secure,
         samesite="lax",
         path="/",
+        domain=settings.auth_cookie_domain or None,
     )
 
 
 def _clear_session_cookies(response: Response) -> None:
     secure = _cookie_secure()
 
-    for name, httponly in (
-        (settings.auth_session_cookie_name, True),
-        (settings.auth_csrf_cookie_name, False),
+    for name, httponly, domain in (
+        (settings.auth_session_cookie_name, True, None),
+        (
+            settings.auth_csrf_cookie_name,
+            False,
+            settings.auth_cookie_domain or None,
+        ),
     ):
         response.delete_cookie(
             key=name,
             path="/",
+            domain=domain,
             secure=secure,
             httponly=httponly,
             samesite="lax",

@@ -31,6 +31,7 @@ class Settings(BaseSettings):
     discovery_max_limit: int = 1000
     auth_session_ttl_days: int = 7
     auth_cookie_secure: bool = False
+    auth_cookie_domain: str = ""
     auth_session_cookie_name: str = "ringo_session"
     auth_csrf_cookie_name: str = "ringo_csrf"
 
