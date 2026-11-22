@@ -1885,11 +1885,17 @@ function DashboardWorkspace() {
                           type="checkbox"
                           checked={actorPolicy.free_only}
                           disabled={user.role !== "owner"}
-                          onChange={(event) => setActorPolicy((current) => current ? {
-                            ...current,
-                            free_only: event.target.checked,
-                            allowed_pricing_models: event.target.checked ? ["FREE"] : current.allowed_pricing_models.filter((model) => model !== "FREE"),
-                          } : current)}
+                          onChange={(event) => setActorPolicy((current) => {
+                            if (!current) return current;
+                            const paidModels = current.allowed_pricing_models.filter((model) => model !== "FREE");
+                            return {
+                              ...current,
+                              free_only: event.target.checked,
+                              allowed_pricing_models: event.target.checked
+                                ? ["FREE"]
+                                : (paidModels.length ? paidModels : ["PAY_PER_EVENT"]),
+                            };
+                          })}
                         />
                         <span><strong>Free Actors only</strong><small>Block publisher pricing. Platform usage is still covered by the spend caps below.</small></span>
                       </label>
