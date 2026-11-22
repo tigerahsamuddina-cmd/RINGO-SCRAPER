@@ -192,6 +192,8 @@ function DashboardWorkspace() {
   const [showCreate, setShowCreate] = useState(false);
   const [saving, setSaving] = useState(false);
   const [running, setRunning] = useState(false);
+  const [enrichingDecisionMakers, setEnrichingDecisionMakers] = useState(false);
+  const [decisionMakerMessage, setDecisionMakerMessage] = useState("");
   const [refreshing, setRefreshing] = useState(false);
   const [exporting, setExporting] = useState(false);
   const [mobileMenu, setMobileMenu] = useState(false);
@@ -424,6 +426,57 @@ function DashboardWorkspace() {
       setError(err instanceof Error ? err.message : "Could not start discovery.");
     } finally {
       setRunning(false);
+    }
+  }
+
+  async function findDecisionMakers() {
+    const campaignId = activeId;
+    if (!campaignId) return;
+
+    setEnrichingDecisionMakers(true);
+    setDecisionMakerMessage("");
+    setError("");
+
+    try {
+      const result = await api<{
+        companies_with_websites: number;
+        decision_makers_found: number;
+        updated_leads: number;
+        provider_report: {
+          errors?: number;
+        };
+      }>(`/campaigns/${campaignId}/decision-makers?limit=500`, {
+        method: "POST",
+      });
+
+      await Promise.all([
+        refreshCampaign(campaignId),
+        refreshOverview(),
+      ]);
+
+      const found = result.decision_makers_found;
+      const companies = result.companies_with_websites;
+      const updated = result.updated_leads;
+      const providerErrors = result.provider_report?.errors ?? 0;
+
+      const message =
+        `${found} decision-maker${found === 1 ? "" : "s"} found across ` +
+        `${companies} compan${companies === 1 ? "y" : "ies"}. ` +
+        `${updated} existing prospect record${updated === 1 ? "" : "s"} updated.`;
+
+      setDecisionMakerMessage(
+        providerErrors > 0
+          ? `${message} ${providerErrors} provider request(s) reported errors.`
+          : message
+      );
+    } catch (err) {
+      setError(
+        err instanceof Error
+          ? err.message
+          : "Could not find decision-makers."
+      );
+    } finally {
+      setEnrichingDecisionMakers(false);
     }
   }
 
@@ -696,13 +749,73 @@ function DashboardWorkspace() {
                   </div>
 
                   <div className="discovery-foot">
-                    <span><ShieldCheck size={14} /> Uses configured providers and free search features.</span>
-                    <button className="button button-primary" disabled={!activeId || running || !!activeJob || health !== "online"} onClick={() => void runDiscovery()}>
-                      {running || activeJob ? <LoaderCircle size={16} className="spin" /> : <Zap size={16} />}
-                      {activeJob ? "Run in progress" : "Run discovery"}
-                    </button>
+                    <span>
+                      <ShieldCheck size={14} />
+                      Company discovery and contact enrichment run separately.
+                    </span>
+
+                    <div className="discovery-actions">
+                      <button
+                        className="button button-primary"
+                        disabled={
+                          !activeId ||
+                          running ||
+                          enrichingDecisionMakers ||
+                          !!activeJob ||
+                          health !== "online"
+                        }
+                        onClick={() => void runDiscovery()}
+                      >
+                        {running || activeJob ? (
+                          <LoaderCircle size={16} className="spin" />
+                        ) : (
+                          <Zap size={16} />
+                        )}
+                        {activeJob ? "Run in progress" : "Run discovery"}
+                      </button>
+
+                      <button
+                        className="button button-secondary"
+                        disabled={
+                          !activeId ||
+                          leads.length === 0 ||
+                          running ||
+                          enrichingDecisionMakers ||
+                          !!activeJob ||
+                          health !== "online"
+                        }
+                        onClick={() => void findDecisionMakers()}
+                        title="Find CEOs, owners, founders and other targeted contacts among existing prospects. Does not run company discovery."
+                      >
+                        {enrichingDecisionMakers ? (
+                          <LoaderCircle size={16} className="spin" />
+                        ) : (
+                          <Sparkles size={16} />
+                        )}
+                        {enrichingDecisionMakers
+                          ? "Finding decision makers..."
+                          : "Find Decision Makers"}
+                      </button>
+                    </div>
                   </div>
-                  {activeJob && <div className="inline-progress"><span /> Discovery job #{activeJob.id} is running. Your workspace will refresh automatically.</div>}
+
+                  {decisionMakerMessage && (
+                    <div
+                      className="inline-progress decision-maker-result"
+                      role="status"
+                      aria-live="polite"
+                    >
+                      <CheckCircle2 size={15} />
+                      {decisionMakerMessage}
+                    </div>
+                  )}
+
+                  {activeJob && (
+                    <div className="inline-progress">
+                      <span />
+                      Discovery job #{activeJob.id} is running. Your workspace will refresh automatically.
+                    </div>
+                  )}
                 </section>
 
                 <section className="surface-panel activity-panel">

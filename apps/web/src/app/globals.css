@@ -916,3 +916,31 @@ button:focus-visible, a:focus-visible, input:focus-visible, select:focus-visible
   .ringo-auth-card { border-radius: 18px; }
   .metric-card { border-radius: 11px; }
 }
+
+/* Decision-maker enrichment controls */
+.discovery-actions {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+
+.decision-maker-result {
+  color: #267653;
+  line-height: 1.5;
+}
+
+.decision-maker-result svg {
+  flex-shrink: 0;
+  color: #2b9a6a;
+}
+
+@media (max-width: 760px) {
+  .discovery-actions {
+    width: 100%;
+    flex-direction: column;
+  }
+
+  .discovery-actions .button {
+    width: 100%;
+  }
+}
