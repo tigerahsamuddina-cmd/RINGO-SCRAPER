@@ -1900,7 +1900,7 @@ function DashboardWorkspace() {
                         <span><strong>Free Actors only</strong><small>Block publisher pricing. Platform usage is still covered by the spend caps below.</small></span>
                       </label>
                       <label>
-                        <span>Maximum total cost per run (USD)</span>
+                        <span>Maximum total Apify cost per run (USD)</span>
                         <input type="number" min="0" max="250" step="0.01" value={actorPolicy.max_cost_usd}
                           disabled={user.role !== "owner"}
                           onChange={(event) => setActorPolicy((current) => current ? { ...current, max_cost_usd: Number(event.target.value) } : current)} />
@@ -1945,9 +1945,10 @@ function DashboardWorkspace() {
                         </select>
                       </label>
                       <label>
-                        <span>Maximum result items</span>
+                        <span>Max billable dataset items</span>
                         <input type="number" min="1" max="10000" step="1" value={actorPolicy.max_result_items} disabled={user.role !== "owner"}
                           onChange={(event) => setActorPolicy((current) => current ? { ...current, max_result_items: Number(event.target.value) } : current)} />
+                        <small>For per-item priced Actors, Apify&apos;s maxItems option limits billable items; it does not guarantee that an Actor returns no more rows.</small>
                       </label>
                     </div>
                     {!actorPolicy.free_only && (
