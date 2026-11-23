@@ -28,6 +28,7 @@ from app.services.providers import (
     OpenStreetMapProvider,
     OvertureProvider,
 )
+from app.services.providers.osm import OpenStreetMapTransientError
 
 
 def _merge_unique(old: list | None, new: list | None) -> list:
@@ -593,31 +594,47 @@ def run_discovery_job(
         )
 
         saved_during_discovery: set[str] = set()
-        osm_is_focused_enough = search_combinations <= 4
+        osm_search_budget = 4
 
-        # Avoid slow public Overpass searches on broad campaigns when
-        # Geoapify or Foursquare can cover the full targeting matrix.
+        # Public Overpass is shared community infrastructure. A broad campaign
+        # can expand into dozens of industry/location combinations, so bound
+        # this provider to four requests per run even when it is selected alone.
         for provider in providers:
-            if (
-                provider.name.casefold().startswith("openstreetmap")
-                and not osm_is_focused_enough
-                and len(providers) > 1
-            ):
-                logs.append({
-                    "provider": provider.name,
-                    "status": "skipped",
-                    "message": (
-                        "Skipped for a broad campaign. OpenStreetMap "
-                        "remains enabled for focused searches and fallback use."
-                    ),
-                })
-                _persist_job_progress(
-                    db, job, logs, collected, providers_used
-                )
-                continue
+            is_osm_provider = provider.name.casefold().startswith("openstreetmap")
+            provider_search_count = 0
+            stop_provider = False
 
             for industry in industries:
+                if stop_provider:
+                    break
+
                 for location in locations:
+                    if (
+                        is_osm_provider
+                        and provider_search_count >= osm_search_budget
+                    ):
+                        skipped_combinations = max(
+                            0,
+                            search_combinations - provider_search_count,
+                        )
+                        logs.append({
+                            "provider": provider.name,
+                            "status": "skipped",
+                            "found": 0,
+                            "message": (
+                                f"Stopped after {osm_search_budget} searches against "
+                                "the shared public Overpass service. "
+                                f"{skipped_combinations} additional campaign search "
+                                "combinations were not sent. Narrow this campaign to "
+                                "a few cities/industries or select another configured "
+                                "discovery provider for broader coverage."
+                            ),
+                        })
+                        _persist_job_progress(
+                            db, job, logs, collected, providers_used
+                        )
+                        stop_provider = True
+                        break
                     supports_industry = getattr(
                         provider, "supports_industry", None
                     )
@@ -653,6 +670,9 @@ def run_discovery_job(
                     _persist_job_progress(
                         db, job, logs, collected, providers_used
                     )
+
+                    if is_osm_provider:
+                        provider_search_count += 1
 
                     try:
                         items = provider.search(
@@ -762,6 +782,33 @@ def run_discovery_job(
                         _persist_job_progress(
                             db, job, logs, collected, providers_used
                         )
+
+                        if is_osm_provider and isinstance(
+                            exc, OpenStreetMapTransientError
+                        ):
+                            remaining = max(
+                                0,
+                                search_combinations - provider_search_count,
+                            )
+                            logs.append({
+                                "provider": provider.name,
+                                "status": "skipped",
+                                "found": 0,
+                                "message": (
+                                    "Stopped the remaining OpenStreetMap searches "
+                                    "after an upstream timeout or rate limit. "
+                                    f"{remaining} additional combinations were not "
+                                    "sent, to avoid repeatedly hitting the public endpoint."
+                                ),
+                            })
+                            _persist_job_progress(
+                                db, job, logs, collected, providers_used
+                            )
+                            stop_provider = True
+                            break
+
+                if stop_provider:
+                    break
 
             # Commit this provider's discoveries before starting the next
             # provider. The final selection is reconciled after all providers.
