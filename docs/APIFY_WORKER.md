@@ -48,7 +48,7 @@ Use the same Railway Postgres `DATABASE_URL` and secure `APIFY_API_TOKEN` variab
 as the API service. Keep `APIFY_EXECUTION_MASTER_SWITCH=false` initially. Do not
 set it to true until the owner has reviewed the preview, confirmed the live Apify
 account, configured campaign budgets, and intentionally chosen to permit execution.
-The worker service is not created or deployed by this change.
+The worker service is not created or deployed by this change. The API service and\nthe worker service must both have the execution master switch enabled before the\nAPI will accept campaign enablement and the worker will dispatch approved requests.
 
 ## Recovery
 
