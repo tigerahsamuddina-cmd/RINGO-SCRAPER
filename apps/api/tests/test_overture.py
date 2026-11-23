@@ -225,7 +225,9 @@ def test_search_maps_overture_records(monkeypatch):
     assert "confidence >= ?" in connection.query
     assert "taxonomy.primary IN (?)" in connection.query
     assert "permanently_closed" in connection.query
-    assert "ORDER BY confidence DESC" not in connection.query
+    assert "ORDER BY" in connection.query
+    assert "array_length(websites)" in connection.query
+    assert "confidence DESC" in connection.query
 
 
 def test_search_rejects_missing_bounding_box(monkeypatch):
