@@ -241,6 +241,10 @@ def test_website_cache_reuses_results_across_sessions(monkeypatch):
                 "confidence": 0.84,
             }],
             "description": "HVAC company services.",
+            "employee_count": 8,
+            "employee_range": "1–10",
+            "firmographic_source": "Company website · Schema.org",
+            "firmographic_confidence": 0.95,
         }
 
     monkeypatch.setattr(enrichment, "_enrich_one", fake_enrich)
@@ -277,6 +281,9 @@ def test_website_cache_reuses_results_across_sessions(monkeypatch):
     assert report2["network_attempted"] == 0
     assert second["emails"] == ["owner@acme-validation.com"]
     assert second["decision_makers"][0]["name"] == "Jane Smith"
+    assert second["employee_count"] == 8
+    assert second["employee_range"] == "1–10"
+    assert second["firmographic_source"] == "Company website · Schema.org"
 
     engine.dispose()
 
