@@ -652,3 +652,57 @@ def test_company_website_ignores_employee_size_ceiling_and_unrelated_numbers():
     assert result["annual_revenue"] is None
 
 
+
+
+
+def test_website_fetch_retries_transient_server_errors(monkeypatch):
+    attempts = []
+
+    def handler(request):
+        attempts.append(request.url)
+        if len(attempts) == 1:
+            return httpx.Response(503, request=request)
+        return httpx.Response(
+            200,
+            headers={"content-type": "text/html; charset=utf-8"},
+            text="<html><body>Acme</body></html>",
+            request=request,
+        )
+
+    monkeypatch.setattr(enrichment, "_is_public_url", lambda url: True)
+    monkeypatch.setattr(enrichment.time, "sleep", lambda delay: None)
+
+    with httpx.Client(
+        transport=httpx.MockTransport(handler),
+        follow_redirects=False,
+    ) as client:
+        result = enrichment._fetch_html_with_final_url(
+            client,
+            "https://acme.test",
+        )
+
+    assert len(attempts) == 2
+    assert result is not None
+    assert "Acme" in result[0]
+
+
+def test_website_fetch_does_not_retry_permanent_http_errors(monkeypatch):
+    attempts = []
+
+    def handler(request):
+        attempts.append(request.url)
+        return httpx.Response(404, request=request)
+
+    monkeypatch.setattr(enrichment, "_is_public_url", lambda url: True)
+
+    with httpx.Client(
+        transport=httpx.MockTransport(handler),
+        follow_redirects=False,
+    ) as client:
+        result = enrichment._fetch_html_with_final_url(
+            client,
+            "https://acme.test",
+        )
+
+    assert result is None
+    assert len(attempts) == 1
