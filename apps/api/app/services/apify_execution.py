@@ -369,6 +369,7 @@ def import_run_dataset(
     provider: ApifyProvider,
     dataset_id: str,
     max_items: int,
+    heartbeat_callback=None,
 ) -> dict:
     """Read and commit a bounded dataset in pages; retries are safe via item hashes."""
     try:
@@ -379,6 +380,8 @@ def import_run_dataset(
     offset = 0
     while offset < total_limit:
         page_limit = min(APIFY_DATASET_PAGE_SIZE, total_limit - offset)
+        if heartbeat_callback is not None:
+            heartbeat_callback()
         page = provider.dataset_items(dataset_id, limit=page_limit, offset=offset)
         if not page:
             break
@@ -538,6 +541,10 @@ def _monitor_running_requests(session_factory, provider: ApifyProvider) -> dict:
         ]
 
     for request_id, campaign_id, actor_id, run_id in snapshots:
+        record_worker_heartbeat(session_factory, {
+            "state": "MONITORING_RUN",
+            "request_id": request_id,
+        })
         if not run_id:
             continue
         outcomes["checked"] += 1
@@ -623,6 +630,10 @@ def _monitor_running_requests(session_factory, provider: ApifyProvider) -> dict:
                         provider,
                         run_info["dataset_id"],
                         int(policy.max_result_items or 1000),
+                        heartbeat_callback=lambda: record_worker_heartbeat(
+                            session_factory,
+                            {"state": "IMPORTING_DATASET", "request_id": request_id},
+                        ),
                     )
                     outcomes["imported"] += imported["inserted"] + imported["updated"]
                 except ApifyProviderError as exc:
