@@ -265,6 +265,9 @@ a { color: inherit; }
 .lead-row:hover { background: #fbfcff; }
 .company-cell { min-width: 180px; display: flex; align-items: center; gap: 9px; }
 .company-avatar { width: 31px; height: 31px; flex-shrink: 0; display: grid; place-items: center; border-radius: 9px; color: #5371d9; background: #edf1ff; font: 800 10px var(--ringo-font-display); }
+.company-logo { overflow: hidden; border: 1px solid #e9edf4; background: #fff; }
+.company-logo img { display: block; width: 100%; height: 100%; object-fit: contain; padding: 3px; }
+.company-logo span { display: grid; width: 100%; height: 100%; place-items: center; color: #5371d9; background: #edf1ff; font: 800 10px var(--ringo-font-display); }
 .company-copy { display: flex; min-width: 0; flex-direction: column; align-items: flex-start; gap: 4px; }
 .company-name-button { display: inline-flex; align-items: center; gap: 3px; max-width: 220px; overflow: hidden; padding: 0; border: 0; background: transparent; color: #34445e; font-size: 9px; font-weight: 800; text-overflow: ellipsis; }
 .company-name-button svg { color: #9caac0; transition: transform .15s; }
