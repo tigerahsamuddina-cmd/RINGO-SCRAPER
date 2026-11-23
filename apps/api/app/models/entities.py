@@ -274,7 +274,7 @@ class CampaignApifyExecutionPolicy(Base):
     campaign_id: Mapped[int] = mapped_column(
         ForeignKey("campaigns.id", ondelete="CASCADE"), nullable=False
     )
-    free_only: Mapped[bool] = mapped_column(Boolean, default=True, server_default=text("1"), nullable=False)
+    free_only: Mapped[bool] = mapped_column(Boolean, default=True, server_default=text("true"), nullable=False)
     max_cost_usd: Mapped[float] = mapped_column(Float, default=0.0, server_default=text("0"), nullable=False)
     campaign_budget_usd: Mapped[float] = mapped_column(Float, default=0.0, server_default=text("0"), nullable=False)
     spent_to_date_usd: Mapped[float] = mapped_column(Float, default=0.0, server_default=text("0"), nullable=False)
@@ -291,7 +291,7 @@ class CampaignApifyExecutionPolicy(Base):
         JSON, default=lambda: ["FREE"], server_default=text("'[\"FREE\"]'"), nullable=False
     )
     # This latch is deliberately not editable through the policy API.
-    execution_enabled: Mapped[bool] = mapped_column(Boolean, default=False, server_default=text("0"), nullable=False)
+    execution_enabled: Mapped[bool] = mapped_column(Boolean, default=False, server_default=text("false"), nullable=False)
     updated_by_email: Mapped[str | None] = mapped_column(String(320), nullable=True)
     created_at: Mapped[datetime] = mapped_column(
         DateTime(timezone=True), default=utcnow, nullable=False
