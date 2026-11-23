@@ -17,6 +17,8 @@ _SCORE_NOTE_PREFIXES = (
     "No decision-maker identified",
     "Industry relevance not sufficiently verified",
     "Location match not verified",
+    "Company employee count not publicly available",
+    "Company size does not match selected employee ranges",
 )
 
 _REVIEW_NOTE_PREFIXES = (
@@ -84,6 +86,7 @@ def review_lead_quality(lead, campaign) -> dict:
         decision_maker_titles=targeting.get("decision_maker_titles") or None,
         decision_maker_departments=targeting.get("decision_maker_departments") or None,
         target_industries=targeting.get("industries") or None,
+        company_sizes=targeting.get("company_sizes") or None,
     )
 
     notes = [
