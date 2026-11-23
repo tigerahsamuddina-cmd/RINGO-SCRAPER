@@ -2463,3 +2463,23 @@ html[data-theme="night"] .table-footer,html[data-theme="night"] .page-footer{col
 .company-size-option{min-height:40px;display:flex;align-items:center;gap:8px;padding:9px 11px;border:1px solid #e5eaf0;border-radius:9px;background:#fbfcfe;color:#53647b;font-size:10px;font-weight:700}
 .company-size-option input{width:14px;height:14px;accent-color:#b68a4a}
 @media(max-width:600px){.company-size-options{grid-template-columns:repeat(2,minmax(0,1fr))}}
+
+
+/* Improve contrast for the light contact controls embedded in dark lead rows. */
+html:is([data-theme="dark"],[data-theme="night"]) .people-count-button{color:#26364b;background:#f8fafc;border-color:#cbd5e1}
+html:is([data-theme="dark"],[data-theme="night"]) .people-count-button strong{color:#24364d}
+html:is([data-theme="dark"],[data-theme="night"]) .people-count-button .people-preview b{color:#26364b}
+html:is([data-theme="dark"],[data-theme="night"]) .people-count-button .people-preview small{color:#64748b}
+html:is([data-theme="dark"],[data-theme="night"]) .people-count-button>svg{color:#64748b}
+html:is([data-theme="dark"],[data-theme="night"]) .company-name-button{color:#e7edf5}
+html:is([data-theme="dark"],[data-theme="night"]) .company-name-button svg{color:#9babc0}
+html:is([data-theme="dark"],[data-theme="night"]) .company-copy>a{color:#d6ad64}
+html:is([data-theme="dark"],[data-theme="night"]) .lead-table thead{background:#192a40}
+html:is([data-theme="dark"],[data-theme="night"]) .lead-table th{color:#c1ccda;border-bottom-color:#34465e}
+html:is([data-theme="dark"],[data-theme="night"]) .lead-table td{color:#c0ccda;border-bottom-color:#2a3a50}
+html:is([data-theme="dark"],[data-theme="night"]) .lead-row:hover{background:#17283d}
+html:is([data-theme="dark"],[data-theme="night"]) .location-cell{color:#c0ccda}
+html:is([data-theme="dark"],[data-theme="night"]) .location-cell svg,html:is([data-theme="dark"],[data-theme="night"]) .contact-cell svg{color:#9babc0}
+html:is([data-theme="dark"],[data-theme="night"]) .contact-cell>span{color:#c0ccda}
+html:is([data-theme="dark"],[data-theme="night"]) .company-logo{border-color:#3a4b62}
+html[data-theme="night"] .people-count-button{background:#f8fafc;color:#26364b}
