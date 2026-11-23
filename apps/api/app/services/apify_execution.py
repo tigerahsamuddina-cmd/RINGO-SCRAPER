@@ -358,6 +358,38 @@ def import_dataset_items(
     return result
 
 
+APIFY_DATASET_PAGE_SIZE = 250
+
+
+def import_run_dataset(
+    db,
+    request_record: CampaignApifyRunRequest,
+    actor: CampaignApifyActor,
+    provider: ApifyProvider,
+    dataset_id: str,
+    max_items: int,
+) -> dict:
+    """Read and commit a bounded dataset in pages; retries are safe via item hashes."""
+    try:
+        total_limit = max(1, min(int(max_items), 10000))
+    except (TypeError, ValueError, OverflowError):
+        total_limit = 1000
+    aggregate = {"seen": 0, "inserted": 0, "updated": 0, "skipped": 0}
+    offset = 0
+    while offset < total_limit:
+        page_limit = min(APIFY_DATASET_PAGE_SIZE, total_limit - offset)
+        page = provider.dataset_items(dataset_id, limit=page_limit, offset=offset)
+        if not page:
+            break
+        result = import_dataset_items(db, request_record, actor, page)
+        for key in aggregate:
+            aggregate[key] += int(result.get(key, 0))
+        offset += len(page)
+        if len(page) < page_limit:
+            break
+    return aggregate
+
+
 def _release_failed_start(db, request_record: CampaignApifyRunRequest, actor_email: str, reason: str) -> None:
     policy = db.scalar(select(CampaignApifyExecutionPolicy).where(
         CampaignApifyExecutionPolicy.campaign_id == request_record.campaign_id
@@ -583,11 +615,14 @@ def _monitor_running_requests(session_factory, provider: ApifyProvider) -> dict:
                 if request_record is None or actor is None:
                     continue
                 try:
-                    items = provider.dataset_items(
+                    imported = import_run_dataset(
+                        db,
+                        request_record,
+                        actor,
+                        provider,
                         run_info["dataset_id"],
-                        limit=int(policy.max_result_items or 1000),
+                        int(policy.max_result_items or 1000),
                     )
-                    imported = import_dataset_items(db, request_record, actor, items)
                     outcomes["imported"] += imported["inserted"] + imported["updated"]
                 except ApifyProviderError as exc:
                     logger.warning("Dataset import for Apify run %s can be retried: %s", run_id, str(exc))
