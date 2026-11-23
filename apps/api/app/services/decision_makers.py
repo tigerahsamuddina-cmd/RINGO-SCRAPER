@@ -32,6 +32,10 @@ ROLE_PATTERNS = {
     "director_it": r"\b(?:(?:it|technology) director|director of (?:it|technology))\b",
     "director_engineering": r"\b(?:engineering director|director of engineering)\b",
     "general_manager": r"\bgeneral manager\b",
+    "operations_manager": r"\boperations manager\b",
+    "service_manager": r"\bservice manager\b",
+    "director_operations": r"\b(?:director of operations|operations director)\b",
+    "field_operations_manager": r"\bfield operations manager\b",
     "head": r"\bhead of\b",
     "director": r"\bdirector\b",
     "vp": r"\b(?:vp|vice president)\b",
@@ -43,14 +47,16 @@ EXECUTIVE_ROLES = {
     "managing_director", "managing_partner",
     "principal", "partner", "cto", "cio",
     "ciso", "coo", "cfo", "cmo", "cro",
-    "cco", "cpo",
+    "cco", "cpo", "general_manager",
 }
 
 SENIOR_ROLES = {
     "vp_sales", "vp_marketing", "vp_it",
     "director_sales", "director_marketing",
     "director_it", "director_engineering",
-    "general_manager", "head", "director", "vp",
+    "general_manager", "operations_manager", "service_manager",
+    "director_operations", "field_operations_manager",
+    "head", "director", "vp",
 }
 
 DEPARTMENT_TERMS = {
@@ -71,7 +77,10 @@ DEPARTMENT_TERMS = {
         "technology", "it", "engineering",
         "cybersecurity", "security",
     ),
-    "operations": ("operations", "operational"),
+    "operations": (
+        "operations", "operational", "service manager",
+        "field service", "service operations",
+    ),
     "finance": ("finance", "accounting"),
     "executive": ("executive",),
     "product": ("product",),
