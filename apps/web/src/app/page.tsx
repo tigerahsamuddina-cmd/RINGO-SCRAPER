@@ -449,6 +449,7 @@ function DashboardWorkspace() {
   const [search, setSearch] = useState("");
   const [statusFilter, setStatusFilter] = useState("active");
   const [selectedLead, setSelectedLead] = useState<number | null>(null);
+  const [expandedDecisionMakersLead, setExpandedDecisionMakersLead] = useState<number | null>(null);
   const [copiedLeadValue, setCopiedLeadValue] = useState<string | null>(null);
   const [showCreate, setShowCreate] = useState(false);
   const [saving, setSaving] = useState(false);
@@ -1114,6 +1115,7 @@ function DashboardWorkspace() {
   useEffect(() => {
     setSelectedLeadIds([]);
     setSelectedLead(null);
+    setExpandedDecisionMakersLead(null);
     setDeleteMessage("");
   }, [activeId, search, statusFilter]);
 
@@ -1979,8 +1981,9 @@ function DashboardWorkspace() {
                         selectable={user.role === "owner"}
                         selected={selectedLeadIds.includes(lead.id)}
                         onSelect={() => toggleLeadSelection(lead.id)}
-                        expanded={selectedLead === lead.id}
-                        onToggle={() => setSelectedLead((current) => current === lead.id ? null : lead.id)}
+                        expanded={expandedDecisionMakersLead === lead.id}
+                        onToggle={() => setExpandedDecisionMakersLead((current) => current === lead.id ? null : lead.id)}
+                        onOpenLead={() => setSelectedLead(lead.id)}
                       />
                     ))}
                   </tbody>
@@ -3256,6 +3259,7 @@ function FragmentLead({
   onSelect,
   expanded,
   onToggle,
+  onOpenLead,
 }: {
   lead: Lead;
   selectable: boolean;
@@ -3263,6 +3267,7 @@ function FragmentLead({
   onSelect: () => void;
   expanded: boolean;
   onToggle: () => void;
+  onOpenLead: () => void;
 }) {
   const people = lead.decision_makers || [];
   const website = lead.website
@@ -3286,17 +3291,31 @@ function FragmentLead({
           <div className="company-cell">
             <CompanyLogo name={lead.company_name} website={lead.website} />
             <div className="company-copy">
-              <button onClick={onToggle} className="company-name-button">{lead.company_name}<ChevronRight size={13} /></button>
+              <button onClick={onOpenLead} className="company-name-button" aria-label={"Open details for " + lead.company_name}>{lead.company_name}<ChevronRight size={13} /></button>
               {website ? <a href={website} target="_blank" rel="noreferrer">{website.replace(/^https?:\/\//, "").replace(/^www\./, "")} <ExternalLink size={11} /></a> : <span>Website not found</span>}
             </div>
           </div>
         </td>
         <td><div className="location-cell"><MapPin size={14} /><span>{[lead.city, lead.region, lead.country].filter(Boolean).join(", ") || lead.address || "—"}</span></div></td>
-        <td><button className="people-count-button" onClick={onToggle}><Users size={15} /><strong>{people.length}</strong><span className="people-preview"><b>{people[0]?.name || (people.length ? "Name unavailable" : "No contact yet")}</b><small>{people[0]?.title || (people.length ? "Title not available" : "Decision-maker needed")}</small></span><ChevronDown size={13} /></button></td>
+        <td><button className="people-count-button" onClick={onToggle} aria-expanded={expanded}><Users size={15} /><strong>{people.length}</strong><span className="people-preview"><b>{people[0]?.name || (people.length ? "Name unavailable" : "No contact yet")}</b><small>{people[0]?.title || (people.length ? "Title not available" : "Decision-maker needed")}</small></span><ChevronDown size={13} /></button></td>
         <td><div className="contact-cell">{lead.emails?.[0] ? <><span><Mail size={12} />{lead.emails[0]}</span><Badge tone={isPersonalEmail(lead.emails[0]) ? "amber" : "neutral"}>{isPersonalEmail(lead.emails[0]) ? "PERSONAL · VERIFY" : "DOMAIN · UNVERIFIED"}</Badge></> : <span className="missing">No email</span>}{lead.phones?.[0] ? <span><Phone size={12} />{lead.phones[0]}</span> : <span className="missing">No phone</span>}</div></td>
         <td><div className="score-cell"><div className="score-track"><span style={{ width: `${Math.max(0, Math.min(100, lead.score))}%` }} /></div><strong>{lead.score}</strong></div></td>
         <td><Badge tone={statusTone(lead.status)}>{lead.status.replaceAll("_", " ")}</Badge></td>
       </tr>
+      {expanded && (
+        <tr className="decision-maker-dropdown-row"><td colSpan={selectable ? 7 : 6}>
+          <div className="decision-maker-dropdown">
+            <div className="decision-maker-dropdown-heading"><strong>Decision-makers at {lead.company_name}</strong><span>{people.length} contacts</span></div>
+            {people.length ? people.map((person, index) => (
+              <div className="decision-maker-dropdown-person" key={(person.name || "contact") + "-" + index}>
+                <div className="person-avatar">{initials(person.name || "Unknown")}</div>
+                <div className="decision-maker-dropdown-info"><strong>{person.name || "Unknown contact"}</strong><span>{person.title || "Title not available"}</span>{person.location && <small>{person.location}</small>}</div>
+                {person.linkedin_url && <a href={person.linkedin_url} target="_blank" rel="noreferrer">LinkedIn <ExternalLink size={12} /></a>}
+              </div>
+            )) : <p className="lead-drawer-empty">No decision-makers identified yet.</p>}
+          </div>
+        </td></tr>
+      )}
     </>
   );
 }
