@@ -654,12 +654,16 @@ class ApifyProvider:
             raise ApifyProviderError(None, "Apify returned an unsupported abort status.")
         return {"run_id": normalized_id, "status": status}
 
-    def dataset_items(self, dataset_id: str, limit: int = 1000) -> list[dict]:
+    def dataset_items(self, dataset_id: str, limit: int = 250, offset: int = 0) -> list[dict]:
         """Read a bounded page from a dataset belonging to a tracked Actor run."""
         normalized_id = str(dataset_id or "").strip()
         if not re.fullmatch(r"[A-Za-z0-9_-]{5,100}", normalized_id):
             raise ApifyProviderError(None, "Invalid Apify dataset ID format.")
-        bounded = max(1, min(int(limit), 10000))
+        bounded = max(1, min(int(limit), 1000))
+        try:
+            selected_offset = max(0, min(int(offset), 1_000_000))
+        except (TypeError, ValueError, OverflowError):
+            raise ApifyProviderError(None, "Invalid Apify dataset offset.")
         token = (settings.apify_api_token or "").strip()
         if not token:
             raise ApifyProviderError(None, "Apify API token is not configured.")
@@ -670,7 +674,7 @@ class ApifyProvider:
                 headers={"Authorization": f"Bearer {token}", "Accept": "application/json"},
                 follow_redirects=False,
             ) as client:
-                response = client.get(endpoint, params={"format": "json", "limit": bounded, "clean": "true"})
+                response = client.get(endpoint, params={"format": "json", "limit": bounded, "offset": selected_offset, "clean": "true"})
                 if response.status_code >= 400:
                     status = response.status_code
                     message = {
