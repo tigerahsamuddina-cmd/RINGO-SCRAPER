@@ -68,6 +68,19 @@ def run_migrations(engine: Engine) -> None:
                     f"ALTER TABLE website_enrichment_cache ADD COLUMN {column_name} {column_type}"
                 ))
 
+    # Public-data enrichment metadata is additive; preserve all existing leads.
+    refreshed_lead_columns = {
+        column["name"] for column in inspect(engine).get_columns("leads")
+    } if "leads" in set(inspect(engine).get_table_names()) else set()
+    if "leads" in set(inspect(engine).get_table_names()) and "public_data" not in refreshed_lead_columns:
+        with engine.begin() as connection:
+            connection.execute(
+                text("ALTER TABLE leads ADD COLUMN public_data JSON NOT NULL DEFAULT '{}'")
+            )
+
+    from app.models.entities import PublicCompanyDataCache
+    PublicCompanyDataCache.__table__.create(bind=engine, checkfirst=True)
+
     from app.models.entities import CampaignApifyExecutionPolicy
 
     CampaignApifyExecutionPolicy.__table__.create(
