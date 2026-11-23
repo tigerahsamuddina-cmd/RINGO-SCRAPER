@@ -1608,10 +1608,14 @@ def export_leads(campaign_id: int, db: Session = Depends(get_db)):
 
     output = io.StringIO()
     writer = csv.writer(output)
-    writer.writerow(["Company", "Website", "Industry", "Address", "City", "Region", "Country", "Phones", "Emails", "LinkedIn", "Decision Makers", "Score", "Status", "Sources"])
+    writer.writerow(["Company", "Website", "Industry", "Address", "City", "Region", "Country", "Employee Count", "Employee Range", "Annual Revenue", "Founded Year", "Company Type", "Headquarters", "Firmographic Source", "Phones", "Emails", "LinkedIn", "Decision Makers", "Score", "Status", "Sources"])
     for lead, quality in reviewed:
         writer.writerow([
             lead.company_name, lead.website or "", lead.industry or "", lead.address or "", lead.city or "", lead.region or "", lead.country or "",
+            lead.employee_count if lead.employee_count is not None else "",
+            lead.employee_range or "", lead.annual_revenue or "",
+            lead.founded_year if lead.founded_year is not None else "",
+            lead.company_type or "", lead.headquarters or "", lead.firmographic_source or "",
             " | ".join(quality["phones"]), " | ".join(quality["emails"]), lead.linkedin_url or "", " | ".join((p.get("name", "") + (f" ({p.get('title','')})" if p.get("title") else "")) for p in (lead.decision_makers or []) if isinstance(p, dict)),
             quality["score"], quality["status"], " | ".join(lead.source_names or []),
         ])
