@@ -772,6 +772,7 @@ def test_enrichment_report_includes_company_website_failure_details(monkeypatch)
                 "attempts": 3,
                 "http_status": None,
                 "content_type": None,
+                "retries_exhausted": True,
             }
         }
 
