@@ -503,6 +503,14 @@ def _persist_new_discovery_leads(
                 emails=candidate["emails"],
                 linkedin_url=None,
                 decision_makers=candidate["decision_makers"],
+                employee_count=candidate.get("employee_count"),
+                employee_range=candidate.get("employee_range"),
+                annual_revenue=candidate.get("annual_revenue"),
+                founded_year=candidate.get("founded_year"),
+                company_type=candidate.get("company_type"),
+                headquarters=candidate.get("headquarters"),
+                firmographic_source=candidate.get("firmographic_source"),
+                firmographic_confidence=candidate.get("firmographic_confidence"),
                 industry_match=candidate["industry_match"],
                 location_match=candidate["location_match"],
                 description=candidate["description"],
@@ -1074,6 +1082,14 @@ def run_discovery_job(
                     candidate["decision_makers"],
                 )
 
+                for field in (
+                    "employee_count", "employee_range", "annual_revenue",
+                    "founded_year", "company_type", "headquarters",
+                    "firmographic_source", "firmographic_confidence",
+                ):
+                    if candidate.get(field) is not None:
+                        setattr(existing, field, candidate[field])
+
                 existing.source_names = _merge_unique(
                     existing.source_names,
                     candidate["source_names"],
@@ -1153,6 +1169,14 @@ def run_discovery_job(
                         emails=candidate["emails"],
                         linkedin_url=None,
                         decision_makers=candidate["decision_makers"],
+                        employee_count=candidate.get("employee_count"),
+                        employee_range=candidate.get("employee_range"),
+                        annual_revenue=candidate.get("annual_revenue"),
+                        founded_year=candidate.get("founded_year"),
+                        company_type=candidate.get("company_type"),
+                        headquarters=candidate.get("headquarters"),
+                        firmographic_source=candidate.get("firmographic_source"),
+                        firmographic_confidence=candidate.get("firmographic_confidence"),
                         industry_match=candidate["industry_match"],
                         location_match=candidate["location_match"],
                         description=candidate["description"],
