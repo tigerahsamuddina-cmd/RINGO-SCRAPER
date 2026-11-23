@@ -274,6 +274,10 @@ a { color: inherit; }
 .lead-row.expanded .company-name-button svg { transform: rotate(90deg); }
 .company-copy > a { display: inline-flex; align-items: center; gap: 4px; max-width: 210px; overflow: hidden; color: #8a9bb2; text-decoration: none; font-size: 8px; text-overflow: ellipsis; }
 .company-copy > a:hover { color: #5271df; }
+.company-size-cell { display: flex; flex-direction: column; gap: 3px; min-width: 105px; }
+.company-size-cell strong { color: var(--text-primary); font-size: 12px; font-weight: 700; }
+.company-size-cell small { color: var(--text-muted); font-size: 10px; line-height: 1.35; }
+
 .location-cell { display: flex; align-items: center; gap: 5px; max-width: 165px; color: #8291a5; white-space: normal; line-height: 1.4; }
 .location-cell svg { flex-shrink: 0; color: #aab5c3; }
 .people-count-button { display: inline-flex; align-items: center; gap: 5px; padding: 5px 7px; border: 1px solid #e7ecf4; border-radius: 6px; background: #fff; color: #75849b; font-size: 8px; }
