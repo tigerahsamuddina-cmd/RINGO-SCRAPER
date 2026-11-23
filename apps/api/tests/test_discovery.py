@@ -1359,11 +1359,18 @@ def test_other_primary_industry_does_not_become_a_search_category():
     ]
 
 
-def test_provider_budget_ignores_unsupported_industry_combinations():
-    supported_industries = ["Roofing", "HVAC", "Plumbing", "Electrical", "Air Conditioning"]
-    locations = ["Houston", "Dallas", "Austin", "San Antonio", "Fort Worth"]
-    combinations = len(supported_industries) * len(locations)
-    allocated_limit = max(1, (50 + combinations - 1) // combinations)
+def test_overture_provider_budget_counts_unique_category_mappings():
+    industries = [
+        "Roofing", "Residential Roofing", "Commercial Roofing",
+        "HVAC", "HVAC Contractors", "Air Conditioning", "Heating",
+        "Plumbing", "Residential Plumbing", "Commercial Plumbing",
+        "Electrical", "Electrical Contractors", "Home Services",
+    ]
 
-    assert combinations == 25
-    assert allocated_limit == 2
+    keys = discovery._provider_industry_search_keys(
+        discovery.OvertureProvider,
+        industries,
+    )
+
+    # Roofing, HVAC, plumbing, electrical, and the broad home-services union.
+    assert len(keys) == 5
