@@ -204,6 +204,14 @@ class LeadRead(BaseModel):
     emails: list[str]
     linkedin_url: str | None
     decision_makers: list[dict]
+    employee_count: int | None = None
+    employee_range: str | None = None
+    annual_revenue: str | None = None
+    founded_year: int | None = None
+    company_type: str | None = None
+    headquarters: str | None = None
+    firmographic_source: str | None = None
+    firmographic_confidence: float | None = None
     industry_match: bool
     location_match: bool
     description: str | None
