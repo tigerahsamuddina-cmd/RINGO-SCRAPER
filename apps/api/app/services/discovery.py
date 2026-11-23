@@ -172,9 +172,12 @@ def _campaign_search_industries(campaign) -> list[str]:
     )
     selected = _unique_target_values(targeting.get("industries"))
 
-    # Preserve a specific campaign industry as the primary search category.
-    # "General" remains a fallback label, not an additional search category.
-    if primary_industry and primary_industry[0].casefold() != "general":
+    # "General" and "Other" are UI fallback labels, not searchable
+    # business categories. Specific target industries define the actual search.
+    if (
+        primary_industry
+        and primary_industry[0].casefold() not in {"general", "other"}
+    ):
         selected = _unique_target_values(primary_industry + selected)
 
     selected.extend(
@@ -572,11 +575,33 @@ def run_discovery_job(
         logs: list[dict] = []
         providers_used: list[str] = []
 
-        per_search_limit = max(
-            1,
-            (job.requested_limit + search_combinations - 1)
-            // search_combinations,
-        )
+        # Allocate the requested lead budget across combinations that
+        # this provider can actually search. Unsupported industry labels must
+        # not dilute the per-query limit. OSM remains capped at four requests.
+        osm_search_budget = 4
+        provider_limits = {}
+        for provider_instance in providers:
+            supports = getattr(provider_instance, "supports_industry", None)
+            supported_count = sum(
+                1
+                for industry in industries
+                if not callable(supports) or supports(industry)
+            )
+            eligible_combinations = supported_count * len(locations)
+            if provider_instance.name.casefold().startswith("openstreetmap"):
+                eligible_combinations = min(
+                    eligible_combinations,
+                    osm_search_budget,
+                )
+            provider_limits[provider_instance.name] = (
+                max(
+                    1,
+                    (job.requested_limit + eligible_combinations - 1)
+                    // eligible_combinations,
+                )
+                if eligible_combinations
+                else 1
+            )
 
         filter_counts = {
             "missing_website": 0,
@@ -594,8 +619,6 @@ def run_discovery_job(
         )
 
         saved_during_discovery: set[str] = set()
-        osm_search_budget = 4
-
         # Public Overpass is shared community infrastructure. A broad campaign
         # can expand into dozens of industry/location combinations, so bound
         # this provider to four requests per run even when it is selected alone.
@@ -678,7 +701,7 @@ def run_discovery_job(
                         items = provider.search(
                             industry,
                             location,
-                            per_search_limit,
+                            provider_limits[provider.name],
                         )
 
                         if provider.name not in providers_used:
