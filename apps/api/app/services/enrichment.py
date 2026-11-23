@@ -1103,7 +1103,14 @@ def _fetch_html_with_final_url(client, url, diagnostics=None):
     max_attempts = 3
     requests_attempted = 0
 
-    def fail(category, message, *, status=None, content_type=None):
+    def fail(
+        category,
+        message,
+        *,
+        status=None,
+        content_type=None,
+        retries_exhausted=False,
+    ):
         if diagnostics is not None:
             diagnostics.clear()
             diagnostics.update({
@@ -1112,6 +1119,7 @@ def _fetch_html_with_final_url(client, url, diagnostics=None):
                 "attempts": requests_attempted,
                 "http_status": status,
                 "content_type": content_type,
+                "retries_exhausted": retries_exhausted,
             })
         return None
 
@@ -1181,6 +1189,7 @@ def _fetch_html_with_final_url(client, url, diagnostics=None):
                                 f"Website returned HTTP {status}."
                                 + (" Retries were exhausted." if transient else ""),
                                 status=status,
+                                retries_exhausted=transient,
                             )
 
                         retry_after = response.headers.get("retry-after", "")
@@ -1224,20 +1233,36 @@ def _fetch_html_with_final_url(client, url, diagnostics=None):
 
             except httpx.TimeoutException:
                 if attempt + 1 >= max_attempts:
-                    return fail("timeout", "Website request timed out after retries.")
+                    return fail(
+                        "timeout",
+                        "Website request timed out after retries.",
+                        retries_exhausted=True,
+                    )
                 time.sleep((0.25, 0.75)[min(attempt, 1)])
             except httpx.ConnectError:
                 if attempt + 1 >= max_attempts:
-                    return fail("connection_error", "Could not establish a connection to the website.")
+                    return fail(
+                        "connection_error",
+                        "Could not establish a connection to the website.",
+                        retries_exhausted=True,
+                    )
                 time.sleep((0.25, 0.75)[min(attempt, 1)])
             except (httpx.NetworkError, OSError):
                 if attempt + 1 >= max_attempts:
-                    return fail("network_error", "A network error prevented the website request.")
+                    return fail(
+                        "network_error",
+                        "A network error prevented the website request.",
+                        retries_exhausted=True,
+                    )
                 time.sleep((0.25, 0.75)[min(attempt, 1)])
             except (httpx.HTTPError, UnicodeError, ValueError):
                 return fail("request_error", "The website request could not be completed.")
         else:
-            return fail("retry_exhausted", "Website request retries were exhausted.")
+            return fail(
+                "retry_exhausted",
+                "Website request retries were exhausted.",
+                retries_exhausted=True,
+            )
 
         # A redirect changed current_url; validate and fetch the new target.
         continue
@@ -1959,6 +1984,7 @@ def enrich_candidates(
                     "attempts": 0,
                     "http_status": None,
                     "content_type": None,
+                    "retries_exhausted": False,
                 })
                 continue
 
@@ -1973,6 +1999,7 @@ def enrich_candidates(
                     "attempts": 0,
                     "http_status": None,
                     "content_type": None,
+                    "retries_exhausted": False,
                 })
                 continue
 
@@ -1987,6 +2014,7 @@ def enrich_candidates(
                     "attempts": int(failure.get("attempts") or 0),
                     "http_status": failure.get("http_status"),
                     "content_type": str(failure.get("content_type") or "")[:100] or None,
+                    "retries_exhausted": bool(failure.get("retries_exhausted")),
                 })
                 continue
 
