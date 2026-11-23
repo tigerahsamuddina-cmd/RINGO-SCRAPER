@@ -789,3 +789,35 @@ def test_enrichment_report_includes_company_website_failure_details(monkeypatch)
         "http_status": None,
         "content_type": None,
     }]
+
+
+def test_enrichment_report_lists_successful_sites_without_firmographics(monkeypatch):
+    monkeypatch.setattr(enrichment.settings, "website_enrichment_enabled", True)
+    monkeypatch.setattr(enrichment.settings, "website_enrichment_max_leads", 50)
+
+    def successful_but_no_firmographics(candidate):
+        return {
+            "emails": [],
+            "phones": [],
+            "decision_makers": [],
+            "description": "Local contractor serving the area.",
+            "employee_count": None,
+            "employee_range": None,
+            "annual_revenue": None,
+        }
+
+    monkeypatch.setattr(enrichment, "_enrich_one", successful_but_no_firmographics)
+    report = enrichment.enrich_candidates([{
+        "company_name": "Acme Roofing",
+        "website": "https://acme.test",
+    }])
+
+    assert report["errors"] == 0
+    assert report["failures"] == []
+    assert report["website_checks"] == [{
+        "company_name": "Acme Roofing",
+        "website": "https://acme.test/",
+        "employee_data_found": False,
+        "revenue_data_found": False,
+        "firmographic_data_detected": False,
+    }]
