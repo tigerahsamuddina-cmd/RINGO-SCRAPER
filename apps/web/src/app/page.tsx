@@ -1060,6 +1060,12 @@ function DashboardWorkspace() {
     (job) => job.status === "running" || job.status === "queued"
   ) || null;
 
+  useEffect(() => {
+    setSelectedLeadIds([]);
+    setSelectedLead(null);
+    setDeleteMessage("");
+  }, [activeId, search, statusFilter]);
+
   const filteredLeads = useMemo(() => {
     return leads.filter((lead) => {
       const peopleText = (lead.decision_makers || [])
@@ -2922,10 +2928,16 @@ export default function DashboardPage() {
 
 function FragmentLead({
   lead,
+  selectable,
+  selected,
+  onSelect,
   expanded,
   onToggle,
 }: {
   lead: Lead;
+  selectable: boolean;
+  selected: boolean;
+  onSelect: () => void;
   expanded: boolean;
   onToggle: () => void;
 }) {
@@ -2937,6 +2949,16 @@ function FragmentLead({
   return (
     <>
       <tr className={`lead-row ${expanded ? "expanded" : ""}`}>
+        {selectable && (
+          <td className="lead-select-cell">
+            <input
+              type="checkbox"
+              checked={selected}
+              onChange={onSelect}
+              aria-label={`Select ${lead.company_name}`}
+            />
+          </td>
+        )}
         <td>
           <div className="company-cell">
             <div className="company-avatar">{initials(lead.company_name)}</div>
@@ -2953,7 +2975,7 @@ function FragmentLead({
         <td><Badge tone={statusTone(lead.status)}>{lead.status.replaceAll("_", " ")}</Badge></td>
       </tr>
       {expanded && (
-        <tr className="detail-row"><td colSpan={6}>
+        <tr className="detail-row"><td colSpan={selectable ? 7 : 6}>
           <div className="lead-detail">
             <div className="detail-heading"><div><span className="section-kicker">CONTACT INTELLIGENCE</span><h3>Decision-makers at {lead.company_name}</h3></div><Badge tone={people.length ? "green" : "neutral"}>{people.length} identified</Badge></div>
             {people.length === 0 ? <div className="no-people">No decision-makers have been identified for this company yet.</div> : (
