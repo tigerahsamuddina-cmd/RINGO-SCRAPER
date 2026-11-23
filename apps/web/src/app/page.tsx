@@ -192,7 +192,8 @@ type ApifyExecutionStatus = {
   deployment_master_switch: boolean;
   apify_token_configured: boolean;
   campaign_execution_enabled: boolean;
-  worker_can_start_runs: boolean;
+  worker_dispatch_gates_open: boolean;
+  worker_service_deployed_by_this_change: boolean;
   requires_owner_approval: boolean;
   run_requests: Record<string, number>;
   warning: string;
@@ -1950,7 +1951,7 @@ function DashboardWorkspace() {
                                 title={!isAllowlisted ? "Owner must add this Actor to the campaign allowlist first." : !actor.input_schema_fetched_at ? "Inspect Actor inputs before requesting approval." : undefined}
                               >
                                 {actorRunRequestSavingId === actor.actor_id ? <LoaderCircle size={14} className="spin" /> : <ShieldCheck size={14} />}
-                                {existingRequest ? (existingRequest.status === "APPROVED_STAGED" ? "Approved · staged" : existingRequest.status === "RUNNING" ? "Running" : "Approval pending") : "Request approval"}
+                                {existingRequest ? (existingRequest.status === "APPROVED_STAGED" ? "Approved · staged" : existingRequest.status === "STARTING" ? "Starting…" : existingRequest.status === "RUNNING" ? "Running" : "Approval pending") : "Request approval"}
                               </button>
                             );
                           })()}
@@ -1974,7 +1975,7 @@ function DashboardWorkspace() {
                     <strong>Campaign budget & resource limits</strong>
                     <span>Set the rules RINGO must check before any Actor could run.</span>
                   </div>
-                  <Badge tone={actorPolicy?.execution_enabled ? "red" : "amber"}>
+                  <Badge tone={actorPolicy?.execution_enabled ? "green" : "amber"}>
                     {actorPolicy?.execution_enabled ? "Execution enabled" : "Execution locked"}
                   </Badge>
                 </div>
