@@ -116,12 +116,24 @@ def assess_industry_match(lead: dict, target_industry: str) -> bool:
         "equipment distributor",
         "supply house",
         "building materials",
+        "building products",
+        "roofing materials",
+        "roofing products",
+        "roofing systems manufacturer",
+        "manufacturer",
+        "manufacturing",
+        "manufacturer of",
+        "fiberglass",
+        "glass fiber",
+        "material supplier",
+        "materials supplier",
+        "distribution center",
     )
 
-    # A business primarily identified as a supplier should not qualify
-    # unless its description also provides positive service evidence.
+    # Company descriptions are included because manufacturers may not identify
+    # themselves as suppliers in their display name or provider category.
     supplier_evidence = any(
-        term in f"{name} {industry}"
+        term in f"{name} {industry} {description}"
         for term in supplier_terms
     )
 
@@ -168,14 +180,29 @@ def assess_industry_match(lead: dict, target_industry: str) -> bool:
                 "roofing",
                 "roofer",
             ),
+            # Keep generic "roofing" out of description service evidence:
+            # material manufacturers often use that word without installing
+            # or repairing roofs for customers.
             "service": (
-                "roofing",
-                "roofer",
                 "roof repair",
                 "roof replacement",
                 "roof installation",
+                "roofing installation",
                 "shingle installation",
                 "roof inspection",
+                "roof maintenance",
+                "roofing contractor",
+                "roofing contractors",
+                "roofing services",
+                "commercial roofing contractor",
+                "residential roofing contractor",
+                "re-roof",
+                "reroof",
+                "storm damage roof repair",
+            ),
+            "name": (
+                "roofing",
+                "roofer",
             ),
         },
         "electrical": {
@@ -212,10 +239,8 @@ def assess_industry_match(lead: dict, target_industry: str) -> bool:
         for term in selected_rules["industry"]
     )
 
-    name_match = any(
-        term in name
-        for term in selected_rules["service"]
-    )
+    name_terms = selected_rules.get("name", selected_rules["service"])
+    name_match = any(term in name for term in name_terms)
 
     return industry_match or name_match or service_description
 
