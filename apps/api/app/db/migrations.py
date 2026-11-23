@@ -41,7 +41,11 @@ def run_migrations(engine: Engine) -> None:
     )
 
     # Add optional firmographic fields without disturbing existing prospect data.
-    lead_columns = {column["name"] for column in inspect(engine).get_columns("leads")}
+    existing_tables = set(inspect(engine).get_table_names())
+    lead_columns = (
+        {column["name"] for column in inspect(engine).get_columns("leads")}
+        if "leads" in existing_tables else set()
+    )
     cache_columns = {column["name"] for column in inspect(engine).get_columns("website_enrichment_cache")}
     firmographic_columns = {
         "employee_count": "INTEGER",
@@ -55,7 +59,7 @@ def run_migrations(engine: Engine) -> None:
     }
     with engine.begin() as connection:
         for column_name, column_type in firmographic_columns.items():
-            if column_name not in lead_columns:
+            if "leads" in existing_tables and column_name not in lead_columns:
                 connection.execute(text(
                     f"ALTER TABLE leads ADD COLUMN {column_name} {column_type}"
                 ))
