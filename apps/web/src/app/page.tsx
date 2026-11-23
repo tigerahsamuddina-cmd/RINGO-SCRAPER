@@ -487,6 +487,16 @@ function DashboardWorkspace() {
   const [decisionMakerMessage, setDecisionMakerMessage] = useState("");
   const [enrichingFirmographics, setEnrichingFirmographics] = useState(false);
   const [firmographicsMessage, setFirmographicsMessage] = useState("");
+  const [firmographicsFailures, setFirmographicsFailures] = useState<Array<{
+    company_name: string;
+    website: string;
+    category: string;
+    message: string;
+    attempts?: number;
+    http_status?: number | null;
+    content_type?: string | null;
+    error_type?: string | null;
+  }>>([]);
   const [enrichingHunter, setEnrichingHunter] = useState(false);
   const [hunterMessage, setHunterMessage] = useState("");
   const [refreshing, setRefreshing] = useState(false);
@@ -1528,6 +1538,7 @@ function DashboardWorkspace() {
 
     setEnrichingFirmographics(true);
     setFirmographicsMessage("");
+    setFirmographicsFailures([]);
     setError("");
     try {
       const result = await api<{
@@ -1551,9 +1562,24 @@ function DashboardWorkspace() {
           sources_matched?: Record<string, number>;
           provider_errors?: number;
         };
-        provider_report: { errors?: number; network_attempted?: number; cache_saved?: number };
+        provider_report: {
+          errors?: number;
+          network_attempted?: number;
+          cache_saved?: number;
+          failures?: Array<{
+            company_name: string;
+            website: string;
+            category: string;
+            message: string;
+            attempts?: number;
+            http_status?: number | null;
+            content_type?: string | null;
+            error_type?: string | null;
+          }>;
+        };
       }>(`/campaigns/${campaignId}/firmographics?limit=100`, { method: "POST" });
 
+      setFirmographicsFailures(result.provider_report?.failures || []);
       await Promise.all([refreshCampaign(campaignId), refreshOverview()]);
       const errors = result.provider_report?.errors || 0;
       const publicData = result.public_data_report;
@@ -2154,6 +2180,29 @@ function DashboardWorkspace() {
 
               {decisionMakerMessage && <div className="inline-progress decision-maker-result" role="status"><CheckCircle2 size={15} />{decisionMakerMessage}</div>}
               {firmographicsMessage && <div className="inline-progress decision-maker-result" role="status"><CheckCircle2 size={15} />{firmographicsMessage}</div>}
+              {firmographicsFailures.length > 0 && (
+                <details className="website-failure-details">
+                  <summary>{firmographicsFailures.length} website request failure(s) — view diagnostics</summary>
+                  <div className="website-failure-list">
+                    {firmographicsFailures.map((failure, index) => (
+                      <div className="website-failure-item" key={`${failure.website}-${index}`}>
+                        <div className="website-failure-heading">
+                          <strong>{failure.company_name}</strong>
+                          <a href={failure.website} target="_blank" rel="noreferrer">{failure.website}</a>
+                        </div>
+                        <div className="website-failure-meta">
+                          <span>{failure.category.replaceAll("_", " ")}</span>
+                          {failure.http_status != null && <span>HTTP {failure.http_status}</span>}
+                          {failure.attempts != null && <span>{failure.attempts} request attempt(s)</span>}
+                          {failure.content_type && <span>{failure.content_type}</span>}
+                          {failure.error_type && <span>{failure.error_type}</span>}
+                        </div>
+                        <p>{failure.message}</p>
+                      </div>
+                    ))}
+                  </div>
+                </details>
+              )}
               {hunterMessage && <div className="inline-progress decision-maker-result" role="status"><CheckCircle2 size={15} />{hunterMessage}</div>}
               <div className="lead-summary-strip">
                 <div><span>COMPANIES</span><strong>{leads.length}</strong></div>
