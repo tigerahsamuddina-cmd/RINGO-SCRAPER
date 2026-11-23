@@ -388,3 +388,15 @@ def test_search_rejects_excessively_broad_bounding_box(monkeypatch):
 )
 def test_supports_industry(industry, expected):
     assert OvertureProvider.supports_industry(industry) is expected
+
+
+def test_industry_search_key_groups_category_aliases():
+    assert (
+        OvertureProvider.industry_search_key("HVAC")
+        == OvertureProvider.industry_search_key("Heating")
+        == OvertureProvider.industry_search_key("Air Conditioning")
+    )
+    assert (
+        OvertureProvider.industry_search_key("Roofing")
+        == OvertureProvider.industry_search_key("Residential Roofing")
+    )
