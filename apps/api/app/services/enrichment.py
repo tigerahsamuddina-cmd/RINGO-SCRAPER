@@ -1031,12 +1031,69 @@ def _parse_page(
 
 
 
-def _fetch_html_with_final_url(client, url):
-    """Fetch HTML with bounded retries for transient network/server failures.
+def _public_url_failure_reason(url: str) -> tuple[str, str]:
+    """Classify why a URL failed the public-network safety check."""
+    try:
+        parsed = urlsplit(str(url))
+        if parsed.scheme not in ("http", "https") or not parsed.hostname:
+            return "invalid_url", "Website URL must use HTTP or HTTPS and include a host."
+        if parsed.username or parsed.password:
+            return "unsafe_url", "Website URLs containing embedded credentials are blocked."
+        if parsed.port not in (None, 80, 443):
+            return "unsafe_url", "Website uses a non-standard port that RINGO blocks."
+        host = parsed.hostname.lower()
+        if host == "localhost" or host.endswith((".localhost", ".local", ".internal")):
+            return "unsafe_address", "Website resolves to a local or internal host."
+        try:
+            addresses = [ipaddress.ip_address(host)]
+        except ValueError:
+            try:
+                records = socket.getaddrinfo(
+                    host,
+                    parsed.port or (443 if parsed.scheme == "https" else 80),
+                    type=socket.SOCK_STREAM,
+                )
+            except socket.gaierror:
+                return "dns_error", "DNS lookup failed for the website host."
+            except OSError:
+                return "dns_error", "The website host could not be resolved."
+            addresses = [
+                ipaddress.ip_address(record[4][0])
+                for record in records
+            ]
+        if not addresses:
+            return "dns_error", "The website host returned no IP addresses."
+        if not all(address.is_global for address in addresses):
+            return "unsafe_address", "Website resolves to a non-public IP address."
+    except (TypeError, ValueError):
+        return "invalid_url", "Website URL is invalid."
+    except OSError:
+        return "dns_error", "The website host could not be resolved."
+    return "url_validation_failed", "Website URL did not pass public-network validation."
+
+
+def _safe_diagnostic_website_url(url: str) -> str:
+    """Return a report-safe URL without credentials, query strings or fragments."""
+    try:
+        parsed = urlsplit(str(url))
+        host = parsed.hostname or ""
+        if ":" in host and not host.startswith("["):
+            host = f"[{host}]"
+        port = parsed.port
+        if port and port not in (80, 443):
+            host = f"{host}:{port}"
+        return f"{parsed.scheme}://{host}{parsed.path or '/'}"
+    except (TypeError, ValueError):
+        return "Invalid website URL"
+
+
+def _fetch_html_with_final_url(client, url, diagnostics=None):
+    """Fetch HTML with bounded retries and an optional structured failure record.
 
     Every retry and redirect is revalidated against the public-URL guard.
-    Permanent HTTP errors are not retried, and retry delays are capped to
-    avoid tying up a worker when a site is unavailable.
+    The optional diagnostics object is populated only when the homepage fetch
+    fails; callers that do not request diagnostics keep the original return
+    contract of (HTML, final URL) or None.
     """
     current_url = str(url)
     visited = set()
@@ -1044,42 +1101,65 @@ def _fetch_html_with_final_url(client, url):
     retryable_statuses = {408, 425, 429}
     max_redirects = 5
     max_attempts = 3
+    requests_attempted = 0
+
+    def fail(category, message, *, status=None, content_type=None):
+        if diagnostics is not None:
+            diagnostics.clear()
+            diagnostics.update({
+                "category": category,
+                "message": message,
+                "attempts": requests_attempted,
+                "http_status": status,
+                "content_type": content_type,
+            })
+        return None
 
     for redirect_count in range(max_redirects + 1):
         if not _is_public_url(current_url):
-            return None
+            category, message = _public_url_failure_reason(current_url)
+            return fail(category, message)
 
         try:
             request_key = str(httpx.URL(current_url))
-
             if request_key in visited:
-                return None
-
+                return fail("redirect_loop", "Website redirect loop detected.")
             visited.add(request_key)
         except (TypeError, ValueError):
-            return None
+            return fail("invalid_url", "Website URL could not be parsed.")
 
         for attempt in range(max_attempts):
             if not _is_public_url(current_url):
-                return None
+                category, message = _public_url_failure_reason(current_url)
+                return fail(category, message)
 
             try:
+                requests_attempted += 1
                 with client.stream("GET", current_url) as response:
                     if response.status_code in redirect_statuses:
                         location = response.headers.get("location")
-
-                        if not location or redirect_count >= max_redirects:
-                            return None
+                        if not location:
+                            return fail(
+                                "redirect_error",
+                                "Website returned a redirect without a Location header.",
+                                status=response.status_code,
+                            )
+                        if redirect_count >= max_redirects:
+                            return fail(
+                                "redirect_limit",
+                                "Website exceeded the five-redirect safety limit.",
+                                status=response.status_code,
+                            )
 
                         next_url = urljoin(str(response.url), location)
-
                         current_scheme = urlsplit(current_url).scheme
                         next_scheme = urlsplit(next_url).scheme
-
-                        # Do not allow HTTPS requests to downgrade to HTTP.
                         if current_scheme == "https" and next_scheme != "https":
-                            return None
-
+                            return fail(
+                                "redirect_downgrade",
+                                "Website attempted to redirect from HTTPS to HTTP.",
+                                status=response.status_code,
+                            )
                         current_url = next_url
                         break
 
@@ -1089,7 +1169,19 @@ def _fetch_html_with_final_url(client, url):
                             or 500 <= response.status_code <= 599
                         )
                         if not transient or attempt + 1 >= max_attempts:
-                            return None
+                            status = response.status_code
+                            category = (
+                                "rate_limited" if status == 429
+                                else "http_server_error" if status >= 500
+                                else "http_timeout" if status in (408, 425)
+                                else "http_error"
+                            )
+                            return fail(
+                                category,
+                                f"Website returned HTTP {status}."
+                                + (" Retries were exhausted." if transient else ""),
+                                status=status,
+                            )
 
                         retry_after = response.headers.get("retry-after", "")
                         try:
@@ -1099,47 +1191,58 @@ def _fetch_html_with_final_url(client, url):
                         time.sleep(delay)
                         continue
 
-                    content_type = response.headers.get(
-                        "content-type", ""
-                    ).lower()
-
+                    content_type = response.headers.get("content-type", "").lower()
                     if not any(
                         value in content_type
                         for value in ("text/html", "application/xhtml+xml")
                     ):
-                        return None
+                        return fail(
+                            "unsupported_content_type",
+                            "Website response was not HTML or XHTML.",
+                            status=response.status_code,
+                            content_type=content_type.split(";", 1)[0][:100],
+                        )
 
                     chunks = []
                     total = 0
-
                     for chunk in response.iter_bytes():
                         total += len(chunk)
-
                         if total > MAX_PAGE_BYTES:
-                            return None
-
+                            return fail(
+                                "response_too_large",
+                                f"Website HTML exceeded the {MAX_PAGE_BYTES}-byte limit.",
+                                status=response.status_code,
+                                content_type=content_type.split(";", 1)[0][:100],
+                            )
                         chunks.append(chunk)
 
                     html = b"".join(chunks).decode(
                         response.encoding or "utf-8",
                         errors="replace",
                     )
-
                     return html, str(response.url)
 
-            except (httpx.TimeoutException, httpx.NetworkError, OSError):
+            except httpx.TimeoutException:
                 if attempt + 1 >= max_attempts:
-                    return None
+                    return fail("timeout", "Website request timed out after retries.")
+                time.sleep((0.25, 0.75)[min(attempt, 1)])
+            except httpx.ConnectError:
+                if attempt + 1 >= max_attempts:
+                    return fail("connection_error", "Could not establish a connection to the website.")
+                time.sleep((0.25, 0.75)[min(attempt, 1)])
+            except (httpx.NetworkError, OSError):
+                if attempt + 1 >= max_attempts:
+                    return fail("network_error", "A network error prevented the website request.")
                 time.sleep((0.25, 0.75)[min(attempt, 1)])
             except (httpx.HTTPError, UnicodeError, ValueError):
-                return None
+                return fail("request_error", "The website request could not be completed.")
         else:
-            return None
+            return fail("retry_exhausted", "Website request retries were exhausted.")
 
         # A redirect changed current_url; validate and fetch the new target.
         continue
 
-    return None
+    return fail("redirect_limit", "Website exceeded the redirect safety limit.")
 
 
 def _fetch_html(client, url):
@@ -1468,10 +1571,21 @@ def _enrich_one(candidate):
         follow_redirects=False,
     ) as client:
 
-        homepage_result = _fetch_html_with_final_url(client, website)
+        homepage_diagnostics = {}
+        homepage_result = _fetch_html_with_final_url(
+            client,
+            website,
+            diagnostics=homepage_diagnostics,
+        )
 
         if not homepage_result:
-            return None
+            return {"_website_failure": homepage_diagnostics or {
+                "category": "unclassified_failure",
+                "message": "Homepage fetch failed without additional diagnostics.",
+                "attempts": 0,
+                "http_status": None,
+                "content_type": None,
+            }}
 
         homepage, final_website = homepage_result
         data = _parse_page(
@@ -1703,6 +1817,7 @@ def enrich_candidates(
         "cache_misses": 0,
         "cache_saved": 0,
         "network_attempted": 0,
+        "failures": [],
     }
 
     if not settings.website_enrichment_enabled:
@@ -1804,16 +1919,53 @@ def enrich_candidates(
 
         for future in as_completed(futures):
             identity, group_candidates, cached = futures[future]
+            representative = group_candidates[0]
+            website_url = _safe_diagnostic_website_url(
+                _normalize_website(representative.get("website")) or ""
+            )
 
             try:
                 result = future.result()
-            except Exception:
+            except Exception as exc:
                 report["errors"] += 1
+                report["failures"].append({
+                    "company_name": str(representative.get("company_name") or "Unknown company")[:160],
+                    "website": website_url,
+                    "category": "internal_error",
+                    "message": "An unexpected error interrupted website enrichment.",
+                    "error_type": type(exc).__name__,
+                    "attempts": 0,
+                    "http_status": None,
+                    "content_type": None,
+                })
                 continue
 
             # A failed homepage fetch must not be cached.
             if result is None or not isinstance(result, dict):
                 report["errors"] += 1
+                report["failures"].append({
+                    "company_name": str(representative.get("company_name") or "Unknown company")[:160],
+                    "website": website_url,
+                    "category": "unclassified_failure",
+                    "message": "Homepage fetch failed without additional diagnostics.",
+                    "attempts": 0,
+                    "http_status": None,
+                    "content_type": None,
+                })
+                continue
+
+            failure = result.get("_website_failure")
+            if isinstance(failure, dict):
+                report["errors"] += 1
+                report["failures"].append({
+                    "company_name": str(representative.get("company_name") or "Unknown company")[:160],
+                    "website": website_url,
+                    "category": str(failure.get("category") or "unclassified_failure")[:60],
+                    "message": str(failure.get("message") or "Website request failed.")[:240],
+                    "attempts": int(failure.get("attempts") or 0),
+                    "http_status": failure.get("http_status"),
+                    "content_type": str(failure.get("content_type") or "")[:100] or None,
+                })
                 continue
 
             payload = _cache_payload(
