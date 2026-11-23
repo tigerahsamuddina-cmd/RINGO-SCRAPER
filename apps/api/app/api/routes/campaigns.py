@@ -1255,10 +1255,12 @@ def enrich_campaign_firmographics(
     limit: int = Query(default=100, ge=1, le=500),
     db: Session = Depends(get_db),
 ):
-    """Refresh public website firmographics for existing company prospects.
+    """Refresh public website firmographics and public data for existing prospects.
 
-    Only facts explicitly published in Schema.org JSON-LD are stored. Missing
-    employee counts or revenue are left unknown rather than estimated.
+    Only explicit published facts are stored. Missing employee counts or
+    revenue remain unknown rather than being estimated. Website fetch failures
+    include bounded diagnostics so operators can distinguish DNS, network,
+    HTTP, redirect and response-format problems.
     """
     campaign = db.get(Campaign, campaign_id)
     if campaign is None:
@@ -1311,7 +1313,7 @@ def enrich_campaign_firmographics(
     report = {
         "attempted": 0, "enriched": 0, "errors": 0, "skipped": 0,
         "cache_hits": 0, "cache_misses": 0, "cache_saved": 0,
-        "network_attempted": 0,
+        "network_attempted": 0, "failures": [],
     }
     firmographics_updated = 0
     contacts_updated = 0
@@ -1353,7 +1355,10 @@ def enrich_campaign_firmographics(
             force_refresh=True,
         )
         for key, value in batch_report.items():
-            report[key] = report.get(key, 0) + int(value or 0)
+            if key == "failures":
+                report["failures"].extend(value or [])
+            else:
+                report[key] = report.get(key, 0) + int(value or 0)
 
         for candidate in batch_candidates:
             if candidate.get("employee_count") is not None:
