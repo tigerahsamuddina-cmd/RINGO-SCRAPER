@@ -1047,6 +1047,7 @@ def enrich_campaign_hunter_emails(
             existing = {str(v).strip().lower() for v in (lead.emails or []) if v}
             added, notes = [], list(lead.validation_notes or [])
             urls = list(lead.source_urls or [])
+            hunter_email_results = {}
             for item in discovered:
                 email = str(item.get("email") or "").strip().lower()
                 if email and not is_valid_business_email(email):
@@ -1056,14 +1057,36 @@ def enrich_campaign_hunter_emails(
                     existing.add(email)
                     added.append(email)
                 if email:
+                    verification_status = str(item.get("verification_status") or "unknown").casefold()
                     notes.append(
                         f"Hunter.io Domain Search: {email} "
-                        f"(verification status: {item.get('verification_status') or 'unknown'}; "
+                        f"(verification status: {verification_status}; "
                         f"confidence: {item.get('confidence', 0)}/100)."
                     )
+                    hunter_email_results[email] = {
+                        "verification_status": verification_status,
+                        "confidence": max(0, min(100, int(item.get("confidence") or 0))),
+                        "type": str(item.get("type") or "unknown"),
+                        "position": item.get("position"),
+                        "seniority": item.get("seniority"),
+                        "department": item.get("department"),
+                        "source_urls": list(item.get("source_urls") or []),
+                        "provider": "Hunter.io",
+                    }
                 for source_url in item.get("source_urls") or []:
                     if source_url not in urls:
                         urls.append(source_url)
+
+            if discovered:
+                public_data = dict(lead.public_data or {})
+                existing_hunter_results = dict(public_data.get("hunter_email_results") or {})
+                existing_hunter_results.update(hunter_email_results)
+                public_data["hunter_email_results"] = existing_hunter_results
+                lead.public_data = public_data
+                lead.source_names = list(dict.fromkeys(
+                    list(lead.source_names or []) + ["Hunter.io"]
+                ))
+                lead.source_urls = urls
 
             if added:
                 lead.emails = list(lead.emails or []) + added
@@ -1299,8 +1322,7 @@ def enrich_campaign_firmographics(
             "firmographic_source": None,
             "firmographic_confidence": None,
             "public_data": dict(lead.public_data or {}),
-            "firmographic_source": lead.firmographic_source,
-            "firmographic_confidence": lead.firmographic_confidence,
+            "website_firmographic_evidence": {},
         }
         candidates.append(candidate)
         candidate_leads.append(lead)
@@ -1401,9 +1423,26 @@ def enrich_campaign_firmographics(
 
         for lead, candidate in zip(batch_leads, batch_candidates):
             before_firmographics = tuple(getattr(lead, field) for field in fields)
+            existing_sources = {
+                source.strip().casefold()
+                for source in str(lead.firmographic_source or "").split(";")
+                if source.strip()
+            }
+            website_only_facts = (
+                any("company website" in source for source in existing_sources)
+                and not any(
+                    provider in source
+                    for source in existing_sources
+                    for provider in ("wikidata", "sec", "gleif", "usaspending")
+                )
+            )
             for field in fields:
                 value = candidate.get(field)
-                if value is not None:
+                # A force-refresh re-evaluates website facts. Clear previously
+                # scraped website-only values that are no longer supported;
+                # preserve registry-backed values if the public lookup was not
+                # able to refresh them this time.
+                if value is not None or website_only_facts:
                     setattr(lead, field, value)
             lead.public_data = dict(lead.public_data or {})
             for provider, details in (candidate.get("public_data") or {}).items():
@@ -1413,6 +1452,14 @@ def enrich_campaign_firmographics(
                     if value is not None and value != ""
                 })
                 lead.public_data[provider] = merged_details
+
+            if lead.website:
+                website_evidence = candidate.get("website_firmographic_evidence") or {}
+                if website_evidence:
+                    lead.public_data["website_firmographics"] = website_evidence
+                else:
+                    lead.public_data.pop("website_firmographics", None)
+
             lead.source_names = list(dict.fromkeys(
                 (lead.source_names or []) + (candidate.get("source_names") or [])
             ))
