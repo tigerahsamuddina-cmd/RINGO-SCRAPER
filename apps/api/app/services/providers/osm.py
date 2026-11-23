@@ -129,6 +129,22 @@ class OpenStreetMapProvider:
             f"OpenStreetMap request failed after retries: {last_error}"
         )
 
+    def _wait_for_overpass_slot(self) -> None:
+        """Throttle shared public Overpass traffic across concurrent searches."""
+        with self._overpass_request_lock:
+            required_interval = max(
+                2.0,
+                float(settings.provider_min_interval_seconds),
+            )
+            wait = max(
+                0.0,
+                required_interval
+                - (time.monotonic() - self._last_overpass_request),
+            )
+            if wait:
+                time.sleep(wait)
+            self.__class__._last_overpass_request = time.monotonic()
+
     def _geocode(self, client: httpx.Client, location: str) -> dict:
         key = location.casefold().strip()
         cached = self._geocode_cache.get(key)
@@ -207,19 +223,7 @@ class OpenStreetMapProvider:
             # Public Overpass instances are shared community infrastructure.
             # Space requests across all discovery jobs in this API process so
             # multi-industry campaigns do not send a burst to one endpoint.
-            with self._overpass_request_lock:
-                required_interval = max(
-                    2.0,
-                    float(settings.provider_min_interval_seconds),
-                )
-                wait = max(
-                    0.0,
-                    required_interval
-                    - (time.monotonic() - self._last_overpass_request),
-                )
-                if wait:
-                    time.sleep(wait)
-                self.__class__._last_overpass_request = time.monotonic()
+            self._wait_for_overpass_slot()
 
             response = self._request(
                 client,
