@@ -499,6 +499,7 @@ def run_discovery_job(
     job_id: int,
     session_factory,
     search_locations: list[str] | None = None,
+    selected_providers: list[str] | None = None,
 ) -> None:
     db: Session = session_factory()
 
@@ -546,16 +547,25 @@ def run_discovery_job(
                 "combinations. Reduce the number of locations or industries."
             )
 
-        providers = []
-
-        if settings.geoapify_api_key:
-            providers.append(GeoapifyProvider())
-
-        if settings.foursquare_api_key:
-            providers.append(FoursquareProvider())
-
-        providers.append(OpenStreetMapProvider())
-        providers.append(OvertureProvider())
+        provider_catalog = {
+            "Geoapify": (GeoapifyProvider, bool(settings.geoapify_api_key)),
+            "Foursquare Places": (FoursquareProvider, bool(settings.foursquare_api_key)),
+            "OpenStreetMap / Overpass": (OpenStreetMapProvider, True),
+            "Overture Maps": (OvertureProvider, True),
+        }
+        requested_providers = _unique_target_values(selected_providers or [])
+        if not requested_providers:
+            raise ValueError("Select at least one discovery provider before running.")
+        unavailable = [
+            name for name in requested_providers
+            if name not in provider_catalog or not provider_catalog[name][1]
+        ]
+        if unavailable:
+            raise ValueError(
+                "These selected providers are unavailable or not configured: "
+                + ", ".join(unavailable)
+            )
+        providers = [provider_catalog[name][0]() for name in requested_providers]
 
         collected: dict[str, dict] = {}
         logs: list[dict] = []
