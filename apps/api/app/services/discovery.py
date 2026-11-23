@@ -20,6 +20,7 @@ from app.services.scoring import (
     select_top_candidates,
 )
 from app.services.enrichment import enrich_candidates, filter_business_emails
+from app.services.open_data_enrichment import enrich_public_company_data
 from app.services.decision_makers import merge_decision_makers
 from app.services.getprospect import GetProspectProvider
 from app.services.providers import (
@@ -60,6 +61,7 @@ def _candidate_dict(item, default_region=None) -> dict:
         ),
         "emails": filter_business_emails(item.emails),
         "decision_makers": [],
+        "public_data": {},
         "description": item.description,
         "source_names": [item.source_name],
         "source_urls": [item.source_url] if item.source_url else [],
@@ -384,6 +386,16 @@ def _merge_candidate_records(current, candidate):
         candidate.get("source_urls"),
     )
 
+    current_public_data = dict(current.get("public_data") or {})
+    for provider, details in (candidate.get("public_data") or {}).items():
+        merged_details = dict(current_public_data.get(provider) or {})
+        merged_details.update({
+            key: value for key, value in (details or {}).items()
+            if value is not None and value != ""
+        })
+        current_public_data[provider] = merged_details
+    current["public_data"] = current_public_data
+
     current["decision_makers"] = merge_decision_makers(
         current.get("decision_makers", []),
         candidate.get("decision_makers", []),
@@ -512,6 +524,7 @@ def _persist_new_discovery_leads(
                 headquarters=candidate.get("headquarters"),
                 firmographic_source=candidate.get("firmographic_source"),
                 firmographic_confidence=candidate.get("firmographic_confidence"),
+                public_data=candidate.get("public_data") or {},
                 industry_match=candidate["industry_match"],
                 location_match=candidate["location_match"],
                 description=candidate["description"],
@@ -1028,6 +1041,23 @@ def run_discovery_job(
                 **enrichment_report,
             })
 
+        # Query free public data sources after website enrichment. Results
+        # are cached and only merged on unambiguous company matches.
+        open_data_report = enrich_public_company_data(
+            list(selected_candidates.values()),
+            db=db,
+        )
+        if open_data_report["companies_checked"]:
+            logs.append({
+                "provider": "Free Public Company Data",
+                "status": (
+                    "success"
+                    if open_data_report["companies_with_public_data"]
+                    else "no_data"
+                ),
+                **open_data_report,
+            })
+
         # Clean emails and reassess relevance using enriched public information.
         for candidate in collected.values():
             candidate["emails"] = filter_business_emails(
@@ -1091,6 +1121,15 @@ def run_discovery_job(
                 ):
                     if candidate.get(field) is not None:
                         setattr(existing, field, candidate[field])
+
+                existing.public_data = dict(existing.public_data or {})
+                for provider, details in (candidate.get("public_data") or {}).items():
+                    merged_details = dict(existing.public_data.get(provider) or {})
+                    merged_details.update({
+                        field: value for field, value in (details or {}).items()
+                        if value is not None and value != ""
+                    })
+                    existing.public_data[provider] = merged_details
 
                 existing.source_names = _merge_unique(
                     existing.source_names,
@@ -1182,6 +1221,7 @@ def run_discovery_job(
                         headquarters=candidate.get("headquarters"),
                         firmographic_source=candidate.get("firmographic_source"),
                         firmographic_confidence=candidate.get("firmographic_confidence"),
+                        public_data=candidate.get("public_data") or {},
                         industry_match=candidate["industry_match"],
                         location_match=candidate["location_match"],
                         description=candidate["description"],
