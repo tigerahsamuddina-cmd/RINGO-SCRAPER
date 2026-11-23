@@ -30,6 +30,7 @@ from app.services.providers.apify import ApifyProvider, ApifyProviderError
 from app.services.providers.hunter import HunterProvider, HunterProviderError, normalize_domain as hunter_normalize_domain
 from app.services.scoring import score_lead
 from app.services.lead_quality import review_lead_quality
+from app.services.enrichment import is_valid_business_email
 
 
 router = APIRouter(
@@ -1023,6 +1024,9 @@ def enrich_campaign_hunter_emails(
             urls = list(lead.source_urls or [])
             for item in discovered:
                 email = str(item.get("email") or "").strip().lower()
+                if email and not is_valid_business_email(email):
+                    report["skipped"] += 1
+                    continue
                 if email and email not in existing:
                     existing.add(email)
                     added.append(email)
