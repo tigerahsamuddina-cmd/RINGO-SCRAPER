@@ -62,6 +62,30 @@ def get_campaign(campaign_id: int, db: Session = Depends(get_db)):
     return campaign
 
 
+@router.put("/{campaign_id}", response_model=CampaignRead)
+def update_campaign(
+    campaign_id: int,
+    payload: CampaignCreate,
+    db: Session = Depends(get_db),
+):
+    """Update a campaign's profile and targeting without changing its leads or history."""
+    campaign = db.get(Campaign, campaign_id)
+    if campaign is None:
+        raise HTTPException(404, "Campaign not found")
+
+    values = payload.model_dump()
+    campaign.name = values["name"]
+    campaign.industry = values["industry"]
+    campaign.location = values["location"]
+    campaign.description = values["description"]
+    campaign.targeting = values["targeting"]
+    campaign.updated_at = datetime.now(timezone.utc)
+
+    db.commit()
+    db.refresh(campaign)
+    return campaign
+
+
 @router.post("/{campaign_id}/runs", response_model=JobRead, status_code=202)
 def start_discovery(campaign_id: int, payload: DiscoveryRequest, background: BackgroundTasks, db: Session = Depends(get_db)):
     campaign = db.get(Campaign, campaign_id)
