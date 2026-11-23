@@ -3314,10 +3314,9 @@ function DashboardWorkspace() {
                   </div>
                 </div>
                 <div className="builder-info builder-info-muted">
-                  Company-size selections are saved with this campaign. Current discovery providers
-                  do not reliably return employee counts, so these selections are not yet enforced
-                  as an automatic filter. Filtering can be activated when a verified employee-count
-                  enrichment source is connected.
+                  Company-size selections are saved with this campaign. RINGO can now read
+                  employee counts and company details explicitly published on company websites.
+                  Missing figures remain unknown; automatic size filtering is not enabled yet.
                 </div>
               </section>
 
