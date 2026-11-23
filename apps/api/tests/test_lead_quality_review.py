@@ -141,15 +141,17 @@ def test_data_quality_review_is_blocked_during_discovery():
     campaign_id, manufacturer_id, _ = _make_campaign_and_legacy_leads()
     from app.models import DiscoveryJob
 
-    with SessionLocal() as db:
-        db.add(DiscoveryJob(
-            campaign_id=campaign_id,
-            status="running",
-            requested_limit=20,
-        ))
-        db.commit()
-
+    # Create the active job after TestClient startup; startup marks interrupted
+    # queued/running jobs as failed before request handling begins.
     with TestClient(app) as client:
+        with SessionLocal() as db:
+            db.add(DiscoveryJob(
+                campaign_id=campaign_id,
+                status="running",
+                requested_limit=20,
+            ))
+            db.commit()
+
         response = client.post(f"/api/campaigns/{campaign_id}/validate")
 
     assert response.status_code == 409
