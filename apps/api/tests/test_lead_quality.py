@@ -179,6 +179,28 @@ def test_roofing_contractors_are_recognized():
     assert assess_industry_match(lead, "Roofing")
 
 
+def test_roofing_material_manufacturers_are_not_contractors():
+    lead = {
+        "company_name": "Owens Corning",
+        "industry": "Building Materials",
+        "description": "A manufacturer of roofing products and insulation.",
+        "industry_match": True,
+    }
+
+    assert not assess_industry_match(lead, "Roofing")
+
+
+def test_roofing_repair_description_is_positive_service_evidence():
+    lead = {
+        "company_name": "Local Roof Pros",
+        "industry": "Local Services",
+        "description": "Residential roof repair, replacement and inspections.",
+        "industry_match": False,
+    }
+
+    assert assess_industry_match(lead, "Roofing")
+
+
 def test_electrical_contractors_are_recognized():
     lead = {
         "company_name": "Houston Electrical Services",
