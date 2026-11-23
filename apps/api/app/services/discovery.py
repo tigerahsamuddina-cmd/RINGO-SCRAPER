@@ -484,6 +484,7 @@ def _persist_new_discovery_leads(
             candidate,
             campaign.industry,
             campaign.location,
+            target_industries=(campaign.targeting or {}).get("industries") or None,
         )
 
         db.add(
