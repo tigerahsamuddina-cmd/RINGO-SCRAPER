@@ -610,6 +610,10 @@ def _merge_public_data(existing: dict | None, incoming: dict | None) -> dict:
 
 def _apply_result(candidate: dict, result: dict) -> bool:
     changed = False
+    applied_sources = []
+    applied_confidences = []
+    field_sources = result.get("_field_sources") or {}
+    field_confidences = result.get("_field_confidences") or {}
     for field in (
         "employee_count", "employee_range", "annual_revenue",
         "founded_year", "company_type", "headquarters",
@@ -617,6 +621,10 @@ def _apply_result(candidate: dict, result: dict) -> bool:
         if candidate.get(field) is None and result.get(field) is not None:
             candidate[field] = result[field]
             changed = True
+            if field_sources.get(field):
+                applied_sources.append(field_sources[field])
+            if field_confidences.get(field) is not None:
+                applied_confidences.append(float(field_confidences[field]))
 
     candidate["public_data"] = _merge_public_data(
         candidate.get("public_data"),
@@ -631,21 +639,7 @@ def _apply_result(candidate: dict, result: dict) -> bool:
         + (result.get("source_urls") or [])
     ))
 
-    contributing_sources = []
-    if result.get("employee_count") is not None or result.get("employee_range") is not None:
-        if "SEC EDGAR" in (result.get("source_names") or []):
-            contributing_sources.append("SEC EDGAR")
-        elif "Wikidata" in (result.get("source_names") or []):
-            contributing_sources.append("Wikidata")
-    if result.get("annual_revenue") is not None:
-        if "SEC EDGAR" in (result.get("source_names") or []):
-            contributing_sources.append("SEC EDGAR")
-        elif "Wikidata" in (result.get("source_names") or []):
-            contributing_sources.append("Wikidata")
-    if result.get("founded_year") is not None and "Wikidata" in (result.get("source_names") or []):
-        contributing_sources.append("Wikidata")
-    if result.get("headquarters") is not None and "GLEIF LEI" in (result.get("source_names") or []):
-        contributing_sources.append("GLEIF LEI")
+    contributing_sources = list(dict.fromkeys(applied_sources))
     if contributing_sources:
         current_sources = [
             item.strip()
@@ -655,11 +649,10 @@ def _apply_result(candidate: dict, result: dict) -> bool:
         candidate["firmographic_source"] = "; ".join(list(dict.fromkeys(
             current_sources + contributing_sources
         )))
-        confidence = result.get("firmographic_confidence")
-        if confidence is not None:
+        if applied_confidences:
             existing_confidence = candidate.get("firmographic_confidence")
             candidate["firmographic_confidence"] = max(
-                float(existing_confidence or 0), float(confidence)
+                float(existing_confidence or 0), max(applied_confidences)
             )
     return changed
 
@@ -741,6 +734,8 @@ def enrich_public_company_data(
             "public_data": {},
             "source_names": [],
             "source_urls": [],
+            "_field_sources": {},
+            "_field_confidences": {},
         }
         errors = 0
         providers = (
@@ -763,13 +758,18 @@ def enrich_public_company_data(
                     result["source_urls"] = list(dict.fromkeys(
                         result["source_urls"] + (provider_result.get("source_urls") or [])
                     ))
+                    confidence = provider_result.get("firmographic_confidence")
                     for field in (
                         "employee_count", "employee_range", "annual_revenue",
                         "founded_year", "company_type", "headquarters",
                     ):
                         if provider_result.get(field) is not None and result.get(field) is None:
                             result[field] = provider_result[field]
-                    confidence = provider_result.get("firmographic_confidence")
+                            result["_field_sources"][field] = (
+                                (provider_result.get("source_names") or [provider_name])[0]
+                            )
+                            if confidence is not None:
+                                result["_field_confidences"][field] = float(confidence)
                     if confidence is not None:
                         result["firmographic_confidence"] = max(
                             float(result.get("firmographic_confidence") or 0),
