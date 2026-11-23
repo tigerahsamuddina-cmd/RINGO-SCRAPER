@@ -31,6 +31,7 @@ from app.services.providers.hunter import HunterProvider, HunterProviderError, n
 from app.services.scoring import score_lead
 from app.services.lead_quality import review_lead_quality
 from app.services.enrichment import is_valid_business_email, enrich_candidates
+from app.services.open_data_enrichment import enrich_public_company_data
 
 
 router = APIRouter(
@@ -1265,7 +1266,7 @@ def enrich_campaign_firmographics(
 
     leads = list(db.scalars(
         select(Lead)
-        .where(Lead.campaign_id == campaign_id, Lead.website.is_not(None))
+        .where(Lead.campaign_id == campaign_id)
         .order_by(Lead.score.desc(), Lead.company_name.asc())
         .limit(limit)
     ).all())
@@ -1291,6 +1292,7 @@ def enrich_campaign_firmographics(
             "headquarters": None,
             "firmographic_source": None,
             "firmographic_confidence": None,
+            "public_data": dict(lead.public_data or {}),
         }
         candidates.append(candidate)
         candidate_leads.append(lead)
@@ -1307,6 +1309,18 @@ def enrich_campaign_firmographics(
     }
     firmographics_updated = 0
     contacts_updated = 0
+    open_data_report = {
+        "companies_checked": 0,
+        "companies_with_public_data": 0,
+        "companies_with_firmographics": 0,
+        "employee_counts_found": 0,
+        "revenues_found": 0,
+        "cache_hits": 0,
+        "cache_misses": 0,
+        "cache_saved": 0,
+        "provider_errors": 0,
+        "sources_matched": {},
+    }
     fields = (
         "employee_count", "employee_range", "annual_revenue",
         "founded_year", "company_type", "headquarters",
@@ -1325,12 +1339,36 @@ def enrich_campaign_firmographics(
         for key, value in batch_report.items():
             report[key] = report.get(key, 0) + int(value or 0)
 
+        batch_open_data_report = enrich_public_company_data(
+            batch_candidates,
+            db=db,
+        )
+        for key in (
+            "companies_checked", "companies_with_public_data",
+            "companies_with_firmographics", "employee_counts_found",
+            "revenues_found", "cache_hits", "cache_misses",
+            "cache_saved", "provider_errors",
+        ):
+            open_data_report[key] += int(batch_open_data_report.get(key) or 0)
+        for source, count in (batch_open_data_report.get("sources_matched") or {}).items():
+            open_data_report["sources_matched"][source] = (
+                open_data_report["sources_matched"].get(source, 0) + int(count or 0)
+            )
+
         for lead, candidate in zip(batch_leads, batch_candidates):
             before_firmographics = tuple(getattr(lead, field) for field in fields)
             for field in fields:
                 value = candidate.get(field)
                 if value is not None:
                     setattr(lead, field, value)
+            lead.public_data = dict(lead.public_data or {})
+            for provider, details in (candidate.get("public_data") or {}).items():
+                merged_details = dict(lead.public_data.get(provider) or {})
+                merged_details.update({
+                    field: value for field, value in (details or {}).items()
+                    if value is not None and value != ""
+                })
+                lead.public_data[provider] = merged_details
             after_firmographics = tuple(getattr(lead, field) for field in fields)
             if after_firmographics != before_firmographics:
                 firmographics_updated += 1
@@ -1399,6 +1437,7 @@ def enrich_campaign_firmographics(
         "companies_with_websites": len(candidates),
         "firmographics_updated": firmographics_updated,
         "contacts_updated": contacts_updated,
+        "public_data_report": open_data_report,
         "provider_report": report,
     }
 
