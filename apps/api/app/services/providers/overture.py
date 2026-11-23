@@ -92,6 +92,11 @@ class OvertureProvider:
     def supports_industry(cls, industry: str) -> bool:
         return bool(cls._categories(industry))
 
+    @classmethod
+    def industry_search_key(cls, industry: str) -> tuple[str, ...]:
+        """Return a stable key so aliases for the same Overture taxonomy run once."""
+        return tuple(sorted(cls._categories(industry)))
+
     @staticmethod
     def _first(values: Any) -> str | None:
         if not values:
