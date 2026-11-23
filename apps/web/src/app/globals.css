@@ -1591,7 +1591,7 @@ select:focus-visible, textarea:focus-visible {
 }
 
 /* Midnight theme — persistent through the RINGO theme switch */
-html[data-theme="dark"] {
+html:is([data-theme="dark"], [data-theme="night"]) {
   color-scheme: dark;
   --ink: #e7edf5;
   --muted: #aab7c8;
@@ -1609,447 +1609,447 @@ html[data-theme="dark"] {
   --ringo-shadow: 0 14px 38px rgba(0, 0, 0, .22);
   background: #0a1422;
 }
-html[data-theme="dark"] body {
+html:is([data-theme="dark"], [data-theme="night"]) body {
   color: #e7edf5;
   background: #0a1422;
 }
-html[data-theme="dark"] .main-area,
-html[data-theme="dark"] .app-shell {
+html:is([data-theme="dark"], [data-theme="night"]) .main-area,
+html:is([data-theme="dark"], [data-theme="night"]) .app-shell {
   background: linear-gradient(180deg, #0c1828 0%, #0a1422 100%);
 }
-html[data-theme="dark"] .topbar {
+html:is([data-theme="dark"], [data-theme="night"]) .topbar {
   color: #dbe4ef;
   background: rgba(13, 27, 44, .94);
   border-bottom-color: rgba(214, 173, 100, .20);
   box-shadow: 0 5px 22px rgba(0, 0, 0, .20);
 }
-html[data-theme="dark"] .breadcrumb,
-html[data-theme="dark"] .breadcrumb strong,
-html[data-theme="dark"] .page-heading h1,
-html[data-theme="dark"] .section-heading h2,
-html[data-theme="dark"] .view-toolbar h2,
-html[data-theme="dark"] .leads-titlebar h2,
-html[data-theme="dark"] .provider-category-heading h3,
-html[data-theme="dark"] .history-title strong,
-html[data-theme="dark"] .campaign-card h3,
-html[data-theme="dark"] .actor-results-heading strong {
+html:is([data-theme="dark"], [data-theme="night"]) .breadcrumb,
+html:is([data-theme="dark"], [data-theme="night"]) .breadcrumb strong,
+html:is([data-theme="dark"], [data-theme="night"]) .page-heading h1,
+html:is([data-theme="dark"], [data-theme="night"]) .section-heading h2,
+html:is([data-theme="dark"], [data-theme="night"]) .view-toolbar h2,
+html:is([data-theme="dark"], [data-theme="night"]) .leads-titlebar h2,
+html:is([data-theme="dark"], [data-theme="night"]) .provider-category-heading h3,
+html:is([data-theme="dark"], [data-theme="night"]) .history-title strong,
+html:is([data-theme="dark"], [data-theme="night"]) .campaign-card h3,
+html:is([data-theme="dark"], [data-theme="night"]) .actor-results-heading strong {
   color: #e7edf5;
 }
-html[data-theme="dark"] .page-heading p,
-html[data-theme="dark"] .section-heading p,
-html[data-theme="dark"] .eyebrow,
-html[data-theme="dark"] .breadcrumb span,
-html[data-theme="dark"] .metric-foot,
-html[data-theme="dark"] .metric-label,
-html[data-theme="dark"] .page-footer,
-html[data-theme="dark"] .result-caption,
-html[data-theme="dark"] .campaign-card p,
-html[data-theme="dark"] .provider-card p,
-html[data-theme="dark"] .history-title span {
+html:is([data-theme="dark"], [data-theme="night"]) .page-heading p,
+html:is([data-theme="dark"], [data-theme="night"]) .section-heading p,
+html:is([data-theme="dark"], [data-theme="night"]) .eyebrow,
+html:is([data-theme="dark"], [data-theme="night"]) .breadcrumb span,
+html:is([data-theme="dark"], [data-theme="night"]) .metric-foot,
+html:is([data-theme="dark"], [data-theme="night"]) .metric-label,
+html:is([data-theme="dark"], [data-theme="night"]) .page-footer,
+html:is([data-theme="dark"], [data-theme="night"]) .result-caption,
+html:is([data-theme="dark"], [data-theme="night"]) .campaign-card p,
+html:is([data-theme="dark"], [data-theme="night"]) .provider-card p,
+html:is([data-theme="dark"], [data-theme="night"]) .history-title span {
   color: #9babc0;
 }
-html[data-theme="dark"] .surface-panel,
-html[data-theme="dark"] .metric-card,
-html[data-theme="dark"] .campaign-card,
-html[data-theme="dark"] .provider-card,
-html[data-theme="dark"] .history-card,
-html[data-theme="dark"] .actor-store-card,
-html[data-theme="dark"] .actor-saved-section,
-html[data-theme="dark"] .actor-input-inspector,
-html[data-theme="dark"] .actor-usage-panel,
-html[data-theme="dark"] .actor-usage-amount,
-html[data-theme="dark"] .actor-usage-remaining,
-html[data-theme="dark"] .actor-search-panel,
-html[data-theme="dark"] .ringo-access-intro,
-html[data-theme="dark"] .ringo-access-panel,
-html[data-theme="dark"] .large-empty {
+html:is([data-theme="dark"], [data-theme="night"]) .surface-panel,
+html:is([data-theme="dark"], [data-theme="night"]) .metric-card,
+html:is([data-theme="dark"], [data-theme="night"]) .campaign-card,
+html:is([data-theme="dark"], [data-theme="night"]) .provider-card,
+html:is([data-theme="dark"], [data-theme="night"]) .history-card,
+html:is([data-theme="dark"], [data-theme="night"]) .actor-store-card,
+html:is([data-theme="dark"], [data-theme="night"]) .actor-saved-section,
+html:is([data-theme="dark"], [data-theme="night"]) .actor-input-inspector,
+html:is([data-theme="dark"], [data-theme="night"]) .actor-usage-panel,
+html:is([data-theme="dark"], [data-theme="night"]) .actor-usage-amount,
+html:is([data-theme="dark"], [data-theme="night"]) .actor-usage-remaining,
+html:is([data-theme="dark"], [data-theme="night"]) .actor-search-panel,
+html:is([data-theme="dark"], [data-theme="night"]) .ringo-access-intro,
+html:is([data-theme="dark"], [data-theme="night"]) .ringo-access-panel,
+html:is([data-theme="dark"], [data-theme="night"]) .large-empty {
   color: #dce5f0;
   border-color: #2a3a50;
   background: linear-gradient(145deg, #132238, #101d30);
   box-shadow: 0 12px 30px rgba(0, 0, 0, .16);
 }
-html[data-theme="dark"] .metric-card:hover,
-html[data-theme="dark"] .campaign-card:hover,
-html[data-theme="dark"] .provider-card:hover {
+html:is([data-theme="dark"], [data-theme="night"]) .metric-card:hover,
+html:is([data-theme="dark"], [data-theme="night"]) .campaign-card:hover,
+html:is([data-theme="dark"], [data-theme="night"]) .provider-card:hover {
   border-color: rgba(214, 173, 100, .52);
   box-shadow: 0 18px 38px rgba(0, 0, 0, .28);
 }
-html[data-theme="dark"] .metric-card::after {
+html:is([data-theme="dark"], [data-theme="night"]) .metric-card::after {
   background: linear-gradient(180deg, #f0d18f, #bd8e41);
 }
-html[data-theme="dark"] .metric-value,
-html[data-theme="dark"] .metric-card strong,
-html[data-theme="dark"] .campaign-row-copy strong,
-html[data-theme="dark"] .provider-mini-list,
-html[data-theme="dark"] .health-summary,
-html[data-theme="dark"] .job-copy strong,
-html[data-theme="dark"] .actor-store-card h3,
-html[data-theme="dark"] .actor-input-schema-meta strong,
-html[data-theme="dark"] .actor-saved-heading strong,
-html[data-theme="dark"] .actor-input-inspector-heading h3,
-html[data-theme="dark"] .ringo-access-intro h2,
-html[data-theme="dark"] .ringo-access-panel-heading h3,
-html[data-theme="dark"] .ringo-access-list-heading h3 {
+html:is([data-theme="dark"], [data-theme="night"]) .metric-value,
+html:is([data-theme="dark"], [data-theme="night"]) .metric-card strong,
+html:is([data-theme="dark"], [data-theme="night"]) .campaign-row-copy strong,
+html:is([data-theme="dark"], [data-theme="night"]) .provider-mini-list,
+html:is([data-theme="dark"], [data-theme="night"]) .health-summary,
+html:is([data-theme="dark"], [data-theme="night"]) .job-copy strong,
+html:is([data-theme="dark"], [data-theme="night"]) .actor-store-card h3,
+html:is([data-theme="dark"], [data-theme="night"]) .actor-input-schema-meta strong,
+html:is([data-theme="dark"], [data-theme="night"]) .actor-saved-heading strong,
+html:is([data-theme="dark"], [data-theme="night"]) .actor-input-inspector-heading h3,
+html:is([data-theme="dark"], [data-theme="night"]) .ringo-access-intro h2,
+html:is([data-theme="dark"], [data-theme="night"]) .ringo-access-panel-heading h3,
+html:is([data-theme="dark"], [data-theme="night"]) .ringo-access-list-heading h3 {
   color: #edf2f8;
 }
-html[data-theme="dark"] .metric-icon,
-html[data-theme="dark"] .heading-icon,
-html[data-theme="dark"] .campaign-card-icon,
-html[data-theme="dark"] .campaign-initial,
-html[data-theme="dark"] .empty-visual {
+html:is([data-theme="dark"], [data-theme="night"]) .metric-icon,
+html:is([data-theme="dark"], [data-theme="night"]) .heading-icon,
+html:is([data-theme="dark"], [data-theme="night"]) .campaign-card-icon,
+html:is([data-theme="dark"], [data-theme="night"]) .campaign-initial,
+html:is([data-theme="dark"], [data-theme="night"]) .empty-visual {
   color: #e1be7c;
   border-color: rgba(214, 173, 100, .24);
   background: linear-gradient(145deg, #2a2a2a, #202b3d);
 }
-html[data-theme="dark"] .theme-toggle {
+html:is([data-theme="dark"], [data-theme="night"]) .theme-toggle {
   color: #f0d49c;
   border-color: rgba(214, 173, 100, .35);
   background: #17263a;
 }
-html[data-theme="dark"] .theme-toggle:hover {
+html:is([data-theme="dark"], [data-theme="night"]) .theme-toggle:hover {
   color: #fff0d1;
   border-color: #d6ad64;
   background: #233650;
 }
-html[data-theme="dark"] .button-secondary,
-html[data-theme="dark"] .actor-store-card-actions button,
-html[data-theme="dark"] .actor-usage-heading button,
-html[data-theme="dark"] .actor-saved-actions button,
-html[data-theme="dark"] .actor-input-inspector-heading > button,
-html[data-theme="dark"] .actor-approval-actions button,
-html[data-theme="dark"] .actor-ledger-refresh,
-html[data-theme="dark"] .ringo-access-refresh,
-html[data-theme="dark"] .ringo-access-danger {
+html:is([data-theme="dark"], [data-theme="night"]) .button-secondary,
+html:is([data-theme="dark"], [data-theme="night"]) .actor-store-card-actions button,
+html:is([data-theme="dark"], [data-theme="night"]) .actor-usage-heading button,
+html:is([data-theme="dark"], [data-theme="night"]) .actor-saved-actions button,
+html:is([data-theme="dark"], [data-theme="night"]) .actor-input-inspector-heading > button,
+html:is([data-theme="dark"], [data-theme="night"]) .actor-approval-actions button,
+html:is([data-theme="dark"], [data-theme="night"]) .actor-ledger-refresh,
+html:is([data-theme="dark"], [data-theme="night"]) .ringo-access-refresh,
+html:is([data-theme="dark"], [data-theme="night"]) .ringo-access-danger {
   color: #e3d2ae;
   border-color: #43516a;
   background: #18283e;
 }
-html[data-theme="dark"] .button-secondary:hover:not(:disabled),
-html[data-theme="dark"] .actor-store-card-actions button:hover,
-html[data-theme="dark"] .actor-usage-heading button:hover {
+html:is([data-theme="dark"], [data-theme="night"]) .button-secondary:hover:not(:disabled),
+html:is([data-theme="dark"], [data-theme="night"]) .actor-store-card-actions button:hover,
+html:is([data-theme="dark"], [data-theme="night"]) .actor-usage-heading button:hover {
   color: #fff0d2;
   border-color: #b88d4a;
   background: #233650;
 }
-html[data-theme="dark"] .button-danger {
+html:is([data-theme="dark"], [data-theme="night"]) .button-danger {
   color: #ffb8bd;
   border-color: #75414a;
   background: #3a202b;
 }
-html[data-theme="dark"] .button-danger:hover:not(:disabled) {
+html:is([data-theme="dark"], [data-theme="night"]) .button-danger:hover:not(:disabled) {
   color: #ffe1e3;
   border-color: #a65a63;
   background: #4b2834;
 }
-html[data-theme="dark"] .connection-pill {
+html:is([data-theme="dark"], [data-theme="night"]) .connection-pill {
   color: #b9c6d7;
   border-color: #33445b;
   background: #15243a;
 }
-html[data-theme="dark"] .connection-pill.online {
+html:is([data-theme="dark"], [data-theme="night"]) .connection-pill.online {
   color: #72d8b2;
   border-color: #245c4e;
   background: #112e2b;
 }
-html[data-theme="dark"] .connection-pill.offline {
+html:is([data-theme="dark"], [data-theme="night"]) .connection-pill.offline {
   color: #ffb5bc;
   border-color: #70424a;
   background: #38232b;
 }
-html[data-theme="dark"] .top-icon-button {
+html:is([data-theme="dark"], [data-theme="night"]) .top-icon-button {
   color: #b7c4d6;
 }
-html[data-theme="dark"] .top-icon-button:hover {
+html:is([data-theme="dark"], [data-theme="night"]) .top-icon-button:hover {
   color: #f0d49c;
   background: #1b2c42;
 }
-html[data-theme="dark"] .discovery-panel,
-html[data-theme="dark"] .campaign-overview,
-html[data-theme="dark"] .activity-panel,
-html[data-theme="dark"] .health-panel,
-html[data-theme="dark"] .leads-surface {
+html:is([data-theme="dark"], [data-theme="night"]) .discovery-panel,
+html:is([data-theme="dark"], [data-theme="night"]) .campaign-overview,
+html:is([data-theme="dark"], [data-theme="night"]) .activity-panel,
+html:is([data-theme="dark"], [data-theme="night"]) .health-panel,
+html:is([data-theme="dark"], [data-theme="night"]) .leads-surface {
   background: #111f32;
 }
-html[data-theme="dark"] .select-wrap,
-html[data-theme="dark"] .input-with-icon,
-html[data-theme="dark"] .search-box,
-html[data-theme="dark"] .filter-box,
-html[data-theme="dark"] .form-label input,
-html[data-theme="dark"] .form-label select,
-html[data-theme="dark"] .form-label textarea,
-html[data-theme="dark"] .builder-section,
-html[data-theme="dark"] .actor-search-field,
-html[data-theme="dark"] .actor-sort-field select,
-html[data-theme="dark"] .actor-campaign-picker select,
-html[data-theme="dark"] .actor-invite-link input {
+html:is([data-theme="dark"], [data-theme="night"]) .select-wrap,
+html:is([data-theme="dark"], [data-theme="night"]) .input-with-icon,
+html:is([data-theme="dark"], [data-theme="night"]) .search-box,
+html:is([data-theme="dark"], [data-theme="night"]) .filter-box,
+html:is([data-theme="dark"], [data-theme="night"]) .form-label input,
+html:is([data-theme="dark"], [data-theme="night"]) .form-label select,
+html:is([data-theme="dark"], [data-theme="night"]) .form-label textarea,
+html:is([data-theme="dark"], [data-theme="night"]) .builder-section,
+html:is([data-theme="dark"], [data-theme="night"]) .actor-search-field,
+html:is([data-theme="dark"], [data-theme="night"]) .actor-sort-field select,
+html:is([data-theme="dark"], [data-theme="night"]) .actor-campaign-picker select,
+html:is([data-theme="dark"], [data-theme="night"]) .actor-invite-link input {
   color: #e3ebf5;
   border-color: #34455c;
   background: #0e1b2d;
 }
-html[data-theme="dark"] .select-wrap select,
-html[data-theme="dark"] .input-with-icon input,
-html[data-theme="dark"] .search-box input,
-html[data-theme="dark"] .filter-box select,
-html[data-theme="dark"] .form-label input,
-html[data-theme="dark"] .form-label select,
-html[data-theme="dark"] .form-label textarea,
-html[data-theme="dark"] .actor-search-field input,
-html[data-theme="dark"] .actor-sort-field select {
+html:is([data-theme="dark"], [data-theme="night"]) .select-wrap select,
+html:is([data-theme="dark"], [data-theme="night"]) .input-with-icon input,
+html:is([data-theme="dark"], [data-theme="night"]) .search-box input,
+html:is([data-theme="dark"], [data-theme="night"]) .filter-box select,
+html:is([data-theme="dark"], [data-theme="night"]) .form-label input,
+html:is([data-theme="dark"], [data-theme="night"]) .form-label select,
+html:is([data-theme="dark"], [data-theme="night"]) .form-label textarea,
+html:is([data-theme="dark"], [data-theme="night"]) .actor-search-field input,
+html:is([data-theme="dark"], [data-theme="night"]) .actor-sort-field select {
   color: #e3ebf5;
   background: transparent;
 }
-html[data-theme="dark"] input::placeholder,
-html[data-theme="dark"] textarea::placeholder {
+html:is([data-theme="dark"], [data-theme="night"]) input::placeholder,
+html:is([data-theme="dark"], [data-theme="night"]) textarea::placeholder {
   color: #708199;
 }
-html[data-theme="dark"] .select-wrap:focus-within,
-html[data-theme="dark"] .input-with-icon:focus-within,
-html[data-theme="dark"] .search-box:focus-within,
-html[data-theme="dark"] .filter-box:focus-within,
-html[data-theme="dark"] .form-label input:focus,
-html[data-theme="dark"] .form-label select:focus,
-html[data-theme="dark"] .form-label textarea:focus {
+html:is([data-theme="dark"], [data-theme="night"]) .select-wrap:focus-within,
+html:is([data-theme="dark"], [data-theme="night"]) .input-with-icon:focus-within,
+html:is([data-theme="dark"], [data-theme="night"]) .search-box:focus-within,
+html:is([data-theme="dark"], [data-theme="night"]) .filter-box:focus-within,
+html:is([data-theme="dark"], [data-theme="night"]) .form-label input:focus,
+html:is([data-theme="dark"], [data-theme="night"]) .form-label select:focus,
+html:is([data-theme="dark"], [data-theme="night"]) .form-label textarea:focus {
   border-color: #c59b55;
   box-shadow: 0 0 0 3px rgba(214, 173, 100, .14);
 }
-html[data-theme="dark"] .lead-summary-strip,
-html[data-theme="dark"] .table-toolbar,
-html[data-theme="dark"] .lead-selection-toolbar {
+html:is([data-theme="dark"], [data-theme="night"]) .lead-summary-strip,
+html:is([data-theme="dark"], [data-theme="night"]) .table-toolbar,
+html:is([data-theme="dark"], [data-theme="night"]) .lead-selection-toolbar {
   color: #d5c39f;
   border-color: #37475d;
   background: linear-gradient(110deg, #1a2b41, #15243a);
 }
-html[data-theme="dark"] .lead-selection-toolbar small {
+html:is([data-theme="dark"], [data-theme="night"]) .lead-selection-toolbar small {
   color: #9f916f;
 }
-html[data-theme="dark"] .lead-table thead {
+html:is([data-theme="dark"], [data-theme="night"]) .lead-table thead {
   background: #1a2b41;
 }
-html[data-theme="dark"] .lead-table thead th {
+html:is([data-theme="dark"], [data-theme="night"]) .lead-table thead th {
   color: #d8bb83;
   border-bottom-color: #3a4a5f;
 }
-html[data-theme="dark"] .lead-table tbody tr,
-html[data-theme="dark"] .lead-table td {
+html:is([data-theme="dark"], [data-theme="night"]) .lead-table tbody tr,
+html:is([data-theme="dark"], [data-theme="night"]) .lead-table td {
   color: #c4d0de;
   border-bottom-color: #2a3a50;
   background: transparent;
 }
-html[data-theme="dark"] .lead-table tbody tr:hover,
-html[data-theme="dark"] .campaign-row:hover,
-html[data-theme="dark"] .campaign-row.selected {
+html:is([data-theme="dark"], [data-theme="night"]) .lead-table tbody tr:hover,
+html:is([data-theme="dark"], [data-theme="night"]) .campaign-row:hover,
+html:is([data-theme="dark"], [data-theme="night"]) .campaign-row.selected {
   background: #1a2c43;
 }
-html[data-theme="dark"] .lead-table .company-name-button,
-html[data-theme="dark"] .company-copy strong,
-html[data-theme="dark"] .people-count-button,
-html[data-theme="dark"] .people-preview b,
-html[data-theme="dark"] .campaign-row-copy strong,
-html[data-theme="dark"] .detail-heading h3,
-html[data-theme="dark"] .person-info strong {
+html:is([data-theme="dark"], [data-theme="night"]) .lead-table .company-name-button,
+html:is([data-theme="dark"], [data-theme="night"]) .company-copy strong,
+html:is([data-theme="dark"], [data-theme="night"]) .people-count-button,
+html:is([data-theme="dark"], [data-theme="night"]) .people-preview b,
+html:is([data-theme="dark"], [data-theme="night"]) .campaign-row-copy strong,
+html:is([data-theme="dark"], [data-theme="night"]) .detail-heading h3,
+html:is([data-theme="dark"], [data-theme="night"]) .person-info strong {
   color: #edf2f8;
 }
-html[data-theme="dark"] .lead-table a,
-html[data-theme="dark"] .text-link,
-html[data-theme="dark"] .panel-bottom-link,
-html[data-theme="dark"] .campaign-card-bottom button {
+html:is([data-theme="dark"], [data-theme="night"]) .lead-table a,
+html:is([data-theme="dark"], [data-theme="night"]) .text-link,
+html:is([data-theme="dark"], [data-theme="night"]) .panel-bottom-link,
+html:is([data-theme="dark"], [data-theme="night"]) .campaign-card-bottom button {
   color: #e7c783;
 }
-html[data-theme="dark"] .lead-detail,
-html[data-theme="dark"] .person-card,
-html[data-theme="dark"] .lead-summary-strip > div,
-html[data-theme="dark"] .campaign-row {
+html:is([data-theme="dark"], [data-theme="night"]) .lead-detail,
+html:is([data-theme="dark"], [data-theme="night"]) .person-card,
+html:is([data-theme="dark"], [data-theme="night"]) .lead-summary-strip > div,
+html:is([data-theme="dark"], [data-theme="night"]) .campaign-row {
   color: #d6e0ec;
   border-color: #2e4057;
   background: #14243a;
 }
-html[data-theme="dark"] .location-cell,
-html[data-theme="dark"] .contact-cell,
-html[data-theme="dark"] .company-copy > span,
-html[data-theme="dark"] .campaign-row-copy span,
-html[data-theme="dark"] .person-info span,
-html[data-theme="dark"] .person-info small {
+html:is([data-theme="dark"], [data-theme="night"]) .location-cell,
+html:is([data-theme="dark"], [data-theme="night"]) .contact-cell,
+html:is([data-theme="dark"], [data-theme="night"]) .company-copy > span,
+html:is([data-theme="dark"], [data-theme="night"]) .campaign-row-copy span,
+html:is([data-theme="dark"], [data-theme="night"]) .person-info span,
+html:is([data-theme="dark"], [data-theme="night"]) .person-info small {
   color: #9cacc0;
 }
-html[data-theme="dark"] .table-wrap {
+html:is([data-theme="dark"], [data-theme="night"]) .table-wrap {
   border-color: #2d4057;
   background: #101e31;
 }
-html[data-theme="dark"] .table-footer,
-html[data-theme="dark"] .page-footer {
+html:is([data-theme="dark"], [data-theme="night"]) .table-footer,
+html:is([data-theme="dark"], [data-theme="night"]) .page-footer {
   border-top-color: #2a3a50;
   color: #8fa0b5;
 }
-html[data-theme="dark"] .badge.neutral {
+html:is([data-theme="dark"], [data-theme="night"]) .badge.neutral {
   color: #c0ccdb;
   background: #2b3b50;
 }
-html[data-theme="dark"] .badge.blue {
+html:is([data-theme="dark"], [data-theme="night"]) .badge.blue {
   color: #b8c9ff;
   background: #26385d;
 }
-html[data-theme="dark"] .badge.green {
+html:is([data-theme="dark"], [data-theme="night"]) .badge.green {
   color: #8ce0bf;
   background: #1d413b;
 }
-html[data-theme="dark"] .badge.amber {
+html:is([data-theme="dark"], [data-theme="night"]) .badge.amber {
   color: #f0cc88;
   background: #49391f;
 }
-html[data-theme="dark"] .badge.red {
+html:is([data-theme="dark"], [data-theme="night"]) .badge.red {
   color: #ffb6bc;
   background: #4b2831;
 }
-html[data-theme="dark"] .provider-capabilities span,
-html[data-theme="dark"] .actor-category-chips span {
+html:is([data-theme="dark"], [data-theme="night"]) .provider-capabilities span,
+html:is([data-theme="dark"], [data-theme="night"]) .actor-category-chips span {
   color: #cfb47f;
   border-color: #3b4050;
   background: #202b3d;
 }
-html[data-theme="dark"] .provider-env-hint,
-html[data-theme="dark"] .actor-saved-row,
-html[data-theme="dark"] .actor-input-field,
-html[data-theme="dark"] .actor-ledger-row {
+html:is([data-theme="dark"], [data-theme="night"]) .provider-env-hint,
+html:is([data-theme="dark"], [data-theme="night"]) .actor-saved-row,
+html:is([data-theme="dark"], [data-theme="night"]) .actor-input-field,
+html:is([data-theme="dark"], [data-theme="night"]) .actor-ledger-row {
   border-color: #2d4057;
   background: #14243a;
 }
-html[data-theme="dark"] .actor-input-field strong,
-html[data-theme="dark"] .actor-ledger-row > strong,
-html[data-theme="dark"] .actor-approval-title strong,
-html[data-theme="dark"] .actor-approval-costs strong {
+html:is([data-theme="dark"], [data-theme="night"]) .actor-input-field strong,
+html:is([data-theme="dark"], [data-theme="night"]) .actor-ledger-row > strong,
+html:is([data-theme="dark"], [data-theme="night"]) .actor-approval-title strong,
+html:is([data-theme="dark"], [data-theme="night"]) .actor-approval-costs strong {
   color: #e5edf6;
 }
-html[data-theme="dark"] .actor-input-field p,
-html[data-theme="dark"] .actor-input-field-meta > span,
-html[data-theme="dark"] .actor-input-field code,
-html[data-theme="dark"] .actor-publisher,
-html[data-theme="dark"] .actor-store-card > p,
-html[data-theme="dark"] .actor-store-stats,
-html[data-theme="dark"] .actor-results-heading span,
-html[data-theme="dark"] .actor-saved-heading span,
-html[data-theme="dark"] .actor-schema-message {
+html:is([data-theme="dark"], [data-theme="night"]) .actor-input-field p,
+html:is([data-theme="dark"], [data-theme="night"]) .actor-input-field-meta > span,
+html:is([data-theme="dark"], [data-theme="night"]) .actor-input-field code,
+html:is([data-theme="dark"], [data-theme="night"]) .actor-publisher,
+html:is([data-theme="dark"], [data-theme="night"]) .actor-store-card > p,
+html:is([data-theme="dark"], [data-theme="night"]) .actor-store-stats,
+html:is([data-theme="dark"], [data-theme="night"]) .actor-results-heading span,
+html:is([data-theme="dark"], [data-theme="night"]) .actor-saved-heading span,
+html:is([data-theme="dark"], [data-theme="night"]) .actor-schema-message {
   color: #9eacc0;
 }
-html[data-theme="dark"] .actor-empty-state,
-html[data-theme="dark"] .actor-empty-state.compact {
+html:is([data-theme="dark"], [data-theme="night"]) .actor-empty-state,
+html:is([data-theme="dark"], [data-theme="night"]) .actor-empty-state.compact {
   color: #9eacc0;
   border-color: #394b63;
   background: #122238;
 }
-html[data-theme="dark"] .actor-empty-state strong {
+html:is([data-theme="dark"], [data-theme="night"]) .actor-empty-state strong {
   color: #e7edf5;
 }
-html[data-theme="dark"] .provider-notice,
-html[data-theme="dark"] .actor-policy-notice,
-html[data-theme="dark"] .builder-info,
-html[data-theme="dark"] .modal-note {
+html:is([data-theme="dark"], [data-theme="night"]) .provider-notice,
+html:is([data-theme="dark"], [data-theme="night"]) .actor-policy-notice,
+html:is([data-theme="dark"], [data-theme="night"]) .builder-info,
+html:is([data-theme="dark"], [data-theme="night"]) .modal-note {
   color: #c7d2e0;
   border-color: #3c4a60;
   background: #192b42;
 }
-html[data-theme="dark"] .actor-approval-row,
-html[data-theme="dark"] .ringo-access-row {
+html:is([data-theme="dark"], [data-theme="night"]) .actor-approval-row,
+html:is([data-theme="dark"], [data-theme="night"]) .ringo-access-row {
   border-color: #2a3a50;
   background: #122238;
 }
-html[data-theme="dark"] .ringo-access-user strong {
+html:is([data-theme="dark"], [data-theme="night"]) .ringo-access-user strong {
   color: #e7edf5;
 }
-html[data-theme="dark"] .ringo-access-user span,
-html[data-theme="dark"] .ringo-access-last-login {
+html:is([data-theme="dark"], [data-theme="night"]) .ringo-access-user span,
+html:is([data-theme="dark"], [data-theme="night"]) .ringo-access-last-login {
   color: #9eacc0;
 }
-html[data-theme="dark"] .ringo-access-rule {
+html:is([data-theme="dark"], [data-theme="night"]) .ringo-access-rule {
   border-top-color: #2a3a50;
 }
-html[data-theme="dark"] .ringo-access-rule strong {
+html:is([data-theme="dark"], [data-theme="night"]) .ringo-access-rule strong {
   color: #e2c381;
 }
-html[data-theme="dark"] .ringo-access-rule span,
-html[data-theme="dark"] .ringo-access-panel-heading p,
-html[data-theme="dark"] .ringo-access-intro p {
+html:is([data-theme="dark"], [data-theme="night"]) .ringo-access-rule span,
+html:is([data-theme="dark"], [data-theme="night"]) .ringo-access-panel-heading p,
+html:is([data-theme="dark"], [data-theme="night"]) .ringo-access-intro p {
   color: #a4b1c3;
 }
-html[data-theme="dark"] .ringo-access-form input,
-html[data-theme="dark"] .ringo-access-form select {
+html:is([data-theme="dark"], [data-theme="night"]) .ringo-access-form input,
+html:is([data-theme="dark"], [data-theme="night"]) .ringo-access-form select {
   color: #e7edf5;
   border-color: #34465d;
   background: #0d1b2d;
 }
-html[data-theme="dark"] .modal-backdrop {
+html:is([data-theme="dark"], [data-theme="night"]) .modal-backdrop {
   background: rgba(1, 7, 15, .78);
 }
-html[data-theme="dark"] .modal-card,
-html[data-theme="dark"] .modal-card-wide {
+html:is([data-theme="dark"], [data-theme="night"]) .modal-card,
+html:is([data-theme="dark"], [data-theme="night"]) .modal-card-wide {
   color: #e7edf5;
   border: 1px solid #3a4c64;
   background: #112138;
   box-shadow: 0 24px 70px rgba(0, 0, 0, .46);
 }
-html[data-theme="dark"] .modal-heading h2,
-html[data-theme="dark"] .builder-section-heading h3 {
+html:is([data-theme="dark"], [data-theme="night"]) .modal-heading h2,
+html:is([data-theme="dark"], [data-theme="night"]) .builder-section-heading h3 {
   color: #edf2f8;
 }
-html[data-theme="dark"] .modal-heading p,
-html[data-theme="dark"] .builder-section-heading p,
-html[data-theme="dark"] .builder-help {
+html:is([data-theme="dark"], [data-theme="night"]) .modal-heading p,
+html:is([data-theme="dark"], [data-theme="night"]) .builder-section-heading p,
+html:is([data-theme="dark"], [data-theme="night"]) .builder-help {
   color: #9eacc0;
 }
-html[data-theme="dark"] .form-label,
-html[data-theme="dark"] .builder-checkbox strong {
+html:is([data-theme="dark"], [data-theme="night"]) .form-label,
+html:is([data-theme="dark"], [data-theme="night"]) .builder-checkbox strong {
   color: #c9d5e3;
 }
-html[data-theme="dark"] .builder-checkbox {
+html:is([data-theme="dark"], [data-theme="night"]) .builder-checkbox {
   border-color: #34465d;
   background: #172a42;
 }
-html[data-theme="dark"] .builder-checkbox small {
+html:is([data-theme="dark"], [data-theme="night"]) .builder-checkbox small {
   color: #a4b1c2;
 }
-html[data-theme="dark"] .modal-close {
+html:is([data-theme="dark"], [data-theme="night"]) .modal-close {
   color: #c0cede;
   background: #24364d;
 }
-html[data-theme="dark"] .lead-select-cell input,
-html[data-theme="dark"] .lead-selection-column input {
+html:is([data-theme="dark"], [data-theme="night"]) .lead-select-cell input,
+html:is([data-theme="dark"], [data-theme="night"]) .lead-selection-column input {
   accent-color: #d8b36e;
 }
-html[data-theme="dark"] .inline-progress {
+html:is([data-theme="dark"], [data-theme="night"]) .inline-progress {
   color: #a9d9c7;
   border-color: #2c5a4d;
   background: #16332f;
 }
-html[data-theme="dark"] .alert {
+html:is([data-theme="dark"], [data-theme="night"]) .alert {
   color: #ffc0c4;
   border-color: #70424a;
   background: #3c242d;
 }
-html[data-theme="dark"] .offline-banner {
+html:is([data-theme="dark"], [data-theme="night"]) .offline-banner {
   color: #f0d096;
   border-color: #6a542e;
   background: #3b301e;
 }
-html[data-theme="dark"] .ringo-auth-screen {
+html:is([data-theme="dark"], [data-theme="night"]) .ringo-auth-screen {
   background:
     radial-gradient(circle at 16% 18%, rgba(213, 170, 88, .14), transparent 28%),
     linear-gradient(145deg, #030a13 0%, #071629 56%, #0b203a 100%);
 }
-html[data-theme="dark"] .sidebar-callout {
+html:is([data-theme="dark"], [data-theme="night"]) .sidebar-callout {
   background: linear-gradient(145deg, #142e4c, #0e223c);
 }
-html[data-theme="dark"] .table-toolbar .result-count,
-html[data-theme="dark"] .filter-box svg,
-html[data-theme="dark"] .search-box svg {
+html:is([data-theme="dark"], [data-theme="night"]) .table-toolbar .result-count,
+html:is([data-theme="dark"], [data-theme="night"]) .filter-box svg,
+html:is([data-theme="dark"], [data-theme="night"]) .search-box svg {
   color: #9eacc0;
 }
-html[data-theme="dark"] .lead-table tbody tr.expanded {
+html:is([data-theme="dark"], [data-theme="night"]) .lead-table tbody tr.expanded {
   background: #172941;
 }
 @media (prefers-reduced-motion: no-preference) {
-  html[data-theme="dark"] body,
-  html[data-theme="dark"] .main-area,
-  html[data-theme="dark"] .surface-panel,
-  html[data-theme="dark"] .topbar {
+  html:is([data-theme="dark"], [data-theme="night"]) body,
+  html:is([data-theme="dark"], [data-theme="night"]) .main-area,
+  html:is([data-theme="dark"], [data-theme="night"]) .surface-panel,
+  html:is([data-theme="dark"], [data-theme="night"]) .topbar {
     transition: background-color .2s ease, color .2s ease, border-color .2s ease;
   }
 }
@@ -2343,81 +2343,81 @@ html[data-density="compact"] .lead-table th,
 html[data-density="compact"] .lead-table td { padding-top: 8px; padding-bottom: 8px; }
 
 /* Dark-mode counterparts for Settings so the full page stays legible. */
-html[data-theme="dark"] .settings-hero,
-html[data-theme="dark"] .settings-card {
+html:is([data-theme="dark"], [data-theme="night"]) .settings-hero,
+html:is([data-theme="dark"], [data-theme="night"]) .settings-card {
   color: #e5edf6;
   border-color: #30435b;
   background: linear-gradient(145deg, #13243a, #101e31);
   box-shadow: 0 12px 30px rgba(0, 0, 0, .18);
 }
-html[data-theme="dark"] .settings-hero-mark,
-html[data-theme="dark"] .settings-card-icon {
+html:is([data-theme="dark"], [data-theme="night"]) .settings-hero-mark,
+html:is([data-theme="dark"], [data-theme="night"]) .settings-card-icon {
   color: #e2c17f;
   border-color: #4b4a40;
   background: linear-gradient(145deg, #2a2b31, #202b3d);
 }
-html[data-theme="dark"] .settings-hero-copy h2,
-html[data-theme="dark"] .settings-card-heading h2 {
+html:is([data-theme="dark"], [data-theme="night"]) .settings-hero-copy h2,
+html:is([data-theme="dark"], [data-theme="night"]) .settings-card-heading h2 {
   color: #edf2f8;
 }
-html[data-theme="dark"] .settings-hero-copy p,
-html[data-theme="dark"] .settings-card-heading p,
-html[data-theme="dark"] .settings-setting-copy span {
+html:is([data-theme="dark"], [data-theme="night"]) .settings-hero-copy p,
+html:is([data-theme="dark"], [data-theme="night"]) .settings-card-heading p,
+html:is([data-theme="dark"], [data-theme="night"]) .settings-setting-copy span {
   color: #9eacc0;
 }
-html[data-theme="dark"] .settings-setting-row,
-html[data-theme="dark"] .settings-block {
+html:is([data-theme="dark"], [data-theme="night"]) .settings-setting-row,
+html:is([data-theme="dark"], [data-theme="night"]) .settings-block {
   border-color: #2a3b52;
 }
-html[data-theme="dark"] .settings-setting-copy strong,
-html[data-theme="dark"] .settings-font-option strong,
-html[data-theme="dark"] .settings-profile-copy strong {
+html:is([data-theme="dark"], [data-theme="night"]) .settings-setting-copy strong,
+html:is([data-theme="dark"], [data-theme="night"]) .settings-font-option strong,
+html:is([data-theme="dark"], [data-theme="night"]) .settings-profile-copy strong {
   color: #e2eaf4;
 }
-html[data-theme="dark"] .settings-option-group {
+html:is([data-theme="dark"], [data-theme="night"]) .settings-option-group {
   border-color: #35465d;
   background: #0e1b2d;
 }
-html[data-theme="dark"] .settings-option-button { color: #aebbd0; }
-html[data-theme="dark"] .settings-option-button:hover { color: #f0d49c; background: #1b2c42; }
-html[data-theme="dark"] .settings-option-button.selected {
+html:is([data-theme="dark"], [data-theme="night"]) .settings-option-button { color: #aebbd0; }
+html:is([data-theme="dark"], [data-theme="night"]) .settings-option-button:hover { color: #f0d49c; background: #1b2c42; }
+html:is([data-theme="dark"], [data-theme="night"]) .settings-option-button.selected {
   color: #f2d69c;
   border-color: #80683f;
   background: #2b2a25;
 }
-html[data-theme="dark"] .settings-font-option {
+html:is([data-theme="dark"], [data-theme="night"]) .settings-font-option {
   color: #c6d2e0;
   border-color: #34465d;
   background: #0f1d30;
 }
-html[data-theme="dark"] .settings-font-option:hover,
-html[data-theme="dark"] .settings-font-option.selected {
+html:is([data-theme="dark"], [data-theme="night"]) .settings-font-option:hover,
+html:is([data-theme="dark"], [data-theme="night"]) .settings-font-option.selected {
   border-color: #a88953;
   background: #202c3d;
 }
-html[data-theme="dark"] .font-sample { color: #f0d49c; }
-html[data-theme="dark"] .settings-font-option small,
-html[data-theme="dark"] .settings-profile-copy span {
+html:is([data-theme="dark"], [data-theme="night"]) .font-sample { color: #f0d49c; }
+html:is([data-theme="dark"], [data-theme="night"]) .settings-font-option small,
+html:is([data-theme="dark"], [data-theme="night"]) .settings-profile-copy span {
   color: #9eacc0;
 }
-html[data-theme="dark"] .settings-profile {
+html:is([data-theme="dark"], [data-theme="night"]) .settings-profile {
   border-color: #34465d;
   background: linear-gradient(110deg, #1a2b41, #15243a);
 }
-html[data-theme="dark"] .settings-profile-avatar {
+html:is([data-theme="dark"], [data-theme="night"]) .settings-profile-avatar {
   color: #f0d49c;
   border-color: #80683f;
   background: #302c24;
 }
-html[data-theme="dark"] .settings-detail-list > div { border-color: #2a3b52; }
-html[data-theme="dark"] .settings-detail-list span { color: #9eacc0; }
-html[data-theme="dark"] .settings-detail-list strong { color: #d6e0ec; }
-html[data-theme="dark"] .settings-footnote {
+html:is([data-theme="dark"], [data-theme="night"]) .settings-detail-list > div { border-color: #2a3b52; }
+html:is([data-theme="dark"], [data-theme="night"]) .settings-detail-list span { color: #9eacc0; }
+html:is([data-theme="dark"], [data-theme="night"]) .settings-detail-list strong { color: #d6e0ec; }
+html:is([data-theme="dark"], [data-theme="night"]) .settings-footnote {
   color: #d5c39f;
   border-color: #584a31;
   background: #28271f;
 }
-html[data-theme="dark"] .settings-footnote svg { color: #e1c17f; }
+html:is([data-theme="dark"], [data-theme="night"]) .settings-footnote svg { color: #e1c17f; }
 
 @media (max-width: 980px) {
   .settings-grid { grid-template-columns: 1fr; }
@@ -2436,3 +2436,22 @@ html[data-theme="dark"] .settings-footnote svg { color: #e1c17f; }
   .settings-detail-list > div { align-items: flex-start; flex-direction: column; gap: 5px; }
   .settings-detail-list strong { text-align: left; }
 }
+
+
+/* Pure-black Night theme, distinct from navy Midnight. */
+html[data-theme="night"]{color-scheme:dark;--ink:#f4f4f5;--muted:#a1a1aa;--soft:#71717a;--line:#262626;--paper:#000;--white:#090909;--navy:#000;--navy-2:#050505;--navy-3:#111;--ringo-midnight:#000;--ringo-navy:#050505;--ringo-navy-soft:#111;--ringo-cream:#111;--ringo-line:#262626;--ringo-shadow:0 14px 38px rgba(0,0,0,.55);background:#000}
+html[data-theme="night"] body,html[data-theme="night"] .main-area,html[data-theme="night"] .app-shell{color:#f4f4f5;background:#000}
+html[data-theme="night"] .main-area,html[data-theme="night"] .app-shell{background:linear-gradient(180deg,#050505 0%,#000 100%)}
+html[data-theme="night"] .topbar,html[data-theme="night"] .surface-panel,html[data-theme="night"] .metric-card,html[data-theme="night"] .campaign-card,html[data-theme="night"] .provider-card,html[data-theme="night"] .history-card,html[data-theme="night"] .table-wrap,html[data-theme="night"] .settings-card,html[data-theme="night"] .settings-hero,html[data-theme="night"] .modal-card,html[data-theme="night"] .modal-card-wide{color:#f4f4f5;border-color:#242424;background:#090909;box-shadow:0 12px 32px rgba(0,0,0,.42)}
+html[data-theme="night"] .sidebar{background:#000;border-right:1px solid #202020}
+html[data-theme="night"] .workspace-switcher,html[data-theme="night"] .builder-checkbox,html[data-theme="night"] .actor-input-field,html[data-theme="night"] .actor-saved-row,html[data-theme="night"] .actor-ledger-row,html[data-theme="night"] .ringo-access-row,html[data-theme="night"] .settings-option-group,html[data-theme="night"] .settings-font-option,html[data-theme="night"] .settings-profile{color:#e5e5e5;border-color:#292929;background:#101010}
+html[data-theme="night"] input:not([type="checkbox"]),html[data-theme="night"] select,html[data-theme="night"] textarea,html[data-theme="night"] .ringo-access-form input,html[data-theme="night"] .ringo-access-form select{color:#f4f4f5;border-color:#333;background:#050505}
+html[data-theme="night"] .lead-table th{color:#a3a3a3;background:#101010;border-color:#262626}
+html[data-theme="night"] .lead-table td,html[data-theme="night"] .settings-setting-row,html[data-theme="night"] .settings-block,html[data-theme="night"] .settings-detail-list>div{border-color:#262626}
+html[data-theme="night"] .settings-hero-copy h2,html[data-theme="night"] .settings-card-heading h2,html[data-theme="night"] .settings-setting-copy strong,html[data-theme="night"] .settings-font-option strong,html[data-theme="night"] .settings-profile-copy strong,html[data-theme="night"] .builder-section-heading h3,html[data-theme="night"] .modal-heading h2{color:#f4f4f5}
+html[data-theme="night"] .settings-option-button{color:#a3a3a3}html[data-theme="night"] .settings-option-button.selected{color:#f1d49a;border-color:#8a6d3c;background:#1b1710}
+html[data-theme="night"] .settings-font-option.selected{border-color:#8a6d3c;background:#17130d}html[data-theme="night"] .font-sample{color:#f1d49a}
+html[data-theme="night"] .builder-info,html[data-theme="night"] .provider-notice,html[data-theme="night"] .actor-policy-notice,html[data-theme="night"] .modal-note{color:#d4d4d8;border-color:#333;background:#141414}
+html[data-theme="night"] .company-size-option{border-color:#303030;background:#101010}html[data-theme="night"] .company-size-option span{color:#e5e5e5}
+html[data-theme="night"] .sidebar-callout{background:linear-gradient(145deg,#151515,#090909)}html[data-theme="night"] .lead-table tbody tr.expanded{background:#141414}
+html[data-theme="night"] .table-footer,html[data-theme="night"] .page-footer{color:#858585;border-color:#262626}
