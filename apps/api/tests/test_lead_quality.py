@@ -209,3 +209,48 @@ def test_electrical_contractors_are_recognized():
     }
 
     assert assess_industry_match(lead, "Electrical")
+
+
+
+def test_campaign_target_industries_override_generic_other_primary_label():
+    contractor = {
+        "company_name": "Houston Residential Roofing",
+        "industry": "Roofing",
+        "industry_match": True,
+    }
+    supplier = {
+        "company_name": "Houston Roofing Supply",
+        "industry": "Roofing",
+        "industry_match": True,
+    }
+
+    assert assess_industry_match(
+        contractor,
+        "Other",
+        ["Roofing", "HVAC", "Plumbing"],
+    )
+    assert not assess_industry_match(
+        supplier,
+        "Other",
+        ["Roofing", "HVAC", "Plumbing"],
+    )
+
+
+def test_campaign_target_industries_do_not_fall_back_to_other_provider_match():
+    unrelated = {
+        "company_name": "Texas Furniture Warehouse",
+        "industry": "Furniture Store",
+        "description": "Retail furniture and home decor.",
+        "industry_match": True,
+    }
+
+    score, status, notes = score_lead(
+        unrelated,
+        "Other",
+        "Texas",
+        target_industries=["Roofing", "HVAC", "Plumbing"],
+    )
+
+    assert score <= 44
+    assert status == "company_only"
+    assert "Industry relevance not sufficiently verified" in notes
