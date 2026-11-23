@@ -1221,6 +1221,7 @@ def enrich_campaign_decision_makers(
                 decision_maker_titles=titles,
                 decision_maker_departments=departments,
                 target_industries=targeting.get("industries") or None,
+            company_sizes=(campaign.targeting or {}).get("company_sizes") or None,
             )
 
             lead.score = score
@@ -1376,6 +1377,7 @@ def enrich_campaign_firmographics(
                 decision_maker_titles=targeting.get("decision_maker_titles") or None,
                 decision_maker_departments=targeting.get("decision_maker_departments") or None,
                 target_industries=targeting.get("industries") or None,
+            company_sizes=(campaign.targeting or {}).get("company_sizes") or None,
             )
             lead.score = score
             lead.status = status
