@@ -221,7 +221,6 @@ def import_apify_run_dataset(
             CampaignApifyExecutionPolicy.campaign_id == campaign_id
         ))
         limit = int(policy.max_result_items if policy else 1000)
-        items = None
         provider = ApifyProvider()
     except ApifyProviderError as exc:
         status = 503 if exc.status_code is None or exc.status_code == 429 else (
