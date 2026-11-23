@@ -212,6 +212,7 @@ class LeadRead(BaseModel):
     headquarters: str | None = None
     firmographic_source: str | None = None
     firmographic_confidence: float | None = None
+    public_data: dict = Field(default_factory=dict)
     industry_match: bool
     location_match: bool
     description: str | None
