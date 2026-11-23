@@ -353,6 +353,18 @@ function initials(value: string) {
   return value.trim().split(/\s+/).slice(0, 2).map((part) => part[0]).join("").toUpperCase();
 }
 
+const PERSONAL_EMAIL_DOMAINS = new Set([
+  "gmail.com", "googlemail.com", "yahoo.com", "yahoo.co.uk", "yahoo.ca",
+  "outlook.com", "hotmail.com", "hotmail.co.uk", "live.com", "msn.com",
+  "icloud.com", "me.com", "mac.com", "aol.com", "proton.me",
+  "protonmail.com", "gmx.com", "mail.com", "yandex.com", "fastmail.com",
+]);
+
+function isPersonalEmail(value: string) {
+  const domain = value.trim().toLowerCase().split("@").pop() || "";
+  return PERSONAL_EMAIL_DOMAINS.has(domain);
+}
+
 function formatDate(value?: string) {
   if (!value) return "Recently";
   const date = new Date(value);
