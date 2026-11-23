@@ -1225,3 +1225,112 @@ def test_supplier_industry_match_is_recalculated_and_persisted(monkeypatch):
             if campaign is not None:
                 db.delete(campaign)
                 db.commit()
+
+
+
+def test_openstreetmap_stops_after_transient_upstream_failure(monkeypatch):
+    class TransientOSM:
+        name = "OpenStreetMap / Overpass"
+        calls = []
+
+        def search(self, industry, location, limit):
+            self.calls.append((industry, location))
+            raise discovery.OpenStreetMapTransientError("HTTP 504 Gateway Timeout")
+
+    TransientOSM.calls = []
+    monkeypatch.setattr(discovery, "OpenStreetMapProvider", TransientOSM)
+    monkeypatch.setattr(discovery.settings, "getprospect_api_key", "")
+
+    locations = [
+        "Austin, Texas, USA",
+        "Dallas, Texas, USA",
+        "Houston, Texas, USA",
+        "San Antonio, Texas, USA",
+        "El Paso, Texas, USA",
+    ]
+
+    with SessionLocal() as db:
+        campaign = Campaign(
+            name="OSM transient failure",
+            industry="HVAC",
+            location="United States",
+        )
+        db.add(campaign)
+        db.flush()
+        job = DiscoveryJob(campaign_id=campaign.id, requested_limit=50)
+        db.add(job)
+        db.commit()
+        job_id = job.id
+
+    discovery.run_discovery_job(
+        job_id,
+        SessionLocal,
+        search_locations=locations,
+        selected_providers=["OpenStreetMap / Overpass"],
+    )
+
+    with SessionLocal() as db:
+        job = db.get(DiscoveryJob, job_id)
+        assert len(TransientOSM.calls) == 1
+        assert any(
+            entry.get("status") == "error"
+            and "HTTP 504" in entry.get("message", "")
+            for entry in job.provider_logs
+        )
+        assert any(
+            entry.get("status") == "skipped"
+            and "upstream timeout or rate limit" in entry.get("message", "")
+            for entry in job.provider_logs
+        )
+
+
+def test_openstreetmap_caps_broad_campaign_at_four_searches(monkeypatch):
+    class RecordingOSM:
+        name = "OpenStreetMap / Overpass"
+        calls = []
+
+        def search(self, industry, location, limit):
+            self.calls.append((industry, location))
+            return []
+
+    RecordingOSM.calls = []
+    monkeypatch.setattr(discovery, "OpenStreetMapProvider", RecordingOSM)
+    monkeypatch.setattr(discovery.settings, "getprospect_api_key", "")
+
+    locations = [
+        "Austin, Texas, USA",
+        "Dallas, Texas, USA",
+        "Houston, Texas, USA",
+        "San Antonio, Texas, USA",
+        "El Paso, Texas, USA",
+        "Fort Worth, Texas, USA",
+    ]
+
+    with SessionLocal() as db:
+        campaign = Campaign(
+            name="OSM broad campaign cap",
+            industry="HVAC",
+            location="United States",
+        )
+        db.add(campaign)
+        db.flush()
+        job = DiscoveryJob(campaign_id=campaign.id, requested_limit=50)
+        db.add(job)
+        db.commit()
+        job_id = job.id
+
+    discovery.run_discovery_job(
+        job_id,
+        SessionLocal,
+        search_locations=locations,
+        selected_providers=["OpenStreetMap / Overpass"],
+    )
+
+    with SessionLocal() as db:
+        job = db.get(DiscoveryJob, job_id)
+        assert len(RecordingOSM.calls) == 4
+        assert any(
+            entry.get("status") == "skipped"
+            and "Stopped after 4 searches" in entry.get("message", "")
+            for entry in job.provider_logs
+        )
