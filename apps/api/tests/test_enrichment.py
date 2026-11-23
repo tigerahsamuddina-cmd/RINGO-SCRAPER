@@ -582,7 +582,7 @@ def test_schema_org_firmographics_extract_employee_count_and_company_details():
     assert result["company_type"] == "HVACBusiness"
     assert result["headquarters"] == "123 Main St, Houston, TX, 77002, US"
     assert result["firmographic_source"] == "Company website · Schema.org"
-    assert result["firmographic_confidence"] is None
+    assert result["firmographic_confidence"] == 0.96
 
 
 def test_schema_org_employee_range_is_not_fabricated_as_exact_count():
