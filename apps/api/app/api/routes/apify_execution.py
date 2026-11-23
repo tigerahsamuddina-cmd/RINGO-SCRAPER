@@ -1,6 +1,6 @@
 from __future__ import annotations
 
-from datetime import datetime, timezone
+from datetime import datetime, timedelta, timezone
 
 from fastapi import APIRouter, Depends, HTTPException
 from pydantic import BaseModel, Field, field_validator
@@ -15,6 +15,7 @@ from app.models import (
     CampaignApifyDatasetItem,
     CampaignApifyExecutionPolicy,
     CampaignApifyRunRequest,
+    ApifyWorkerHeartbeat,
     User,
 )
 from app.services.apify_execution import import_run_dataset
@@ -55,19 +56,36 @@ def get_apify_execution_status(
         .where(CampaignApifyRunRequest.campaign_id == campaign_id)
         .group_by(CampaignApifyRunRequest.status)
     ).all())
+    heartbeat = db.get(ApifyWorkerHeartbeat, 1)
+    now = datetime.now(timezone.utc)
+    last_seen = heartbeat.last_seen_at if heartbeat else None
+    if last_seen is not None and last_seen.tzinfo is None:
+        last_seen = last_seen.replace(tzinfo=timezone.utc)
+    worker_online = bool(last_seen and now - last_seen <= timedelta(seconds=45))
+    worker_execution_enabled = bool(heartbeat.execution_enabled) if heartbeat else False
+    worker_token_configured = bool(heartbeat.api_token_configured) if heartbeat else False
+    gates_open = bool(
+        settings.apify_execution_master_switch
+        and settings.apify_api_token
+        and policy is not None
+        and policy.execution_enabled
+    )
+    worker_dispatch_ready = bool(
+        gates_open and worker_online and worker_execution_enabled and worker_token_configured
+    )
     return {
         "campaign_id": campaign_id,
         "deployment_master_switch": bool(settings.apify_execution_master_switch),
         "apify_token_configured": bool(settings.apify_api_token),
         "campaign_execution_enabled": bool(policy.execution_enabled) if policy else False,
-        "worker_dispatch_gates_open": bool(
-            settings.apify_execution_master_switch
-            and settings.apify_api_token
-            and policy is not None
-            and policy.execution_enabled
-        ),
+        "worker_online": worker_online,
+        "worker_last_seen_at": last_seen,
+        "worker_execution_enabled": worker_execution_enabled,
+        "worker_token_configured": worker_token_configured,
+        "worker_dispatch_ready": worker_dispatch_ready,
+        "worker_dispatch_gates_open": gates_open,
+        "worker_health_window_seconds": 45,
         "requires_owner_approval": True,
-        "worker_service_deployed_by_this_change": False,
         "run_requests": {
             "pending_approval": int(counts.get("PENDING_APPROVAL", 0)),
             "approved_staged": int(counts.get("APPROVED_STAGED", 0)),
@@ -79,9 +97,9 @@ def get_apify_execution_status(
             "cancelled": int(counts.get("CANCELLED", 0)),
         },
         "warning": (
-            "Execution is disabled at the deployment level. No Actor can start."
+            "Execution is disabled at the API deployment level. No new Actor can start."
             if not settings.apify_execution_master_switch else
-            "Execution is enabled only for campaigns explicitly enabled by the owner and requests individually approved by the owner."
+            "The API gate is enabled, but dispatch also requires a live worker heartbeat, worker-side execution switch and an individually owner-approved request."
         ),
     }
 
