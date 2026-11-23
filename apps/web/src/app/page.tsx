@@ -11,7 +11,7 @@ import {
   CircleHelp, Clock3, Database, Globe2, LayoutDashboard,
   LoaderCircle, Mail, MapPin, Menu, Plus, RadioTower, RefreshCw,
   Search, ShieldCheck, Sparkles, Target, Users,
-  X, XCircle, Zap, Phone, TrendingUp, ExternalLink, BriefcaseBusiness,
+  X, XCircle, Zap, Phone, TrendingUp, ExternalLink, BriefcaseBusiness, Copy,
   SlidersHorizontal, Network, CalendarDays, Layers3, LogOut,
   Moon, Sun, Trash2, Settings, Type, Palette,
 } from "lucide-react";
@@ -449,6 +449,7 @@ function DashboardWorkspace() {
   const [search, setSearch] = useState("");
   const [statusFilter, setStatusFilter] = useState("active");
   const [selectedLead, setSelectedLead] = useState<number | null>(null);
+  const [copiedLeadValue, setCopiedLeadValue] = useState<string | null>(null);
   const [showCreate, setShowCreate] = useState(false);
   const [saving, setSaving] = useState(false);
   const [running, setRunning] = useState(false);
@@ -1135,6 +1136,18 @@ function DashboardWorkspace() {
       return matchesSearch && matchesStatus;
     });
   }, [leads, search, statusFilter]);
+
+  const activeLead = selectedLead === null ? null : leads.find((lead) => lead.id === selectedLead) || null;
+
+  async function copyLeadValue(value: string, label: string) {
+    try {
+      await navigator.clipboard.writeText(value);
+      setCopiedLeadValue(label);
+      window.setTimeout(() => setCopiedLeadValue((current) => current === label ? null : current), 1600);
+    } catch {
+      setError("Clipboard access was blocked by your browser. Please copy the value manually.");
+    }
+  }
 
   const allVisibleLeadsSelected = filteredLeads.length > 0
     && filteredLeads.every((lead) => selectedLeadIds.includes(lead.id));
@@ -1975,6 +1988,52 @@ function DashboardWorkspace() {
               </div>
               <div className="table-footer"><span>Public contact details are syntax-checked; email deliverability is not confirmed. Personal mailbox domains are flagged for review.</span><span><ShieldCheck size={14} /> RINGO WORKSPACE</span></div>
             </section>
+          )}
+
+
+          {activeView === "leads" && activeLead && (
+            <>
+              <button className="lead-drawer-scrim" onClick={() => setSelectedLead(null)} aria-label="Close lead details" />
+              <aside className="lead-detail-drawer" aria-label={activeLead.company_name + " lead details"}>
+                <div className="lead-drawer-header">
+                  <div><span className="section-kicker">PROSPECT DETAILS</span><h2>{activeLead.company_name}</h2><p>{activeLead.industry || "Industry not available"}</p></div>
+                  <button className="lead-drawer-close" onClick={() => setSelectedLead(null)} aria-label="Close details"><X size={18} /></button>
+                </div>
+                <div className="lead-drawer-content">
+                  <div className="lead-drawer-score"><span>LEAD SCORE</span><strong>{activeLead.score}/100</strong><Badge tone={statusTone(activeLead.status)}>{activeLead.status.replaceAll("_", " ")}</Badge></div>
+                  <section className="lead-drawer-section">
+                    <h3>Company information</h3>
+                    <div className="lead-copy-row"><span>Website</span>{activeLead.website ? <div><a href={activeLead.website.startsWith("http") ? activeLead.website : "https://" + activeLead.website} target="_blank" rel="noreferrer">{activeLead.website.replace(/^https?:\/\//, "")}</a><button onClick={() => void copyLeadValue(activeLead.website || "", "website")} aria-label="Copy website">{copiedLeadValue === "website" ? <CheckCircle2 size={15} /> : <Copy size={15} />}</button></div> : <strong>Not available</strong>}</div>
+                    <div className="lead-copy-row"><span>Industry</span><strong>{activeLead.industry || "—"}</strong></div>
+                    <div className="lead-copy-row"><span>Location</span><strong>{[activeLead.address, activeLead.city, activeLead.region, activeLead.country].filter(Boolean).join(", ") || "—"}</strong></div>
+                  </section>
+                  <section className="lead-drawer-section">
+                    <h3>Email addresses <Badge>{activeLead.emails?.length || 0}</Badge></h3>
+                    {activeLead.emails?.length ? activeLead.emails.map((email, index) => (
+                      <div className="lead-copy-row" key={email + "-" + index}><span className="lead-copy-value">{email}<small>{isPersonalEmail(email) ? "Personal mailbox · verify" : "Business domain · unverified"}</small></span><button onClick={() => void copyLeadValue(email, "email-" + index)} aria-label={"Copy " + email}>{copiedLeadValue === "email-" + index ? <CheckCircle2 size={15} /> : <Copy size={15} />}</button></div>
+                    )) : <p className="lead-drawer-empty">No email addresses found.</p>}
+                  </section>
+                  <section className="lead-drawer-section">
+                    <h3>Phone numbers <Badge>{activeLead.phones?.length || 0}</Badge></h3>
+                    {activeLead.phones?.length ? activeLead.phones.map((phone, index) => (
+                      <div className="lead-copy-row" key={phone + "-" + index}><a href={"tel:" + phone}>{phone}</a><button onClick={() => void copyLeadValue(phone, "phone-" + index)} aria-label={"Copy " + phone}>{copiedLeadValue === "phone-" + index ? <CheckCircle2 size={15} /> : <Copy size={15} />}</button></div>
+                    )) : <p className="lead-drawer-empty">No phone numbers found.</p>}
+                  </section>
+                  <section className="lead-drawer-section">
+                    <h3>Decision-makers <Badge>{activeLead.decision_makers?.length || 0}</Badge></h3>
+                    {activeLead.decision_makers?.length ? activeLead.decision_makers.map((person, index) => (
+                      <article className="lead-drawer-person" key={(person.name || "contact") + "-" + index}>
+                        <div className="person-avatar">{initials(person.name || "Unknown")}</div>
+                        <div className="lead-drawer-person-main"><strong>{person.name || "Unknown contact"}</strong><span>{person.title || "Title not available"}</span>{person.location && <small>{person.location}</small>}{person.linkedin_url && <a href={person.linkedin_url} target="_blank" rel="noreferrer">View LinkedIn <ExternalLink size={12} /></a>}</div>
+                        {person.name && <button onClick={() => void copyLeadValue(person.name || "", "person-" + index)} aria-label={"Copy " + person.name}>{copiedLeadValue === "person-" + index ? <CheckCircle2 size={15} /> : <Copy size={15} />}</button>}
+                      </article>
+                    )) : <p className="lead-drawer-empty">No decision-makers identified yet.</p>}
+                  </section>
+                  <section className="lead-drawer-section"><h3>Discovery sources</h3><div className="lead-drawer-badges">{(activeLead.source_names || []).map((source) => <Badge key={source}>{source}</Badge>)}</div></section>
+                  {activeLead.linkedin_url && <a className="button button-secondary lead-drawer-link" href={activeLead.linkedin_url} target="_blank" rel="noreferrer">Company LinkedIn <ExternalLink size={14} /></a>}
+                </div>
+              </aside>
+            </>
           )}
 
           {activeView === "activity" && (
@@ -3238,25 +3297,6 @@ function FragmentLead({
         <td><div className="score-cell"><div className="score-track"><span style={{ width: `${Math.max(0, Math.min(100, lead.score))}%` }} /></div><strong>{lead.score}</strong></div></td>
         <td><Badge tone={statusTone(lead.status)}>{lead.status.replaceAll("_", " ")}</Badge></td>
       </tr>
-      {expanded && (
-        <tr className="detail-row"><td colSpan={selectable ? 7 : 6}>
-          <div className="lead-detail">
-            <div className="detail-heading"><div><span className="section-kicker">CONTACT INTELLIGENCE</span><h3>Decision-makers at {lead.company_name}</h3></div><Badge tone={people.length ? "green" : "neutral"}>{people.length} identified</Badge></div>
-            {people.length === 0 ? <div className="no-people">No decision-makers have been identified for this company yet.</div> : (
-              <div className="people-grid">
-                {people.map((person, index) => (
-                  <div className="person-card" key={`${person.name}-${index}`}>
-                    <div className="person-avatar">{initials(person.name || "Unknown")}</div>
-                    <div className="person-info"><strong>{person.name || "Unknown contact"}</strong><span>{person.title || "Title not available"}</span><small>{person.location || person.source_name || "Source available"}</small></div>
-                    {person.linkedin_url ? <a className="linkedin-link" href={person.linkedin_url} target="_blank" rel="noreferrer">LinkedIn <ExternalLink size={12} /></a> : <span className="linkedin-missing">No profile URL</span>}
-                  </div>
-                ))}
-              </div>
-            )}
-            <div className="detail-sources"><span>SOURCES</span>{(lead.source_names || []).map((source) => <Badge key={source}>{source}</Badge>)}</div>
-          </div>
-        </td></tr>
-      )}
     </>
   );
 }
