@@ -12,7 +12,7 @@ from app.models import (
     CampaignApifyRunRequest,
     Lead,
 )
-from app.services.apify_execution import import_dataset_items, normalize_dataset_record, run_worker_once
+from app.services.apify_execution import import_dataset_items, import_run_dataset, normalize_dataset_record, run_worker_once
 from app.services.providers.apify import ApifyProvider
 
 
@@ -306,3 +306,72 @@ def test_campaign_cannot_remove_actor_while_external_start_is_in_flight():
         request = db.get(CampaignApifyRunRequest, request_id)
         assert request.status == "STARTING"
         assert float(request.reserved_cost_usd) == 2
+
+
+def test_dataset_import_paginates_with_bounded_pages_and_retries_safely(monkeypatch):
+    import app.services.apify_execution as worker
+
+    monkeypatch.setattr(worker, "APIFY_DATASET_PAGE_SIZE", 2)
+    with SessionLocal() as db:
+        campaign = Campaign(name="Paged Actor import", industry="HVAC", location="Austin, TX")
+        db.add(campaign)
+        db.flush()
+        actor = CampaignApifyActor(
+            campaign_id=campaign.id,
+            actor_id="publisher~paged-actor",
+            title="Paged Actor",
+            name="paged-actor",
+            username="publisher",
+            actor_url="https://apify.com/publisher/paged-actor",
+            pricing_model="FREE",
+        )
+        request = CampaignApifyRunRequest(
+            campaign_id=campaign.id,
+            actor_id=actor.actor_id,
+            actor_title=actor.title,
+            pricing_model="FREE",
+            input_config={},
+            idempotency_key="paged-import-request-unique-1",
+            status="SUCCEEDED",
+            requested_cost_cap_usd=2,
+            reserved_cost_usd=0,
+            requested_by_email="owner@example.test",
+            approved_by_email="owner@example.test",
+            apify_run_id="PagedRunId123456",
+        )
+        db.add_all([actor, request])
+        db.commit()
+        db.refresh(request)
+        db.refresh(actor)
+
+        source_items = [
+            {
+                "company_name": f"HVAC company {number}",
+                "website": f"https://company-{number}.example",
+                "email": f"info@company-{number}.example",
+            }
+            for number in range(3)
+        ]
+
+        class PagedProvider:
+            def __init__(self):
+                self.offsets = []
+
+            def dataset_items(self, dataset_id, limit=250, offset=0):
+                self.offsets.append((dataset_id, limit, offset))
+                return source_items[offset:offset + limit]
+
+        provider = PagedProvider()
+        result = import_run_dataset(
+            db, request, actor, provider, "DatasetAbc12345", max_items=3
+        )
+        assert result == {"seen": 3, "inserted": 3, "updated": 0, "skipped": 0}
+        assert [call[2] for call in provider.offsets] == [0, 2]
+        assert db.query(Lead).filter_by(campaign_id=campaign.id).count() == 3
+
+        # Re-running pagination with the same source payload creates no new leads.
+        replay = import_run_dataset(
+            db, request, actor, provider, "DatasetAbc12345", max_items=3
+        )
+        assert replay["inserted"] == 0
+        assert db.query(Lead).filter_by(campaign_id=campaign.id).count() == 3
