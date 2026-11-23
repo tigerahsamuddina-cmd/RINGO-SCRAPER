@@ -88,9 +88,10 @@ def test_bulk_delete_rejects_ids_from_another_campaign():
 
 
 def test_bulk_delete_is_blocked_while_discovery_is_running():
-    campaign_id, lead_ids = create_campaign_with_leads(active_job=True)
-
+    # Create the active job after the TestClient lifespan begins. The API
+    # intentionally marks interrupted queued/running jobs as failed at startup.
     with TestClient(app) as client:
+        campaign_id, lead_ids = create_campaign_with_leads(active_job=True)
         response = client.request(
             "DELETE",
             f"/api/campaigns/{campaign_id}/leads",
