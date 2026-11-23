@@ -72,6 +72,7 @@ type Lead = {
   headquarters: string | null;
   firmographic_source: string | null;
   firmographic_confidence: number | null;
+  public_data: Record<string, Record<string, string | number | null>>;
   score: number;
   status: string;
   source_names: string[];
@@ -1523,7 +1524,7 @@ function DashboardWorkspace() {
   async function enrichCompanyProfiles() {
     const campaignId = activeId;
     if (!campaignId) return;
-    if (!window.confirm("Refresh public company websites for up to 100 existing prospects? New discovery runs already check up to 50 company websites automatically. Use this optional action to refresh older records. RINGO stores only explicitly published facts; missing values remain unknown.")) return;
+    if (!window.confirm("Refresh up to 100 existing prospects using company websites and free public data sources (Wikidata, SEC EDGAR, GLEIF and USAspending)? No paid credits or subscriptions are used. Ambiguous matches and unpublished employee counts remain unknown.")) return;
 
     setEnrichingFirmographics(true);
     setFirmographicsMessage("");
@@ -1533,13 +1534,24 @@ function DashboardWorkspace() {
         companies_considered: number;
         firmographics_updated: number;
         contacts_updated: number;
+        public_data_report?: {
+          companies_with_public_data?: number;
+          employee_counts_found?: number;
+          revenues_found?: number;
+          sources_matched?: Record<string, number>;
+          provider_errors?: number;
+        };
         provider_report: { errors?: number; network_attempted?: number; cache_saved?: number };
       }>(`/campaigns/${campaignId}/firmographics?limit=100`, { method: "POST" });
 
       await Promise.all([refreshCampaign(campaignId), refreshOverview()]);
       const errors = result.provider_report?.errors || 0;
+      const publicData = result.public_data_report;
+      const publicMatches = publicData?.companies_with_public_data || 0;
+      const employeeCounts = publicData?.employee_counts_found || 0;
+      const revenues = publicData?.revenues_found || 0;
       setFirmographicsMessage(
-        `Checked ${result.companies_considered} companies. Updated firmographic details for ${result.firmographics_updated}; refreshed contact information for ${result.contacts_updated}. ${errors} website request(s) failed.`
+        `Checked ${result.companies_considered} companies. Updated company details for ${result.firmographics_updated}; found ${employeeCounts} public employee counts and ${revenues} revenue records across ${publicMatches} public-data matches. Refreshed contacts for ${result.contacts_updated}. ${errors} website request(s) failed.`
       );
     } catch (err) {
       setError(err instanceof Error ? err.message : "Could not enrich company profiles.");
@@ -2075,7 +2087,7 @@ function DashboardWorkspace() {
                     {enrichingDecisionMakers ? <LoaderCircle size={16} className="spin" /> : <Users size={16} />}
                     {enrichingDecisionMakers ? "Finding people…" : "Find decision-makers"}
                   </button>
-                  <button className="button button-secondary" disabled={!activeId || !leads.some((lead) => lead.website) || enrichingFirmographics || !!activeJob} onClick={() => void enrichCompanyProfiles()}>
+                  <button className="button button-secondary" disabled={!activeId || leads.length === 0 || enrichingFirmographics || !!activeJob} onClick={() => void enrichCompanyProfiles()}>
                     {enrichingFirmographics ? <LoaderCircle size={16} className="spin" /> : <Building2 size={16} />}
                     {enrichingFirmographics ? "Refreshing profiles…" : "Refresh company details"}
                   </button>
@@ -2205,6 +2217,24 @@ function DashboardWorkspace() {
                     <div className="lead-copy-row"><span>Company type</span><strong>{activeLead.company_type || "Not available"}</strong></div>
                     <div className="lead-copy-row"><span>Published address</span><strong>{activeLead.headquarters || "Not available"}</strong></div>
                     {activeLead.firmographic_source && <small>{activeLead.firmographic_source}</small>}
+                    {Object.entries(activeLead.public_data || {}).length > 0 && (
+                      <div className="lead-public-records">
+                        <strong>Free public records</strong>
+                        {Object.entries(activeLead.public_data || {}).map(([provider, facts]) => {
+                          const url = typeof facts.url === "string" ? facts.url : null;
+                          const details = Object.entries(facts)
+                            .filter(([key, value]) => key !== "url" && value !== null && value !== "")
+                            .map(([key, value]) => `${key.replaceAll("_", " ")}: ${String(value)}`)
+                            .join(" · ");
+                          return (
+                            <div className="lead-copy-row" key={provider}>
+                              <span>{provider}<small>{details || "Public record matched"}</small></span>
+                              {url && <a href={url} target="_blank" rel="noreferrer">View source</a>}
+                            </div>
+                          );
+                        })}
+                      </div>
+                    )}
                   </section>
                   <section className="lead-drawer-section">
                     <h3>Email addresses <Badge>{activeLead.emails?.length || 0}</Badge></h3>
@@ -3314,9 +3344,10 @@ function DashboardWorkspace() {
                   </div>
                 </div>
                 <div className="builder-info builder-info-muted">
-                  Each discovery run automatically checks up to 50 company websites for published employee counts,
-                  employee ranges, revenue, founding year, company type and headquarters. Companies without
-                  published size data stay in manual review instead of being guessed or silently excluded.
+                  Discovery also checks free public records from Wikidata, SEC EDGAR, GLEIF and USAspending.
+                  Employee counts and revenue are only saved when a reliable company match and a published fact
+                  are available. Public API limits are respected and lookups are cached for 30 days; unknown values
+                  are never guessed. No paid enrichment credits are consumed.
                 </div>
               </section>
 
