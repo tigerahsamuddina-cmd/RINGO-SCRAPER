@@ -60,6 +60,9 @@ class Lead(Base):
     headquarters: Mapped[str | None] = mapped_column(String(500), nullable=True)
     firmographic_source: Mapped[str | None] = mapped_column(String(120), nullable=True)
     firmographic_confidence: Mapped[float | None] = mapped_column(Float, nullable=True)
+    public_data: Mapped[dict] = mapped_column(
+        JSON, default=dict, server_default=text("'{}'"), nullable=False
+    )
     industry_match: Mapped[bool] = mapped_column(Boolean, default=False, nullable=False)
     location_match: Mapped[bool] = mapped_column(Boolean, default=False, nullable=False)
     description: Mapped[str | None] = mapped_column(Text, nullable=True)
@@ -436,4 +439,27 @@ class ApifyWorkerHeartbeat(Base):
     api_token_configured: Mapped[bool] = mapped_column(Boolean, default=False, nullable=False)
     last_result: Mapped[dict] = mapped_column(
         JSON, default=dict, server_default=text("'{}'"), nullable=False
+    )
+
+
+class PublicCompanyDataCache(Base):
+    """Thirty-day cache for free public-company and government-record lookups."""
+
+    __tablename__ = "public_company_data_cache"
+    identity_key: Mapped[str] = mapped_column(String(64), primary_key=True)
+    payload: Mapped[dict] = mapped_column(
+        JSON, default=dict, server_default=text("'{}'"), nullable=False
+    )
+    fetched_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), nullable=False
+    )
+    expires_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), nullable=False
+    )
+    created_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), default=utcnow, nullable=False
+    )
+    updated_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), default=utcnow,
+        onupdate=utcnow, nullable=False
     )
