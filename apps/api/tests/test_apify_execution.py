@@ -385,11 +385,19 @@ def test_dataset_import_paginates_with_bounded_pages_and_retries_safely(monkeypa
                 return source_items[offset:offset + limit]
 
         provider = PagedProvider()
+        heartbeat_events = []
         result = import_run_dataset(
-            db, request, actor, provider, "DatasetAbc12345", max_items=3
+            db,
+            request,
+            actor,
+            provider,
+            "DatasetAbc12345",
+            max_items=3,
+            heartbeat_callback=lambda: heartbeat_events.append("page"),
         )
         assert result == {"seen": 3, "inserted": 3, "updated": 0, "skipped": 0}
         assert [call[2] for call in provider.offsets] == [0, 2]
+        assert heartbeat_events == ["page", "page"]
         assert db.query(Lead).filter_by(campaign_id=campaign.id).count() == 3
 
         # Re-running pagination with the same source payload creates no new leads.
