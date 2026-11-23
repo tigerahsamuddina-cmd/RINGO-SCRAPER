@@ -2159,7 +2159,7 @@ function DashboardWorkspace() {
                   <thead><tr>{user.role === "owner" && <th className="lead-selection-column"><input type="checkbox" aria-label="Select all visible prospects" checked={allVisibleLeadsSelected} onChange={toggleVisibleLeadSelection} disabled={!filteredLeads.length || filteredLeads.length > 100 || deletingLeads || !!activeJob} /></th>}<th>COMPANY</th><th>LOCATION</th><th>COMPANY SIZE</th><th>DECISION-MAKERS</th><th>CONTACT INFO</th><th>SCORE</th><th>STATUS</th></tr></thead>
                   <tbody>
                     {filteredLeads.length === 0 ? (
-                      <tr><td colSpan={user.role === "owner" ? 7 : 6}><div className="large-empty table-empty"><div className="empty-visual"><Globe2 size={23} /></div><h3>No prospects found</h3><p>{activeCampaign ? "Run discovery to find companies matching this campaign." : "Select or create a campaign to begin."}</p></div></td></tr>
+                      <tr><td colSpan={user.role === "owner" ? 8 : 7}><div className="large-empty table-empty"><div className="empty-visual"><Globe2 size={23} /></div><h3>No prospects found</h3><p>{activeCampaign ? "Run discovery to find companies matching this campaign." : "Select or create a campaign to begin."}</p></div></td></tr>
                     ) : filteredLeads.map((lead) => (
                       <FragmentLead
                         key={lead.id}
