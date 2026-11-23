@@ -11,7 +11,7 @@ from app.models import (  # noqa: F401 - registers database models
     Campaign, DiscoveryJob, Lead, User, UserSession, Invitation,
     GetProspectSearchCache, WebsiteEnrichmentCache, CampaignApifyActor,
     CampaignApifyExecutionPolicy, CampaignApifyRunRequest,
-    CampaignApifySpendLedger, CampaignApifyDatasetItem,
+    CampaignApifySpendLedger, CampaignApifyDatasetItem, ApifyWorkerHeartbeat,
 )
 from sqlalchemy import select
 from datetime import datetime, timezone
