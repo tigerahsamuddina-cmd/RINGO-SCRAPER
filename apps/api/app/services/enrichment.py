@@ -127,6 +127,17 @@ def filter_business_emails(values) -> list[str]:
         if is_valid_business_email(str(value))
     })
 
+
+def classify_email_address(value: str) -> str:
+    """Classify a valid address without claiming mailbox deliverability."""
+
+    if not is_valid_business_email(value):
+        return "invalid"
+
+    domain = str(value).strip().rsplit("@", 1)[-1].casefold()
+    return "personal" if domain in PERSONAL_EMAIL_DOMAINS else "business"
+
+
 DECISION_TITLE_PATTERN = re.compile(
     r"\b(Chief Executive Officer|CEO|Founder|Co-Founder|Co Founder|"
     r"Owner|President|Managing Director|Managing Partner|Principal|Partner|"
