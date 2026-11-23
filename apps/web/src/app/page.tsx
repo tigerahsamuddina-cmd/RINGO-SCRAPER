@@ -72,7 +72,7 @@ type Lead = {
   headquarters: string | null;
   firmographic_source: string | null;
   firmographic_confidence: number | null;
-  public_data: Record<string, Record<string, string | number | null>>;
+  public_data: Record<string, Record<string, unknown>>;
   score: number;
   status: string;
   source_names: string[];
@@ -393,6 +393,25 @@ const PERSONAL_EMAIL_DOMAINS = new Set([
 function isPersonalEmail(value: string) {
   const domain = value.trim().toLowerCase().split("@").pop() || "";
   return PERSONAL_EMAIL_DOMAINS.has(domain);
+}
+
+function leadEmailStatus(lead: Lead, email: string): { label: string; tone: string } {
+  if (isPersonalEmail(email)) {
+    return { label: "PERSONAL · VERIFY", tone: "amber" };
+  }
+  const stored = lead.public_data?.["hunter_email_results"]?.[email];
+  const metadata = stored && typeof stored === "object"
+    ? stored as Record<string, unknown>
+    : {};
+  const status = typeof metadata.verification_status === "string"
+    ? metadata.verification_status.toLowerCase()
+    : "";
+  if (status === "valid") return { label: "HUNTER · VALID", tone: "green" };
+  if (status === "invalid") return { label: "HUNTER · INVALID", tone: "red" };
+  if (status === "accept_all" || status === "accept-all") {
+    return { label: "HUNTER · CATCH-ALL", tone: "amber" };
+  }
+  return { label: "DOMAIN · UNVERIFIED", tone: "neutral" };
 }
 
 function formatDate(value?: string) {
@@ -2345,7 +2364,7 @@ function DashboardWorkspace() {
                   <section className="lead-drawer-section">
                     <h3>Email addresses <Badge>{activeLead.emails?.length || 0}</Badge></h3>
                     {activeLead.emails?.length ? activeLead.emails.map((email, index) => (
-                      <div className="lead-copy-row" key={email + "-" + index}><span className="lead-copy-value">{email}<small>{isPersonalEmail(email) ? "Personal mailbox · verify" : "Business domain · unverified"}</small></span><button onClick={() => void copyLeadValue(email, "email-" + index)} aria-label={"Copy " + email}>{copiedLeadValue === "email-" + index ? <CheckCircle2 size={15} /> : <Copy size={15} />}</button></div>
+                      <div className="lead-copy-row" key={email + "-" + index}><span className="lead-copy-value">{email}<small>{leadEmailStatus(activeLead, email).label}</small></span><button onClick={() => void copyLeadValue(email, "email-" + index)} aria-label={"Copy " + email}>{copiedLeadValue === "email-" + index ? <CheckCircle2 size={15} /> : <Copy size={15} />}</button></div>
                     )) : <p className="lead-drawer-empty">No email addresses found.</p>}
                   </section>
                   <section className="lead-drawer-section">
@@ -3615,6 +3634,9 @@ function FragmentLead({
   onOpenLead: () => void;
 }) {
   const people = lead.decision_makers || [];
+  const primaryEmailStatus = lead.emails?.[0]
+    ? leadEmailStatus(lead, lead.emails[0])
+    : null;
   const website = lead.website
     ? (lead.website.startsWith("http") ? lead.website : `https://${lead.website}`)
     : null;
@@ -3644,7 +3666,7 @@ function FragmentLead({
         <td><div className="location-cell"><MapPin size={14} /><span>{[lead.city, lead.region, lead.country].filter(Boolean).join(", ") || lead.address || "—"}</span></div></td>
         <td><div className="company-size-cell"><strong>{lead.employee_range || "Unknown"}</strong><small>{lead.employee_count !== null && lead.employee_count !== undefined ? lead.employee_count.toLocaleString() + " employees" : "Employee count unavailable"}</small></div></td>
         <td><button className="people-count-button" onClick={onToggle} aria-expanded={expanded}><Users size={15} /><strong>{people.length}</strong><span className="people-preview"><b>{people[0]?.name || (people.length ? "Name unavailable" : "No contact yet")}</b><small>{people[0]?.title || (people.length ? "Title not available" : "Decision-maker needed")}</small></span><ChevronDown size={13} /></button></td>
-        <td><div className="contact-cell">{lead.emails?.[0] ? <><span><Mail size={12} />{lead.emails[0]}</span><Badge tone={isPersonalEmail(lead.emails[0]) ? "amber" : "neutral"}>{isPersonalEmail(lead.emails[0]) ? "PERSONAL · VERIFY" : "DOMAIN · UNVERIFIED"}</Badge></> : <span className="missing">No email</span>}{lead.phones?.[0] ? <span><Phone size={12} />{lead.phones[0]}</span> : <span className="missing">No phone</span>}</div></td>
+        <td><div className="contact-cell">{lead.emails?.[0] ? <><span><Mail size={12} />{lead.emails[0]}</span><Badge tone={primaryEmailStatus?.tone || "neutral"}>{primaryEmailStatus?.label || "DOMAIN · UNVERIFIED"}</Badge></> : <span className="missing">No email</span>}{lead.phones?.[0] ? <span><Phone size={12} />{lead.phones[0]}</span> : <span className="missing">No phone</span>}</div></td>
         <td><div className="score-cell"><div className="score-track"><span style={{ width: `${Math.max(0, Math.min(100, lead.score))}%` }} /></div><strong>{lead.score}</strong></div></td>
         <td><Badge tone={statusTone(lead.status)}>{lead.status.replaceAll("_", " ")}</Badge></td>
       </tr>
