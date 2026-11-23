@@ -2203,8 +2203,8 @@ function DashboardWorkspace() {
                     <div className="lead-copy-row"><span>Annual revenue</span><strong>{activeLead.annual_revenue || "Not publicly available"}</strong></div>
                     <div className="lead-copy-row"><span>Founded</span><strong>{activeLead.founded_year || "Not available"}</strong></div>
                     <div className="lead-copy-row"><span>Company type</span><strong>{activeLead.company_type || "Not available"}</strong></div>
-                    <div className="lead-copy-row"><span>Headquarters</span><strong>{activeLead.headquarters || "Not available"}</strong></div>
-                    {activeLead.firmographic_source && <small>{activeLead.firmographic_source} · confidence {Math.round((activeLead.firmographic_confidence || 0) * 100)}%</small>}
+                    <div className="lead-copy-row"><span>Published address</span><strong>{activeLead.headquarters || "Not available"}</strong></div>
+                    {activeLead.firmographic_source && <small>{activeLead.firmographic_source}</small>}
                   </section>
                   <section className="lead-drawer-section">
                     <h3>Email addresses <Badge>{activeLead.emails?.length || 0}</Badge></h3>
