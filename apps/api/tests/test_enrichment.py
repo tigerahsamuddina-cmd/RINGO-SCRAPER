@@ -655,6 +655,78 @@ def test_company_website_ignores_employee_size_ceiling_and_unrelated_numbers():
 
 
 
+def test_unrelated_employee_count_without_company_context_is_ignored():
+    html = """
+    <html><body>
+      <h1>Industrial Construction Services</h1>
+      <p>Our clients range from family firms to enterprises with 17 employees.</p>
+      <p>Rosendin delivers complex construction projects nationwide.</p>
+    </body></html>
+    """
+    result = _parse_page(
+        "https://rosendin.example/",
+        html,
+        company_name="Rosendin",
+    )
+
+    assert result["employee_count"] is None
+    assert result["employee_range"] is None
+    assert result["firmographic_evidence"] == {}
+
+
+def test_schema_org_employee_count_requires_matching_company_entity():
+    html = """
+    <html><body>
+      <script type="application/ld+json">
+      {
+        "@context": "https://schema.org",
+        "@graph": [
+          {
+            "@type": "Organization",
+            "name": "Rosendin Careers Partner",
+            "numberOfEmployees": 17
+          },
+          {
+            "@type": "Organization",
+            "name": "Example Roofing",
+            "numberOfEmployees": 42
+          }
+        ]
+      }
+      </script>
+    </body></html>
+    """
+    result = _parse_page(
+        "https://rosendin.example/",
+        html,
+        company_name="Rosendin",
+    )
+
+    assert result["employee_count"] is None
+    assert result["employee_range"] is None
+
+
+def test_matching_schema_org_company_entity_keeps_employee_metric():
+    html = """
+    <script type="application/ld+json">
+    {
+      "@type": "Organization",
+      "name": "Acme Heating, Inc.",
+      "numberOfEmployees": 24
+    }
+    </script>
+    """
+    result = _parse_page(
+        "https://acme.example/",
+        html,
+        company_name="Acme Heating",
+    )
+
+    assert result["employee_count"] == 24
+    assert result["employee_range"] == "11–50"
+    assert result["firmographic_evidence"]["employee_count"]["entity_name"] == "Acme Heating, Inc."
+
+
 def test_website_fetch_retries_transient_server_errors(monkeypatch):
     attempts = []
 
