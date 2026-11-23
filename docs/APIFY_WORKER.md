@@ -45,12 +45,23 @@ python -m app.worker.apify --poll-seconds 10
 ```
 
 Use the same Railway Postgres `DATABASE_URL` and secure `APIFY_API_TOKEN` variable
-as the API service. Keep `APIFY_EXECUTION_MASTER_SWITCH=false` initially. Do not
-set it to true until the owner has reviewed the preview, confirmed the live Apify
-account, configured campaign budgets, and intentionally chosen to permit execution.
-The worker service is not created or deployed by this change. The API service and
-the worker service must both have the execution master switch enabled before the
-API will accept campaign enablement and the worker will dispatch approved requests.
+as the API service. Keep `APIFY_EXECUTION_MASTER_SWITCH=false` on **both** the API
+and worker services initially. Do not set either to true until the owner has reviewed
+the preview, confirmed the live Apify account, configured campaign budgets, and
+intentionally chosen to permit execution.
+
+The worker service is not created or deployed by this change. Both services must
+have their own master switch enabled before a campaign can be enabled and approved
+requests can be dispatched. For an emergency global stop, first set the **worker
+service** master switch to false: its next poll stops claiming new approvals and
+requests aborts for tracked running Actors. Also set the API service switch to false
+to prevent the owner UI/API from enabling any campaign again. The worker's separate
+setting is authoritative for dispatch; switching off only the API variable does not
+stop an already-enabled worker from dispatching already-approved staged requests.
+
+Deploy the API service first so its startup creates the heartbeat/audit tables,
+then start the worker service. The API reports the worker online only when a recent
+database heartbeat (within 45 seconds) exists.
 
 The worker writes a singleton database heartbeat on every poll. The owner-only
 execution status endpoint reports the worker online only when a heartbeat was seen
