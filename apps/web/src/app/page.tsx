@@ -13,6 +13,7 @@ import {
   Search, ShieldCheck, Sparkles, Target, Users,
   X, XCircle, Zap, Phone, TrendingUp, ExternalLink, BriefcaseBusiness,
   SlidersHorizontal, Network, CalendarDays, Layers3, LogOut,
+  Moon, Sun, Trash2,
 } from "lucide-react";
 import { RingoAuthGate, useRingoAuth, ringoApi, ringoDownload, AccessManagement } from "./ringo-auth";
 
@@ -423,6 +424,10 @@ function DashboardWorkspace() {
   });
 
   const [activeView, setActiveView] = useState<View>("overview");
+  const [theme, setTheme] = useState<"light" | "dark">("light");
+  const [selectedLeadIds, setSelectedLeadIds] = useState<number[]>([]);
+  const [deletingLeads, setDeletingLeads] = useState(false);
+  const [deleteMessage, setDeleteMessage] = useState("");
   const [search, setSearch] = useState("");
   const [statusFilter, setStatusFilter] = useState("active");
   const [selectedLead, setSelectedLead] = useState<number | null>(null);
@@ -457,6 +462,20 @@ function DashboardWorkspace() {
     decision_maker_titles: "",
     max_decision_makers_per_company: "3",
   });
+
+  useEffect(() => {
+    const savedTheme = window.localStorage.getItem("ringo-theme");
+    const nextTheme = savedTheme === "dark" ? "dark" : "light";
+    setTheme(nextTheme);
+    document.documentElement.dataset.theme = nextTheme;
+  }, []);
+
+  function toggleTheme() {
+    const nextTheme = theme === "dark" ? "light" : "dark";
+    setTheme(nextTheme);
+    document.documentElement.dataset.theme = nextTheme;
+    window.localStorage.setItem("ringo-theme", nextTheme);
+  }
 
   const refreshOverview = useCallback(async () => {
     try {
@@ -1061,6 +1080,57 @@ function DashboardWorkspace() {
     });
   }, [leads, search, statusFilter]);
 
+  const allVisibleLeadsSelected = filteredLeads.length > 0
+    && filteredLeads.every((lead) => selectedLeadIds.includes(lead.id));
+
+  function toggleVisibleLeadSelection() {
+    const visibleIds = filteredLeads.map((lead) => lead.id);
+    if (visibleIds.every((id) => selectedLeadIds.includes(id))) {
+      setSelectedLeadIds((current) => current.filter((id) => !visibleIds.includes(id)));
+      return;
+    }
+    if (visibleIds.length > 100) {
+      setError("Narrow the current filters to 100 prospects or fewer before using Select all.");
+      return;
+    }
+    setSelectedLeadIds(visibleIds);
+    setDeleteMessage("");
+  }
+
+  function toggleLeadSelection(leadId: number) {
+    setSelectedLeadIds((current) => current.includes(leadId)
+      ? current.filter((id) => id !== leadId)
+      : current.length < 100 ? [...current, leadId] : current);
+    setDeleteMessage("");
+  }
+
+  async function deleteSelectedLeads() {
+    if (activeId === null || selectedLeadIds.length === 0 || user.role !== "owner") return;
+    const count = selectedLeadIds.length;
+    const confirmed = window.confirm(
+      "Permanently delete " + count + " selected prospect" + (count === 1 ? "" : "s") +
+      " from this campaign? This cannot be undone. Discovery history will remain intact."
+    );
+    if (!confirmed) return;
+
+    setDeletingLeads(true);
+    setDeleteMessage("");
+    setError("");
+    try {
+      const result = await api<{ deleted_count: number }>(`/campaigns/${activeId}/leads`, {
+        method: "DELETE",
+        body: JSON.stringify({ ids: selectedLeadIds }),
+      });
+      setSelectedLeadIds([]);
+      setDeleteMessage(result.deleted_count + " prospect" + (result.deleted_count === 1 ? "" : "s") + " deleted successfully.");
+      await Promise.all([refreshCampaign(activeId), refreshOverview()]);
+    } catch (err) {
+      setError(err instanceof Error ? err.message : "Could not delete the selected prospects.");
+    } finally {
+      setDeletingLeads(false);
+    }
+  }
+
   const peopleCount = leads.reduce(
     (total, lead) => total + (lead.decision_makers?.length || 0), 0
   );
@@ -1410,6 +1480,15 @@ function DashboardWorkspace() {
               <span className="connection-dot" />
               {health === "online" ? "API connected" : health === "checking" ? "Connecting" : "API offline"}
             </div>
+            <button
+              className="top-icon-button theme-toggle"
+              onClick={toggleTheme}
+              aria-label={theme === "dark" ? "Switch to light mode" : "Switch to midnight mode"}
+              aria-pressed={theme === "dark"}
+              title={theme === "dark" ? "Switch to light mode" : "Switch to midnight mode"}
+            >
+              {theme === "dark" ? <Sun size={18} /> : <Moon size={18} />}
+            </button>
             <button className="top-icon-button" onClick={() => void refreshAll()} aria-label="Refresh data">
               <RefreshCw size={17} className={refreshing ? "spin" : ""} />
             </button>
@@ -1749,16 +1828,34 @@ function DashboardWorkspace() {
                 </div>
               </div>
 
+              {user.role === "owner" && (
+                <div className="lead-selection-toolbar">
+                  <span>{selectedLeadIds.length ? selectedLeadIds.length + " prospect(s) selected" : "Select prospects using the checkboxes."}</span>
+                  <div>
+                    <small>Up to 100 per delete</small>
+                    {selectedLeadIds.length > 0 && (
+                      <button className="button button-danger" type="button" onClick={() => void deleteSelectedLeads()} disabled={deletingLeads || !!activeJob}>
+                        {deletingLeads ? <LoaderCircle size={15} className="spin" /> : <Trash2 size={15} />}
+                        {deletingLeads ? "Deleting…" : "Delete selected (" + selectedLeadIds.length + ")"}
+                      </button>
+                    )}
+                  </div>
+                </div>
+              )}
+              {deleteMessage && <div className="inline-progress decision-maker-result" role="status"><CheckCircle2 size={15} />{deleteMessage}</div>}
               <div className="table-wrap">
                 <table className="lead-table">
-                  <thead><tr><th>COMPANY</th><th>LOCATION</th><th>DECISION-MAKERS</th><th>CONTACT INFO</th><th>SCORE</th><th>STATUS</th></tr></thead>
+                  <thead><tr>{user.role === "owner" && <th className="lead-selection-column"><input type="checkbox" aria-label="Select all visible prospects" checked={allVisibleLeadsSelected} onChange={toggleVisibleLeadSelection} disabled={!filteredLeads.length || filteredLeads.length > 100 || deletingLeads || !!activeJob} /></th>}<th>COMPANY</th><th>LOCATION</th><th>DECISION-MAKERS</th><th>CONTACT INFO</th><th>SCORE</th><th>STATUS</th></tr></thead>
                   <tbody>
                     {filteredLeads.length === 0 ? (
-                      <tr><td colSpan={6}><div className="large-empty table-empty"><div className="empty-visual"><Globe2 size={23} /></div><h3>No prospects found</h3><p>{activeCampaign ? "Run discovery to find companies matching this campaign." : "Select or create a campaign to begin."}</p></div></td></tr>
+                      <tr><td colSpan={user.role === "owner" ? 7 : 6}><div className="large-empty table-empty"><div className="empty-visual"><Globe2 size={23} /></div><h3>No prospects found</h3><p>{activeCampaign ? "Run discovery to find companies matching this campaign." : "Select or create a campaign to begin."}</p></div></td></tr>
                     ) : filteredLeads.map((lead) => (
                       <FragmentLead
                         key={lead.id}
                         lead={lead}
+                        selectable={user.role === "owner"}
+                        selected={selectedLeadIds.includes(lead.id)}
+                        onSelect={() => toggleLeadSelection(lead.id)}
                         expanded={selectedLead === lead.id}
                         onToggle={() => setSelectedLead((current) => current === lead.id ? null : lead.id)}
                       />
