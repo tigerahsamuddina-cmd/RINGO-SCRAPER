@@ -19,6 +19,7 @@ from app.models import (
     CampaignApifyDatasetItem,
     CampaignApifyExecutionPolicy,
     CampaignApifyRunRequest,
+    ApifyWorkerHeartbeat,
     Lead,
 )
 from app.services.apify_accounting import (
@@ -629,19 +630,57 @@ def _monitor_running_requests(session_factory, provider: ApifyProvider) -> dict:
     return outcomes
 
 
+def record_worker_heartbeat(session_factory, result: dict | None = None) -> None:
+    """Persist the dedicated worker's health without ever exposing provider secrets."""
+    try:
+        with session_factory() as db:
+            heartbeat = db.get(ApifyWorkerHeartbeat, 1)
+            if heartbeat is None:
+                heartbeat = ApifyWorkerHeartbeat(id=1)
+                db.add(heartbeat)
+            heartbeat.last_seen_at = datetime.now(timezone.utc)
+            heartbeat.execution_enabled = bool(settings.apify_execution_master_switch)
+            heartbeat.api_token_configured = bool(settings.apify_api_token)
+            heartbeat.last_result = dict(result or {})
+            db.commit()
+    except Exception:
+        logger.exception("Could not persist Apify worker heartbeat")
+
+
 def run_worker_once(session_factory=SessionLocal, provider: ApifyProvider | None = None) -> dict:
     """One durable worker tick; disabled by default and never auto-starts from the API process."""
     provider = provider or ApifyProvider()
+    record_worker_heartbeat(session_factory, {"state": "TICK_STARTED"})
     if not settings.apify_api_token:
-        return {"enabled": settings.apify_execution_master_switch, "started": False, "reason": "Apify token is not configured."}
+        result = {
+            "enabled": False,
+            "started": False,
+            "reason": "Apify token is not configured.",
+        }
+        record_worker_heartbeat(session_factory, result)
+        return result
 
     monitored = _monitor_running_requests(session_factory, provider)
     if not settings.apify_execution_master_switch:
-        return {"enabled": False, "started": False, "monitor": monitored, "reason": "Deployment execution latch is disabled."}
+        result = {
+            "enabled": False,
+            "started": False,
+            "monitor": monitored,
+            "reason": "Deployment execution latch is disabled.",
+        }
+        record_worker_heartbeat(session_factory, result)
+        return result
 
     request_id = _claim_next_request(session_factory)
     started = _start_claimed_request(session_factory, request_id, provider) if request_id is not None else False
-    return {"enabled": True, "started": started, "request_id": request_id, "monitor": monitored}
+    result = {
+        "enabled": True,
+        "started": started,
+        "request_id": request_id,
+        "monitor": monitored,
+    }
+    record_worker_heartbeat(session_factory, result)
+    return result
 
 
 def run_worker_forever(poll_seconds: int | None = None) -> None:
