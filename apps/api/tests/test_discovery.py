@@ -8,6 +8,7 @@ from app.models.entities import WebsiteEnrichmentCache
 import app.services.enrichment as website_enrichment
 from app.models import Campaign, DiscoveryJob, Lead
 from app.services.providers.base import DiscoveryResult
+from app.services.providers.overture import OvertureProvider
 import app.services.discovery as discovery
 
 
@@ -1368,7 +1369,7 @@ def test_overture_provider_budget_counts_unique_category_mappings():
     ]
 
     keys = discovery._provider_industry_search_keys(
-        discovery.OvertureProvider,
+        OvertureProvider,
         industries,
     )
 
