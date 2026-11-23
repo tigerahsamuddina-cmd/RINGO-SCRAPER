@@ -1125,6 +1125,8 @@ def run_discovery_job(
                     **candidate,
                     "phones": existing.phones,
                     "emails": existing.emails,
+                    "employee_count": existing.employee_count,
+                    "employee_range": existing.employee_range,
                     "industry_match": existing.industry_match,
                     "location_match": existing.location_match,
                 }
