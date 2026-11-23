@@ -353,6 +353,8 @@ function initials(value: string) {
   return value.trim().split(/\s+/).slice(0, 2).map((part) => part[0]).join("").toUpperCase();
 }
 
+const COMPANY_SIZE_OPTIONS = ["1–10", "11–50", "51–100", "101–200", "201–500", "501–1,000"] as const;
+
 const PERSONAL_EMAIL_DOMAINS = new Set([
   "gmail.com", "googlemail.com", "yahoo.com", "yahoo.co.uk", "yahoo.ca",
   "outlook.com", "hotmail.com", "hotmail.co.uk", "live.com", "msn.com",
@@ -436,7 +438,7 @@ function DashboardWorkspace() {
   });
 
   const [activeView, setActiveView] = useState<View>("overview");
-  const [theme, setTheme] = useState<"light" | "dark">("light");
+  const [theme, setTheme] = useState<"light" | "dark" | "night">("light");
   const [fontStyle, setFontStyle] = useState<"modern" | "clean" | "classic" | "editorial">("modern");
   const [density, setDensity] = useState<"comfortable" | "compact">("comfortable");
   const [selectedLeadIds, setSelectedLeadIds] = useState<number[]>([]);
@@ -477,13 +479,14 @@ function DashboardWorkspace() {
     decision_maker_departments: "Executive\nTechnology",
     decision_maker_titles: "",
     max_decision_makers_per_company: "3",
+    company_sizes: [] as string[],
   });
 
   useEffect(() => {
     const savedTheme = window.localStorage.getItem("ringo-theme");
     const savedFontStyle = window.localStorage.getItem("ringo-font-style");
     const savedDensity = window.localStorage.getItem("ringo-density");
-    const nextTheme = savedTheme === "dark" ? "dark" : "light";
+    const nextTheme = savedTheme === "dark" || savedTheme === "night" ? savedTheme : "light";
     const nextFontStyle = ["modern", "clean", "classic", "editorial"].includes(savedFontStyle || "")
       ? savedFontStyle as "modern" | "clean" | "classic" | "editorial"
       : "modern";
@@ -496,7 +499,7 @@ function DashboardWorkspace() {
     document.documentElement.dataset.density = nextDensity;
   }, []);
 
-  function applyTheme(nextTheme: "light" | "dark") {
+  function applyTheme(nextTheme: "light" | "dark" | "night") {
     setTheme(nextTheme);
     document.documentElement.dataset.theme = nextTheme;
     window.localStorage.setItem("ringo-theme", nextTheme);
@@ -521,7 +524,7 @@ function DashboardWorkspace() {
   }
 
   function toggleTheme() {
-    applyTheme(theme === "dark" ? "light" : "dark");
+    applyTheme(theme === "light" ? "dark" : theme === "dark" ? "night" : "light");
   }
 
   const refreshOverview = useCallback(async () => {
@@ -1219,6 +1222,7 @@ function DashboardWorkspace() {
         keywords: splitLines(campaignForm.keywords),
         excluded_keywords: splitLines(campaignForm.excluded_keywords),
         require_website: campaignForm.require_website,
+        company_sizes: campaignForm.company_sizes,
         decision_maker_departments: splitLines(
           campaignForm.decision_maker_departments
         ),
@@ -1586,11 +1590,11 @@ function DashboardWorkspace() {
             <button
               className="top-icon-button theme-toggle"
               onClick={toggleTheme}
-              aria-label={theme === "dark" ? "Switch to light mode" : "Switch to midnight mode"}
-              aria-pressed={theme === "dark"}
-              title={theme === "dark" ? "Switch to light mode" : "Switch to midnight mode"}
+              aria-label={`Current ${theme} theme. Cycle color theme`}
+              aria-pressed={theme !== "light"}
+              title={`Theme: ${theme}. Click to cycle themes`}
             >
-              {theme === "dark" ? <Sun size={18} /> : <Moon size={18} />}
+              {theme === "light" ? <Moon size={18} /> : <Sun size={18} />}
             </button>
             <button className="top-icon-button" onClick={() => void refreshAll()} aria-label="Refresh data">
               <RefreshCw size={17} className={refreshing ? "spin" : ""} />
@@ -2657,7 +2661,7 @@ function DashboardWorkspace() {
                   <div className="settings-setting-row">
                     <div className="settings-setting-copy">
                       <strong>Color theme</strong>
-                      <span>Switch between daylight and midnight mode.</span>
+                      <span>Choose a light, navy midnight, or pure-black night palette.</span>
                     </div>
                     <div className="settings-option-group">
                       <button type="button" className={`settings-option-button ${theme === "light" ? "selected" : ""}`} onClick={() => applyTheme("light")} aria-pressed={theme === "light"}>
@@ -2665,6 +2669,9 @@ function DashboardWorkspace() {
                       </button>
                       <button type="button" className={`settings-option-button ${theme === "dark" ? "selected" : ""}`} onClick={() => applyTheme("dark")} aria-pressed={theme === "dark"}>
                         <Moon size={16} /> Midnight
+                      </button>
+                      <button type="button" className={`settings-option-button ${theme === "night" ? "selected" : ""}`} onClick={() => applyTheme("night")} aria-pressed={theme === "night"}>
+                        <Moon size={16} /> Night
                       </button>
                     </div>
                   </div>
@@ -3014,10 +3021,31 @@ function DashboardWorkspace() {
                   that the domain is the company&apos;s official website.
                 </div>
 
+                <div className="builder-field-grid company-size-targeting">
+                  <div className="form-label">
+                    Company size
+                    <span className="builder-help">Choose the employee-count ranges you want to target.</span>
+                    <div className="company-size-options">
+                      {COMPANY_SIZE_OPTIONS.map((size) => (
+                        <label className="company-size-option" key={size}>
+                          <input type="checkbox" checked={campaignForm.company_sizes.includes(size)}
+                            onChange={(event) => setCampaignForm({
+                              ...campaignForm,
+                              company_sizes: event.target.checked
+                                ? [...campaignForm.company_sizes, size]
+                                : campaignForm.company_sizes.filter((item) => item !== size),
+                            })} />
+                          <span>{size} employees</span>
+                        </label>
+                      ))}
+                    </div>
+                  </div>
+                </div>
                 <div className="builder-info builder-info-muted">
-                  Employee count, company type and geographic radius are not active
-                  filters yet because the current discovery sources do not reliably
-                  supply the data needed to enforce them.
+                  Company-size selections are saved with this campaign. Current discovery providers
+                  do not reliably return employee counts, so these selections are not yet enforced
+                  as an automatic filter. Filtering can be activated when a verified employee-count
+                  enrichment source is connected.
                 </div>
               </section>
 
