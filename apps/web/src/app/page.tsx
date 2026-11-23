@@ -496,6 +496,7 @@ function DashboardWorkspace() {
     http_status?: number | null;
     content_type?: string | null;
     error_type?: string | null;
+    retries_exhausted?: boolean;
   }>>([]);
   const [firmographicsWebsiteChecks, setFirmographicsWebsiteChecks] = useState<Array<{
     company_name: string;
