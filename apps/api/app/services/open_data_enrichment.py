@@ -720,6 +720,17 @@ def enrich_public_company_data(
             payload = cached.payload or {}
             _apply_result(candidate, payload)
             _count_sources(report, payload)
+            if payload.get("public_data"):
+                report["companies_with_public_data"] += 1
+            if any(payload.get(field) is not None for field in (
+                "employee_count", "employee_range", "annual_revenue",
+                "founded_year", "company_type", "headquarters",
+            )):
+                report["companies_with_firmographics"] += 1
+            if payload.get("employee_count") is not None:
+                report["employee_counts_found"] += 1
+            if payload.get("annual_revenue") is not None:
+                report["revenues_found"] += 1
         else:
             report["cache_misses"] += 1
             pending.append((candidate, key, cached))
