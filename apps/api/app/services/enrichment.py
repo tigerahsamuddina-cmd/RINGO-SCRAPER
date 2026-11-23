@@ -445,13 +445,16 @@ def _published_metric_number(raw: str) -> int | None:
     return int(round(number))
 
 
-def _extract_published_firmographics(visible_text: str) -> dict:
-    """Extract only explicit employee/revenue/founded claims from company-page text.
+def _extract_published_firmographics(
+    visible_text: str,
+    semantic_blocks: list[dict] | None = None,
+    page_url: str | None = None,
+) -> dict:
+    """Extract company metrics only when their page context supports attribution.
 
-    Approximate and lower-bound employee statements are stored as a display
-    range, never as an exact employee_count. 'Up to' claims are not treated as
-    company size. This prevents marketing language from becoming false
-    precision in RINGO's employee-count filters.
+    Bare counts appearing in testimonials, client examples, case studies or
+    unrelated page copy are deliberately ignored. A company overview heading
+    or a first-person statement about the company's own workforce is required.
     """
     result = {
         "employee_count": None,
@@ -462,72 +465,195 @@ def _extract_published_firmographics(visible_text: str) -> dict:
         "headquarters": None,
         "firmographic_source": None,
         "firmographic_confidence": None,
+        "firmographic_evidence": {},
     }
-    text = unescape(re.sub(r"\s+", " ", str(visible_text or ""))).strip()
-    if not text:
+
+    about_heading = re.compile(
+        r"\b(?:at a glance|about(?: us| our company)?|our company|"
+        r"company overview|company profile|by the numbers|our team|"
+        r"our people|leadership|who we are|our workforce|facts and figures)\b",
+        re.IGNORECASE,
+    )
+    first_person_workforce = re.compile(
+        r"\bwe\b.{0,100}\b(?:employ|have|are|consist of|include)\b"
+        r"|\bour\s+(?:company|team|workforce|staff)\b",
+        re.IGNORECASE,
+    )
+    third_party_context = re.compile(
+        r"\b(?:customers?|clients?|partners?|suppliers?|vendors?|"
+        r"competitors?|industry|market|projects?|portfolio companies|"
+        r"businesses we serve)\b",
+        re.IGNORECASE,
+    )
+
+    parsed = urlsplit(page_url or "")
+    path_context = bool(
+        re.search(r"/(?:about(?:-us)?|our-team|team|leadership|company)(?:/|$)", parsed.path or "", re.I)
+    )
+
+    trusted_blocks: list[tuple[str, str]] = []
+    current_heading = ""
+    if semantic_blocks:
+        for block in semantic_blocks:
+            if not isinstance(block, dict):
+                continue
+            value = unescape(re.sub(r"\s+", " ", str(block.get("text") or ""))).strip()
+            if not value:
+                continue
+            tag = str(block.get("tag") or "").casefold()
+            if tag in {"h1", "h2", "h3", "h4", "h5", "h6"}:
+                current_heading = value
+                continue
+            first_person = bool(first_person_workforce.search(value))
+            third_party = bool(third_party_context.search(value))
+            section_context = bool(about_heading.search(current_heading))
+            if (section_context or first_person or path_context) and (
+                not third_party or first_person
+            ):
+                trusted_blocks.append((value, current_heading))
+    else:
+        value = unescape(re.sub(r"\s+", " ", str(visible_text or ""))).strip()
+        if value:
+            first_person = bool(first_person_workforce.search(value))
+            third_party = bool(third_party_context.search(value))
+            if (first_person or path_context) and (not third_party or first_person):
+                trusted_blocks.append((value, ""))
+
+    if not trusted_blocks:
         return result
 
     employee_match = None
-    for pattern in _EMPLOYEE_TEXT_PATTERNS:
-        employee_match = pattern.search(text)
-        if employee_match:
-            # Reject the upper end of a size interval such as "1–10 employees".
-            prefix = text[max(0, employee_match.start() - 8):employee_match.start()]
-            if re.search(r"[\d]\s*[-–—]\s*$", prefix):
-                employee_match = None
+    employee_block = None
+    for block_text, heading in trusted_blocks:
+        for pattern in _EMPLOYEE_TEXT_PATTERNS:
+            match = pattern.search(block_text)
+            if not match:
                 continue
+            prefix = block_text[max(0, match.start() - 8):match.start()]
+            if re.search(r"[\d]\s*[-–—]\s*$", prefix):
+                continue
+            qualifier = (match.groupdict().get("qual") or "").casefold().strip()
+            number = _published_metric_number(match.group("number"))
+            if number is None or qualifier == "up to":
+                continue
+            employee_match = match
+            employee_block = (block_text, heading)
+            break
+        if employee_match:
             break
 
-    if employee_match:
+    if employee_match and employee_block:
+        block_text, heading = employee_block
         qualifier = (employee_match.groupdict().get("qual") or "").casefold().strip()
         number = _published_metric_number(employee_match.group("number"))
         has_plus = bool(employee_match.groupdict().get("plus"))
-        if number is not None and qualifier != "up to":
-            approximate = qualifier in {
-                "nearly", "almost", "approximately", "approx.", "approx",
-                "about", "around", "roughly",
-            }
-            lower_bound = has_plus or qualifier in {
-                "more than", "over", "at least", "above",
-            }
-            if lower_bound:
-                result["employee_range"] = f"{number:,}+"
-            elif approximate:
-                result["employee_range"] = f"Approx. {number:,}"
-            else:
-                result["employee_count"] = number
-                result["employee_range"] = _employee_band(number)
-            result["firmographic_confidence"] = 0.84 if not approximate else 0.76
+        approximate = qualifier in {
+            "nearly", "almost", "approximately", "approx.", "approx",
+            "about", "around", "roughly",
+        }
+        lower_bound = has_plus or qualifier in {
+            "more than", "over", "at least", "above",
+        }
+        if lower_bound:
+            result["employee_range"] = f"{number:,}+"
+        elif approximate:
+            result["employee_range"] = f"Approx. {number:,}"
+        else:
+            result["employee_count"] = number
+            result["employee_range"] = _employee_band(number)
+        result["firmographic_confidence"] = 0.84 if not approximate else 0.76
+        result["firmographic_evidence"]["employee_count" if result["employee_count"] is not None else "employee_range"] = {
+            "value": result["employee_count"] if result["employee_count"] is not None else result["employee_range"],
+            "claim": employee_match.group(0)[:240],
+            "text": block_text[:500],
+            "heading": heading[:160] or None,
+            "source_type": "Published company website text",
+            "source_url": page_url,
+        }
 
     revenue_match = None
-    for pattern in _REVENUE_TEXT_PATTERNS:
-        revenue_match = pattern.search(text)
+    revenue_block = None
+    for block_text, heading in trusted_blocks:
+        for pattern in _REVENUE_TEXT_PATTERNS:
+            match = pattern.search(block_text)
+            if match:
+                revenue_match = match
+                revenue_block = (block_text, heading)
+                break
         if revenue_match:
             break
-    if revenue_match:
+    if revenue_match and revenue_block:
         amount = re.sub(r"\s+", " ", revenue_match.group("amount")).strip()
         if amount and len(amount) <= 100:
             result["annual_revenue"] = amount[:120]
             result["firmographic_confidence"] = max(
                 float(result["firmographic_confidence"] or 0), 0.82
             )
+            block_text, heading = revenue_block
+            result["firmographic_evidence"]["annual_revenue"] = {
+                "value": result["annual_revenue"],
+                "claim": revenue_match.group(0)[:240],
+                "text": block_text[:500],
+                "heading": heading[:160] or None,
+                "source_type": "Published company website text",
+                "source_url": page_url,
+            }
 
-    founded = re.search(
-        r"\b(?:founded|established)(?:\s+(?:in|since))?\s+(17\d{2}|18\d{2}|19\d{2}|20\d{2})\b",
-        text,
-        re.IGNORECASE,
-    )
-    if founded:
-        result["founded_year"] = int(founded.group(1))
+    founded_match = None
+    founded_block = None
+    for block_text, heading in trusted_blocks:
+        match = re.search(
+            r"\b(?:founded|established)(?:\s+(?:in|since))?\s+(17\d{2}|18\d{2}|19\d{2}|20\d{2})\b",
+            block_text,
+            re.IGNORECASE,
+        )
+        if match:
+            founded_match = match
+            founded_block = (block_text, heading)
+            break
+    if founded_match and founded_block:
+        result["founded_year"] = int(founded_match.group(1))
         result["firmographic_confidence"] = max(
             float(result["firmographic_confidence"] or 0), 0.80
         )
+        block_text, heading = founded_block
+        result["firmographic_evidence"]["founded_year"] = {
+            "value": result["founded_year"],
+            "claim": founded_match.group(0)[:240],
+            "text": block_text[:500],
+            "heading": heading[:160] or None,
+            "source_type": "Published company website text",
+            "source_url": page_url,
+        }
 
-    if any(result.get(field) is not None for field in (
-        "employee_count", "employee_range", "annual_revenue", "founded_year",
-    )):
+    if result["firmographic_evidence"]:
         result["firmographic_source"] = "Company website · Published text"
     return result
+
+
+def _company_entity_name_key(value: str | None) -> str:
+    normalized = unicodedata.normalize("NFKD", str(value or ""))
+    normalized = normalized.encode("ascii", "ignore").decode("ascii").casefold()
+    normalized = normalized.replace("&", " and ")
+    tokens = re.findall(r"[a-z0-9]+", normalized)
+    suffixes = {
+        "inc", "incorporated", "llc", "ltd", "limited", "corp",
+        "corporation", "company", "co", "plc", "gmbh", "pty", "sarl",
+    }
+    while tokens and tokens[0] == "the":
+        tokens.pop(0)
+    while tokens and tokens[-1] in suffixes:
+        tokens.pop()
+    return " ".join(tokens)
+
+
+def _company_entity_matches(expected_name: str, actual_name) -> bool:
+    """Require an exact normalized JSON-LD organization name match."""
+    if isinstance(actual_name, dict):
+        actual_name = actual_name.get("name") or actual_name.get("@value")
+    expected_key = _company_entity_name_key(expected_name)
+    actual_key = _company_entity_name_key(str(actual_name or ""))
+    return bool(expected_key and actual_key and expected_key == actual_key)
 
 
 def _employee_band(count: int) -> str:
@@ -543,7 +669,13 @@ def _employee_band(count: int) -> str:
 
 
 
-def _extract_company_firmographics(json_documents, page_url, visible_text=""):
+def _extract_company_firmographics(
+    json_documents,
+    page_url,
+    visible_text="",
+    company_name: str | None = None,
+    semantic_blocks: list[dict] | None = None,
+):
     """Read only explicit company facts published in Schema.org JSON-LD."""
     result = {
         "employee_count": None,
@@ -554,6 +686,7 @@ def _extract_company_firmographics(json_documents, page_url, visible_text=""):
         "headquarters": None,
         "firmographic_source": None,
         "firmographic_confidence": None,
+        "firmographic_evidence": {},
     }
     organization_types = {
         "Organization", "LocalBusiness", "Corporation", "ProfessionalService",
@@ -617,7 +750,20 @@ def _extract_company_firmographics(json_documents, page_url, visible_text=""):
         except (ValueError, TypeError):
             continue
 
-    text_facts = _extract_published_firmographics(visible_text)
+    # JSON-LD often contains third-party widgets, embedded client records or
+    # multiple organizations. When we know the prospect identity, accept only
+    # a node whose own name exactly matches the company being enriched.
+    if company_name:
+        nodes = [
+            node for node in nodes
+            if _company_entity_matches(company_name, node.get("name"))
+        ]
+
+    text_facts = _extract_published_firmographics(
+        visible_text,
+        semantic_blocks=semantic_blocks,
+        page_url=page_url,
+    )
     if not nodes:
         return text_facts
 
@@ -632,8 +778,22 @@ def _extract_company_firmographics(json_documents, page_url, visible_text=""):
     if count is not None:
         result["employee_count"] = count
         result["employee_range"] = employee_band(count)
+        result["firmographic_evidence"]["employee_count"] = {
+            "value": count,
+            "claim": f"numberOfEmployees: {node.get('numberOfEmployees')}",
+            "source_type": "Schema.org JSON-LD",
+            "source_url": page_url,
+            "entity_name": str(node.get("name") or "")[:200],
+        }
     elif explicit_range:
         result["employee_range"] = explicit_range
+        result["firmographic_evidence"]["employee_range"] = {
+            "value": explicit_range,
+            "claim": f"numberOfEmployees: {node.get('numberOfEmployees')}",
+            "source_type": "Schema.org JSON-LD",
+            "source_url": page_url,
+            "entity_name": str(node.get("name") or "")[:200],
+        }
 
     revenue = node.get("annualRevenue")
     if isinstance(revenue, dict):
@@ -645,11 +805,25 @@ def _extract_company_firmographics(json_documents, page_url, visible_text=""):
         revenue_text = str(revenue).strip()
         if revenue_text:
             result["annual_revenue"] = revenue_text[:120]
+            result["firmographic_evidence"]["annual_revenue"] = {
+                "value": result["annual_revenue"],
+                "claim": f"annualRevenue: {revenue_text}"[:240],
+                "source_type": "Schema.org JSON-LD",
+                "source_url": page_url,
+                "entity_name": str(node.get("name") or "")[:200],
+            }
 
     founded = str(node.get("foundingDate") or "").strip()
     year_match = re.match(r"^(\d{4})", founded)
     if year_match:
         result["founded_year"] = int(year_match.group(1))
+        result["firmographic_evidence"]["founded_year"] = {
+            "value": result["founded_year"],
+            "claim": f"foundingDate: {founded[:80]}",
+            "source_type": "Schema.org JSON-LD",
+            "source_url": page_url,
+            "entity_name": str(node.get("name") or "")[:200],
+        }
 
     node_type = node.get("@type", [])
     if isinstance(node_type, str):
@@ -692,6 +866,8 @@ def _extract_company_firmographics(json_documents, page_url, visible_text=""):
     ):
         if result.get(field) is None and text_facts.get(field) is not None:
             result[field] = text_facts[field]
+            if text_facts.get("firmographic_evidence", {}).get(field):
+                result["firmographic_evidence"][field] = text_facts["firmographic_evidence"][field]
 
     if text_facts.get("firmographic_source"):
         sources = [
@@ -938,6 +1114,7 @@ def _parse_page(
     page_url: str,
     html: str,
     default_region: str | None = None,
+    company_name: str | None = None,
 ) -> dict:
     parser = WebsiteParser()
     parser.feed(html)
@@ -1015,6 +1192,8 @@ def _parse_page(
         parser.jsonld,
         page_url,
         visible_text=" ".join(parser.visible_text),
+        company_name=company_name,
+        semantic_blocks=parser.semantic_blocks,
     )
 
     return {
@@ -1617,6 +1796,7 @@ def _enrich_one(candidate):
             final_website,
             homepage,
             default_region=candidate.get("country"),
+            company_name=candidate.get("company_name"),
         )
 
         discovered_urls = data.pop("contact_urls", [])
@@ -1661,6 +1841,7 @@ def _enrich_one(candidate):
                 final_page_url,
                 page_html,
                 default_region=candidate.get("country"),
+                company_name=candidate.get("company_name"),
             )
 
             data["emails"] = sorted(
@@ -1686,6 +1867,9 @@ def _enrich_one(candidate):
             ):
                 if data.get(field) is None and page_data.get(field) is not None:
                     data[field] = page_data[field]
+                    evidence = (page_data.get("firmographic_evidence") or {}).get(field)
+                    if evidence:
+                        data.setdefault("firmographic_evidence", {})[field] = evidence
 
         return data
 
@@ -1751,6 +1935,7 @@ def _cache_payload(result, default_region: str | None = None):
         "headquarters": result.get("headquarters"),
         "firmographic_source": result.get("firmographic_source"),
         "firmographic_confidence": result.get("firmographic_confidence"),
+        "firmographic_evidence": result.get("firmographic_evidence") or {},
     }
 
 
@@ -1799,6 +1984,23 @@ def _apply_website_result(candidate, result):
     ):
         if candidate.get(field) is None and result.get(field) is not None:
             candidate[field] = result[field]
+
+    evidence = result.get("firmographic_evidence") or {}
+    if isinstance(evidence, dict) and evidence:
+        merged_evidence = dict(candidate.get("website_firmographic_evidence") or {})
+        merged_evidence.update({
+            field: item for field, item in evidence.items()
+            if isinstance(item, dict) and item.get("value") is not None
+        })
+        candidate["website_firmographic_evidence"] = merged_evidence
+        evidence_urls = [
+            str(item.get("source_url"))
+            for item in merged_evidence.values()
+            if isinstance(item, dict) and item.get("source_url")
+        ]
+        candidate["source_urls"] = list(dict.fromkeys(
+            (candidate.get("source_urls") or []) + evidence_urls
+        ))
 
     has_data = bool(
         result.get("emails")
