@@ -161,8 +161,11 @@ def remove_campaign_apify_actor(
         CampaignApifyRunRequest.actor_id == actor_id,
         CampaignApifyRunRequest.status.in_(["APPROVED_STAGED", "STARTING", "RUNNING"]),
     ).with_for_update()).all())
-    if any(item.status == "RUNNING" for item in active_requests):
-        raise HTTPException(409, "This Actor has a running request and cannot be removed until that run is settled.")
+    if any(item.status in {"STARTING", "RUNNING"} for item in active_requests):
+        raise HTTPException(
+            409,
+            "This Actor has a starting or running request and cannot be removed until its provider outcome and charges are reconciled.",
+        )
 
     policy = db.scalar(select(CampaignApifyExecutionPolicy).where(
         CampaignApifyExecutionPolicy.campaign_id == campaign_id
