@@ -16,6 +16,9 @@ class Settings(BaseSettings):
     getprospect_api_key: str = ""
     apify_api_token: str = ""
     apify_timeout_seconds: float = 15.0
+    # Deployment-level safety latch. Must be explicitly enabled by an operator.
+    apify_execution_master_switch: bool = False
+    apify_worker_poll_seconds: int = 10
     hunter_api_key: str = ""
     hunter_cache_ttl_days: int = 30
     hunter_timeout_seconds: float = 20.0
