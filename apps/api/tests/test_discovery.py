@@ -57,7 +57,7 @@ def test_cross_provider_duplicates_merge_and_phones_dedupe(monkeypatch):
         job = DiscoveryJob(campaign_id=campaign.id, requested_limit=10)
         db.add(job); db.commit(); job_id = job.id
 
-    discovery.run_discovery_job(job_id, SessionLocal)
+    discovery.run_discovery_job(job_id, SessionLocal, selected_providers=["Geoapify", "Foursquare Places", "OpenStreetMap / Overpass"])
 
     with SessionLocal() as db:
         job = db.get(DiscoveryJob, job_id)
@@ -91,7 +91,7 @@ def test_provider_failure_does_not_cancel_run(monkeypatch):
         job = DiscoveryJob(campaign_id=campaign.id, requested_limit=5)
         db.add(job); db.commit(); job_id = job.id
 
-    discovery.run_discovery_job(job_id, SessionLocal)
+    discovery.run_discovery_job(job_id, SessionLocal, selected_providers=["Geoapify", "Foursquare Places", "OpenStreetMap / Overpass"])
 
     with SessionLocal() as db:
         job = db.get(DiscoveryJob, job_id)
@@ -176,7 +176,7 @@ def test_all_providers_run_after_limit_and_enrich_existing_lead(monkeypatch):
         db.commit()
         job_id = job.id
 
-    discovery.run_discovery_job(job_id, SessionLocal)
+    discovery.run_discovery_job(job_id, SessionLocal, selected_providers=["Geoapify", "Foursquare Places", "OpenStreetMap / Overpass", "Overture Maps"])
 
     with SessionLocal() as db:
         job = db.get(DiscoveryJob, job_id)
@@ -237,6 +237,7 @@ def test_discovery_searches_multiple_locations(monkeypatch):
         job_id,
         SessionLocal,
         ["Houston, TX, USA", "Dallas, TX, USA"],
+        selected_providers=["OpenStreetMap / Overpass"],
     )
 
     with SessionLocal() as db:
@@ -290,7 +291,7 @@ def test_successful_empty_provider_completes_run_despite_fallback_errors(monkeyp
         db.commit()
         job_id = job.id
 
-    discovery.run_discovery_job(job_id, SessionLocal)
+    discovery.run_discovery_job(job_id, SessionLocal, selected_providers=["Geoapify", "Foursquare Places", "OpenStreetMap / Overpass"])
 
     with SessionLocal() as db:
         job = db.get(DiscoveryJob, job_id)
@@ -398,7 +399,7 @@ def test_saved_targeting_drives_discovery(monkeypatch):
         db.commit()
         job_id = job.id
 
-    discovery.run_discovery_job(job_id, SessionLocal)
+    discovery.run_discovery_job(job_id, SessionLocal, selected_providers=["Geoapify", "OpenStreetMap / Overpass"])
 
     with SessionLocal() as db:
         job = db.get(DiscoveryJob, job_id)
@@ -554,7 +555,7 @@ def test_later_provider_stronger_candidate_wins_campaign_limit(monkeypatch):
         job_id = job.id
         campaign_id = campaign.id
 
-    discovery.run_discovery_job(job_id, SessionLocal)
+    discovery.run_discovery_job(job_id, SessionLocal, selected_providers=["Geoapify", "Foursquare Places", "OpenStreetMap / Overpass", "Overture Maps"])
 
     with SessionLocal() as db:
         job = db.get(DiscoveryJob, job_id)
@@ -681,6 +682,7 @@ def test_website_cache_persists_across_discovery_campaigns(monkeypatch):
     discovery.run_discovery_job(
         first_job_id,
         test_session_factory,
+        selected_providers=["OpenStreetMap / Overpass"],
     )
 
     with test_session_factory() as db:
@@ -788,7 +790,7 @@ def _run_identity_matching_campaign(monkeypatch, results_a, results_b, results_c
         campaign_id = campaign.id
         job_id = job.id
 
-    discovery.run_discovery_job(job_id, SessionLocal)
+    discovery.run_discovery_job(job_id, SessionLocal, selected_providers=["Geoapify", "Foursquare Places", "OpenStreetMap / Overpass"])
 
     with SessionLocal() as db:
         job = db.get(DiscoveryJob, job_id)
@@ -1000,7 +1002,7 @@ def test_existing_lead_without_website_is_updated_by_later_discovery(monkeypatch
         campaign_id = campaign.id
         first_job_id = first_job.id
 
-    discovery.run_discovery_job(first_job_id, SessionLocal)
+    discovery.run_discovery_job(first_job_id, SessionLocal, selected_providers=["Geoapify", "OpenStreetMap / Overpass"])
 
     second = DiscoveryResult(
         company_name="North Austin Heating",
@@ -1023,7 +1025,7 @@ def test_existing_lead_without_website_is_updated_by_later_discovery(monkeypatch
         db.commit()
         second_job_id = second_job.id
 
-    discovery.run_discovery_job(second_job_id, SessionLocal)
+    discovery.run_discovery_job(second_job_id, SessionLocal, selected_providers=["Geoapify", "OpenStreetMap / Overpass"])
 
     with SessionLocal() as db:
         second_job = db.get(DiscoveryJob, second_job_id)
@@ -1112,7 +1114,7 @@ def test_leads_are_persisted_before_next_provider_runs(monkeypatch):
         db.commit()
         job_id = job.id
 
-    discovery.run_discovery_job(job_id, SessionLocal)
+    discovery.run_discovery_job(job_id, SessionLocal, selected_providers=["Geoapify", "Foursquare Places", "OpenStreetMap / Overpass"])
 
     with SessionLocal() as db:
         job = db.get(DiscoveryJob, job_id)
@@ -1205,7 +1207,7 @@ def test_supplier_industry_match_is_recalculated_and_persisted(monkeypatch):
         campaign_id_holder["id"] = campaign_id
 
     try:
-        discovery.run_discovery_job(job_id, SessionLocal)
+        discovery.run_discovery_job(job_id, SessionLocal, selected_providers=["Geoapify", "Foursquare Places", "OpenStreetMap / Overpass"])
 
         with SessionLocal() as db:
             job = db.get(DiscoveryJob, job_id)
