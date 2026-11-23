@@ -514,7 +514,6 @@ def _extract_company_firmographics(json_documents, page_url):
         "founded_year", "company_type", "headquarters",
     )):
         result["firmographic_source"] = "Company website · Schema.org"
-        result["firmographic_confidence"] = 0.95
 
     return result
 
