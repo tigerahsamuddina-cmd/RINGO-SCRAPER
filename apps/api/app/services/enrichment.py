@@ -4,6 +4,7 @@ import ipaddress
 import json
 import re
 import socket
+import time
 import unicodedata
 from datetime import datetime, timedelta, timezone
 from concurrent.futures import ThreadPoolExecutor, as_completed
@@ -1031,11 +1032,18 @@ def _parse_page(
 
 
 def _fetch_html_with_final_url(client, url):
-    """Fetch HTML while safely validating every redirect destination."""
+    """Fetch HTML with bounded retries for transient network/server failures.
+
+    Every retry and redirect is revalidated against the public-URL guard.
+    Permanent HTTP errors are not retried, and retry delays are capped to
+    avoid tying up a worker when a site is unavailable.
+    """
     current_url = str(url)
     visited = set()
     redirect_statuses = {301, 302, 303, 307, 308}
+    retryable_statuses = {408, 425, 429}
     max_redirects = 5
+    max_attempts = 3
 
     for redirect_count in range(max_redirects + 1):
         if not _is_public_url(current_url):
@@ -1048,59 +1056,88 @@ def _fetch_html_with_final_url(client, url):
                 return None
 
             visited.add(request_key)
-
-            with client.stream("GET", current_url) as response:
-                if response.status_code in redirect_statuses:
-                    location = response.headers.get("location")
-
-                    if not location or redirect_count >= max_redirects:
-                        return None
-
-                    next_url = urljoin(str(response.url), location)
-
-                    current_scheme = urlsplit(current_url).scheme
-                    next_scheme = urlsplit(next_url).scheme
-
-                    # Do not allow HTTPS requests to downgrade to HTTP.
-                    if current_scheme == "https" and next_scheme != "https":
-                        return None
-
-                    current_url = next_url
-                    continue
-
-                if response.status_code != 200:
-                    return None
-
-                content_type = response.headers.get(
-                    "content-type", ""
-                ).lower()
-
-                if not any(
-                    value in content_type
-                    for value in ("text/html", "application/xhtml+xml")
-                ):
-                    return None
-
-                chunks = []
-                total = 0
-
-                for chunk in response.iter_bytes():
-                    total += len(chunk)
-
-                    if total > MAX_PAGE_BYTES:
-                        return None
-
-                    chunks.append(chunk)
-
-                html = b"".join(chunks).decode(
-                    response.encoding or "utf-8",
-                    errors="replace",
-                )
-
-                return html, str(response.url)
-
-        except (httpx.HTTPError, OSError, UnicodeError, ValueError):
+        except (TypeError, ValueError):
             return None
+
+        for attempt in range(max_attempts):
+            if not _is_public_url(current_url):
+                return None
+
+            try:
+                with client.stream("GET", current_url) as response:
+                    if response.status_code in redirect_statuses:
+                        location = response.headers.get("location")
+
+                        if not location or redirect_count >= max_redirects:
+                            return None
+
+                        next_url = urljoin(str(response.url), location)
+
+                        current_scheme = urlsplit(current_url).scheme
+                        next_scheme = urlsplit(next_url).scheme
+
+                        # Do not allow HTTPS requests to downgrade to HTTP.
+                        if current_scheme == "https" and next_scheme != "https":
+                            return None
+
+                        current_url = next_url
+                        break
+
+                    if response.status_code != 200:
+                        transient = (
+                            response.status_code in retryable_statuses
+                            or 500 <= response.status_code <= 599
+                        )
+                        if not transient or attempt + 1 >= max_attempts:
+                            return None
+
+                        retry_after = response.headers.get("retry-after", "")
+                        try:
+                            delay = min(max(float(retry_after), 0.0), 2.0)
+                        except (TypeError, ValueError):
+                            delay = (0.25, 0.75)[min(attempt, 1)]
+                        time.sleep(delay)
+                        continue
+
+                    content_type = response.headers.get(
+                        "content-type", ""
+                    ).lower()
+
+                    if not any(
+                        value in content_type
+                        for value in ("text/html", "application/xhtml+xml")
+                    ):
+                        return None
+
+                    chunks = []
+                    total = 0
+
+                    for chunk in response.iter_bytes():
+                        total += len(chunk)
+
+                        if total > MAX_PAGE_BYTES:
+                            return None
+
+                        chunks.append(chunk)
+
+                    html = b"".join(chunks).decode(
+                        response.encoding or "utf-8",
+                        errors="replace",
+                    )
+
+                    return html, str(response.url)
+
+            except (httpx.TimeoutException, httpx.NetworkError, OSError):
+                if attempt + 1 >= max_attempts:
+                    return None
+                time.sleep((0.25, 0.75)[min(attempt, 1)])
+            except (httpx.HTTPError, UnicodeError, ValueError):
+                return None
+        else:
+            return None
+
+        # A redirect changed current_url; validate and fetch the new target.
+        continue
 
     return None
 
