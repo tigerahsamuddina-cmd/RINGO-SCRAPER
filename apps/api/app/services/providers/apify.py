@@ -19,7 +19,7 @@ class ApifyProviderError(RuntimeError):
 
 
 class ApifyProvider:
-    """Read-only Apify account adapter. This class never starts an Actor run."""
+    """Apify account, Store, Actor lifecycle and dataset adapter. Actor starts are worker-gated."""
 
     name = "Apify"
     endpoint = API_URL
