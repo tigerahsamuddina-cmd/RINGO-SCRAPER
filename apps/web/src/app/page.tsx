@@ -497,6 +497,13 @@ function DashboardWorkspace() {
     content_type?: string | null;
     error_type?: string | null;
   }>>([]);
+  const [firmographicsWebsiteChecks, setFirmographicsWebsiteChecks] = useState<Array<{
+    company_name: string;
+    website: string;
+    employee_data_found: boolean;
+    revenue_data_found: boolean;
+    firmographic_data_detected: boolean;
+  }>>([]);
   const [enrichingHunter, setEnrichingHunter] = useState(false);
   const [hunterMessage, setHunterMessage] = useState("");
   const [refreshing, setRefreshing] = useState(false);
@@ -1576,10 +1583,18 @@ function DashboardWorkspace() {
             content_type?: string | null;
             error_type?: string | null;
           }>;
+          website_checks?: Array<{
+            company_name: string;
+            website: string;
+            employee_data_found: boolean;
+            revenue_data_found: boolean;
+            firmographic_data_detected: boolean;
+          }>;
         };
       }>(`/campaigns/${campaignId}/firmographics?limit=100`, { method: "POST" });
 
       setFirmographicsFailures(result.provider_report?.failures || []);
+      setFirmographicsWebsiteChecks(result.provider_report?.website_checks || []);
       await Promise.all([refreshCampaign(campaignId), refreshOverview()]);
       const errors = result.provider_report?.errors || 0;
       const publicData = result.public_data_report;
@@ -2180,6 +2195,24 @@ function DashboardWorkspace() {
 
               {decisionMakerMessage && <div className="inline-progress decision-maker-result" role="status"><CheckCircle2 size={15} />{decisionMakerMessage}</div>}
               {firmographicsMessage && <div className="inline-progress decision-maker-result" role="status"><CheckCircle2 size={15} />{firmographicsMessage}</div>}
+              {firmographicsWebsiteChecks.some((check) => !check.firmographic_data_detected) && (
+                <details className="website-check-details">
+                  <summary>
+                    {firmographicsWebsiteChecks.filter((check) => !check.firmographic_data_detected).length} website(s) checked — no employee or revenue figures detected
+                  </summary>
+                  <div className="website-failure-list">
+                    {firmographicsWebsiteChecks.filter((check) => !check.firmographic_data_detected).map((check, index) => (
+                      <div className="website-failure-item" key={`${check.website}-${index}`}>
+                        <div className="website-failure-heading">
+                          <strong>{check.company_name}</strong>
+                          <a href={check.website} target="_blank" rel="noreferrer">{check.website}</a>
+                        </div>
+                        <p>Website fetched successfully. No explicit employee-count or revenue figure was detected in the pages RINGO checked.</p>
+                      </div>
+                    ))}
+                  </div>
+                </details>
+              )}
               {firmographicsFailures.length > 0 && (
                 <details className="website-failure-details">
                   <summary>{firmographicsFailures.length} website request failure(s) — view diagnostics</summary>
