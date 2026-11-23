@@ -1270,6 +1270,7 @@ function DashboardWorkspace() {
         decision_maker_departments: "Executive\nTechnology",
         decision_maker_titles: "",
         max_decision_makers_per_company: "3",
+        company_sizes: [],
       });
     } catch (err) {
       setError(err instanceof Error ? err.message : "Could not create campaign.");
