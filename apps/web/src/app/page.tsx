@@ -462,6 +462,8 @@ function DashboardWorkspace() {
   const [exporting, setExporting] = useState(false);
   const [mobileMenu, setMobileMenu] = useState(false);
   const [searchLocations, setSearchLocations] = useState("");
+  const [showDiscoverySetup, setShowDiscoverySetup] = useState(false);
+  const [selectedDiscoveryProviders, setSelectedDiscoveryProviders] = useState<string[]>(["OpenStreetMap / Overpass"]);
   const [discoveryLimit, setDiscoveryLimit] = useState(50);
   const [customDiscoveryLimit, setCustomDiscoveryLimit] = useState(false);
   const [campaignForm, setCampaignForm] = useState({
@@ -1296,6 +1298,10 @@ function DashboardWorkspace() {
 
   async function runDiscovery() {
     if (!activeId) return;
+    if (selectedDiscoveryProviders.length === 0) {
+      setError("Choose at least one discovery platform before running.");
+      return;
+    }
 
     if (
       !Number.isInteger(discoveryLimit) ||
@@ -1324,9 +1330,11 @@ function DashboardWorkspace() {
         body: JSON.stringify({
           limit: discoveryLimit,
           locations,
+          providers: selectedDiscoveryProviders,
         }),
       });
 
+      setShowDiscoverySetup(false);
       setActiveView("activity");
       await refreshCampaign(activeId);
       await refreshOverview();
@@ -1933,9 +1941,40 @@ function DashboardWorkspace() {
                 <div className="leads-title-actions">
                   {user.role === "owner" && <button className="button button-secondary" disabled={!activeId || leads.length === 0 || validatingLeads || !!activeJob} onClick={() => void validateLeadData()}>{validatingLeads ? <LoaderCircle size={16} className="spin" /> : <ShieldCheck size={16} />}{validatingLeads ? "Reviewing" : "Validate data"}</button>}
                   <button className="button button-secondary" disabled={!activeId || leads.length === 0 || exporting} onClick={() => void exportLeads()}>{exporting ? <LoaderCircle size={16} className="spin" /> : <ArrowDownToLine size={16} />} {exporting ? "Exporting" : "Export CSV"}</button>
-                  <button className="button button-primary" disabled={!activeId || running || !!activeJob || health !== "online"} onClick={() => void runDiscovery()}>{running || activeJob ? <LoaderCircle size={16} className="spin" /> : <Zap size={16} />}{activeJob ? "Running" : "Discover leads"}</button>
+                  <button className="button button-primary" disabled={!activeId || running || !!activeJob || health !== "online"} onClick={() => setShowDiscoverySetup(true)}>{running || activeJob ? <LoaderCircle size={16} className="spin" /> : <Zap size={16} />}{activeJob ? "Running" : "Configure & discover"}</button>
                 </div>
               </div>
+
+              {showDiscoverySetup && (
+                <div className="discovery-setup-card" role="dialog" aria-modal="true" aria-labelledby="discovery-setup-title">
+                  <div className="discovery-setup-heading">
+                    <div><span className="eyebrow">CONTROL YOUR DATA SOURCES</span><h3 id="discovery-setup-title">Choose platforms for this run</h3><p>Only the platforms you select below will be called. RINGO will not run every provider automatically.</p></div>
+                    <button type="button" className="icon-button" aria-label="Close setup" onClick={() => setShowDiscoverySetup(false)}><X size={18} /></button>
+                  </div>
+                  <div className="discovery-provider-options">
+                    {([
+                      {name:"Geoapify",detail:"Places and business discovery",requires:"Requires GEOAPIFY_API_KEY"},
+                      {name:"Foursquare Places",detail:"Places and business discovery",requires:"Requires FOURSQUARE_API_KEY"},
+                      {name:"OpenStreetMap / Overpass",detail:"Open map data discovery",requires:"No API key required"},
+                      {name:"Overture Maps",detail:"Open global business map data",requires:"No API key required"},
+                    ] as const).map((item) => {
+                      const ready = providers.find((provider) => provider.name === item.name);
+                      const configured = item.name.includes("OpenStreetMap") || item.name === "Overture Maps" || !!ready?.configured;
+                      const implemented = item.name.includes("OpenStreetMap") || item.name === "Overture Maps" || !!ready?.implemented;
+                      const checked = selectedDiscoveryProviders.includes(item.name);
+                      return <label key={item.name} className={`discovery-provider-option ${checked ? "selected" : ""} ${!configured || !implemented ? "unavailable" : ""}`}>
+                        <input type="checkbox" checked={checked} disabled={!configured || !implemented || running} onChange={(event) => setSelectedDiscoveryProviders((current) => event.target.checked ? [...current, item.name] : current.filter((name) => name !== item.name))} />
+                        <span className="discovery-provider-copy"><strong>{item.name}</strong><small>{item.detail}</small><em>{configured && implemented ? "Available" : item.requires}</em></span>
+                        <span className="discovery-provider-check">{checked ? "Selected" : "Select"}</span>
+                      </label>;
+                    })}
+                  </div>
+                  <div className="discovery-setup-footer">
+                    <span>{selectedDiscoveryProviders.length} platform{selectedDiscoveryProviders.length === 1 ? "" : "s"} selected</span>
+                    <div><button type="button" className="button button-secondary" onClick={() => setShowDiscoverySetup(false)}>Cancel</button><button type="button" className="button button-primary" disabled={selectedDiscoveryProviders.length === 0 || running || !!activeJob} onClick={() => void runDiscovery()}><Zap size={15} /> Run selected platforms</button></div>
+                  </div>
+                </div>
+              )}
 
               <div className="lead-summary-strip">
                 <div><span>COMPANIES</span><strong>{leads.length}</strong></div>
