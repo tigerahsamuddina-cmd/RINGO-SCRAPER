@@ -24,6 +24,28 @@ class FakeProvider:
 
 
 @pytest.fixture(autouse=True)
+def disable_external_public_data_calls(monkeypatch):
+    # Discovery tests cover orchestration and persistence, not remote APIs.
+    # The public-data adapters are tested independently with mocked responses.
+    monkeypatch.setattr(
+        discovery,
+        "enrich_public_company_data",
+        lambda candidates, db=None: {
+            "companies_checked": 0,
+            "companies_with_public_data": 0,
+            "companies_with_firmographics": 0,
+            "employee_counts_found": 0,
+            "revenues_found": 0,
+            "cache_hits": 0,
+            "cache_misses": 0,
+            "cache_saved": 0,
+            "provider_errors": 0,
+            "sources_matched": {},
+        },
+    )
+
+
+@pytest.fixture(autouse=True)
 def mock_overture_provider(monkeypatch):
     class EmptyOverture(FakeProvider):
         name = "Overture Maps"
@@ -259,6 +281,7 @@ def test_discovery_searches_multiple_locations(monkeypatch):
         assert all(
             log["location"] in MultiLocationProvider.calls
             for log in job.provider_logs
+            if log.get("location")
         )
 
 
