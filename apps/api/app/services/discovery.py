@@ -582,12 +582,16 @@ def run_discovery_job(
         provider_limits = {}
         for provider_instance in providers:
             supports = getattr(provider_instance, "supports_industry", None)
-            supported_count = sum(
-                1
+            search_key = getattr(
+                provider_instance, "industry_search_key", None
+            )
+            supported_keys = {
+                search_key(industry) if callable(search_key)
+                else industry.casefold().strip()
                 for industry in industries
                 if not callable(supports) or supports(industry)
-            )
-            eligible_combinations = supported_count * len(locations)
+            }
+            eligible_combinations = len(supported_keys) * len(locations)
             if provider_instance.name.casefold().startswith("openstreetmap"):
                 eligible_combinations = min(
                     eligible_combinations,
@@ -624,6 +628,10 @@ def run_discovery_job(
         # this provider to four requests per run even when it is selected alone.
         for provider in providers:
             is_osm_provider = provider.name.casefold().startswith("openstreetmap")
+            industry_search_key = getattr(
+                provider, "industry_search_key", None
+            )
+            searched_industry_keys = set()
             provider_search_count = 0
             stop_provider = False
 
@@ -681,6 +689,26 @@ def run_discovery_job(
                             db, job, logs, collected, providers_used
                         )
                         continue
+
+                    if callable(industry_search_key):
+                        industry_key = industry_search_key(industry)
+                        if industry_key in searched_industry_keys:
+                            logs.append({
+                                "provider": provider.name,
+                                "industry": industry,
+                                "location": location,
+                                "status": "skipped",
+                                "found": 0,
+                                "message": (
+                                    "Skipped duplicate provider category mapping; "
+                                    "an equivalent industry was already searched."
+                                ),
+                            })
+                            _persist_job_progress(
+                                db, job, logs, collected, providers_used
+                            )
+                            continue
+                        searched_industry_keys.add(industry_key)
 
                     progress_entry = {
                         "provider": provider.name,
