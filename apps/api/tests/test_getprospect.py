@@ -10,6 +10,20 @@ from app.models.entities import GetProspectSearchCache
 from app.services import getprospect
 
 
+def test_home_services_search_includes_owners_and_operations_leaders():
+    default_titles = getprospect.resolve_job_titles()
+    executive_titles = getprospect.resolve_job_titles(departments=["executive"])
+    operations_titles = getprospect.resolve_job_titles(departments=["operations"])
+
+    assert {"Owner", "Business Owner", "General Manager"}.issubset(set(default_titles))
+    assert {"Owner", "Business Owner", "General Manager"}.issubset(set(executive_titles))
+    assert {
+        "Operations Manager",
+        "Service Manager",
+        "Field Operations Manager",
+    }.issubset(set(operations_titles))
+
+
 def test_people_search_uses_only_free_search_endpoint(monkeypatch):
     monkeypatch.setattr(
         getprospect.settings,
