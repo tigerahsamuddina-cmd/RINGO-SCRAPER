@@ -223,7 +223,8 @@ def test_campaign_execution_gate_requires_deployment_switch_and_owner_confirmati
         status = client.get(f"/api/campaigns/{campaign_id}/apify-execution")
         assert status.status_code == 200
         assert status.json()["deployment_master_switch"] is False
-        assert status.json()["worker_can_start_runs"] is False
+        assert status.json()["worker_dispatch_ready"] is False
+        assert status.json()["worker_online"] is False
 
         wrong_phrase = client.post(
             f"/api/campaigns/{campaign_id}/apify-execution",
