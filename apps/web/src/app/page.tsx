@@ -486,7 +486,7 @@ function DashboardWorkspace() {
     const savedTheme = window.localStorage.getItem("ringo-theme");
     const savedFontStyle = window.localStorage.getItem("ringo-font-style");
     const savedDensity = window.localStorage.getItem("ringo-density");
-    const nextTheme = savedTheme === "dark" || savedTheme === "night" ? savedTheme : "light";
+    const nextTheme: "light" | "dark" | "night" = savedTheme === "dark" || savedTheme === "night" ? savedTheme as "dark" | "night" : "light";
     const nextFontStyle = ["modern", "clean", "classic", "editorial"].includes(savedFontStyle || "")
       ? savedFontStyle as "modern" | "clean" | "classic" | "editorial"
       : "modern";
