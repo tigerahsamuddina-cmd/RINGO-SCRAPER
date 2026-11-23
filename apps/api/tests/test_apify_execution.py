@@ -9,6 +9,7 @@ from app.models import (
     CampaignApifyActor,
     CampaignApifyDatasetItem,
     CampaignApifyExecutionPolicy,
+    ApifyWorkerHeartbeat,
     CampaignApifyRunRequest,
     Lead,
 )
@@ -133,6 +134,12 @@ def test_apify_worker_default_latch_never_dispatches_approved_requests(monkeypat
     assert result["enabled"] is False
     assert result["started"] is False
     assert result["reason"] == "Deployment execution latch is disabled."
+    with SessionLocal() as db:
+        heartbeat = db.get(ApifyWorkerHeartbeat, 1)
+        assert heartbeat is not None
+        assert heartbeat.execution_enabled is False
+        assert heartbeat.api_token_configured is True
+        assert heartbeat.last_result["reason"] == "Deployment execution latch is disabled."
 
 
 def test_apify_provider_start_actor_sends_all_resource_and_cost_ceilings(monkeypatch):
