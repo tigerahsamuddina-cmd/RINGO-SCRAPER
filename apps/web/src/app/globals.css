@@ -2483,3 +2483,31 @@ html:is([data-theme="dark"],[data-theme="night"]) .location-cell svg,html:is([da
 html:is([data-theme="dark"],[data-theme="night"]) .contact-cell>span{color:#c0ccda}
 html:is([data-theme="dark"],[data-theme="night"]) .company-logo{border-color:#3a4b62}
 html[data-theme="night"] .people-count-button{background:#f8fafc;color:#26364b}
+
+
+/* Fix KPI summary visibility and spacing in dark themes. */
+html:is([data-theme="dark"],[data-theme="night"]) .lead-summary-strip{background:#101d2d;border-top-color:#2b3d53;border-bottom-color:#2b3d53;grid-template-columns:repeat(4,minmax(0,1fr));gap:12px;align-items:center}
+html:is([data-theme="dark"],[data-theme="night"]) .lead-summary-strip>div{min-width:0;gap:7px;padding-left:16px;border-left-color:#34465b}
+html:is([data-theme="dark"],[data-theme="night"]) .lead-summary-strip>div:first-child{padding-left:0;border-left:0}
+html:is([data-theme="dark"],[data-theme="night"]) .lead-summary-strip span{display:block;color:#aebdd0;font-size:9px;line-height:1.35;letter-spacing:.65px;white-space:normal;overflow-wrap:anywhere}
+html:is([data-theme="dark"],[data-theme="night"]) .lead-summary-strip strong{display:block;color:#fff;font-size:21px;line-height:1.2;font-weight:800;letter-spacing:0}
+html[data-theme="night"] .lead-summary-strip{background:#080808;border-color:#292929}
+html[data-theme="night"] .lead-summary-strip>div{border-left-color:#303030}
+html[data-theme="night"] .lead-summary-strip span{color:#b7b7b7}
+html[data-theme="night"] .lead-summary-strip strong{color:#fff}
+@media(max-width:700px){html:is([data-theme="dark"],[data-theme="night"]) .lead-summary-strip{grid-template-columns:repeat(2,minmax(0,1fr));row-gap:14px}html:is([data-theme="dark"],[data-theme="night"]) .lead-summary-strip>div:nth-child(3){padding-left:0;border-left:0}}
+
+/* Give company-size choices the full builder width and prevent label/control collisions. */
+.company-size-targeting{display:grid;grid-template-columns:minmax(0,1fr);width:100%;min-width:0}
+.company-size-targeting>.form-label{display:flex;flex-direction:column;align-items:stretch;width:100%;min-width:0;gap:8px;line-height:1.4}
+.company-size-targeting .builder-help{display:block;max-width:100%;line-height:1.5;white-space:normal}
+.company-size-options{display:grid;width:100%;min-width:0;grid-template-columns:repeat(3,minmax(0,1fr));gap:10px;margin-top:6px;align-items:stretch}
+.company-size-option{box-sizing:border-box;display:flex;flex-direction:row;align-items:center;justify-content:flex-start;min-width:0;min-height:46px;margin:0;padding:10px 12px;gap:9px;line-height:1.3;white-space:normal;overflow-wrap:anywhere}
+.company-size-option input{flex:0 0 15px;width:15px;height:15px;margin:0;padding:0}
+.company-size-option span{display:block;min-width:0;line-height:1.35;overflow-wrap:anywhere}
+html:is([data-theme="dark"],[data-theme="night"]) .company-size-option{color:#e5edf7;border-color:#35475e;background:#132238}
+html:is([data-theme="dark"],[data-theme="night"]) .company-size-option span{color:#e5edf7}
+html[data-theme="night"] .company-size-option{color:#f0f0f0;border-color:#333;background:#101010}
+html[data-theme="night"] .company-size-option span{color:#f0f0f0}
+@media(max-width:760px){.company-size-options{grid-template-columns:repeat(2,minmax(0,1fr))}}
+@media(max-width:430px){.company-size-options{grid-template-columns:minmax(0,1fr)}}
