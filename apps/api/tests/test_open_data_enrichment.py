@@ -182,7 +182,11 @@ def test_public_sources_never_create_employee_count_when_no_source_publishes_it(
     assert candidate["public_data"] == {}
     assert report["companies_with_public_data"] == 0
     assert cached is not None
-    assert cached.payload == {"public_data": {}, "source_names": [], "source_urls": []}
+    assert cached.payload.get("public_data") == {}
+    assert cached.payload.get("source_names") == []
+    assert cached.payload.get("source_urls") == []
+    assert cached.payload.get("_field_sources") == {}
+    assert cached.payload.get("_field_confidences") == {}
 
     engine.dispose()
 
