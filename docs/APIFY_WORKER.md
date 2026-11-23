@@ -31,9 +31,9 @@ python -m app.worker.apify --once
 python -m app.worker.apify --poll-seconds 10
 ```
 
-With the default safety switch disabled, the worker will not start any Actor. It can
-still report the disabled state and monitor previously tracked runs when an Apify
-token is configured.
+With the default safety switch disabled, the worker will not start any new Actor. If
+an Apify token is configured, it continues monitoring tracked runs and requests an
+abort for any run that is still active. The deployment switch is also an emergency stop.
 
 ## Railway deployment
 
@@ -48,7 +48,15 @@ Use the same Railway Postgres `DATABASE_URL` and secure `APIFY_API_TOKEN` variab
 as the API service. Keep `APIFY_EXECUTION_MASTER_SWITCH=false` initially. Do not
 set it to true until the owner has reviewed the preview, confirmed the live Apify
 account, configured campaign budgets, and intentionally chosen to permit execution.
-The worker service is not created or deployed by this change. The API service and\nthe worker service must both have the execution master switch enabled before the\nAPI will accept campaign enablement and the worker will dispatch approved requests.
+The worker service is not created or deployed by this change. The API service and
+the worker service must both have the execution master switch enabled before the
+API will accept campaign enablement and the worker will dispatch approved requests.
+
+The worker writes a singleton database heartbeat on every poll. The owner-only
+execution status endpoint reports the worker online only when a heartbeat was seen
+within 45 seconds, and separately checks the worker process's own execution switch
+and token configuration. If the worker is stopped or cannot access the database,
+approved requests remain staged rather than being dispatched from the API process.
 
 ## Recovery
 
