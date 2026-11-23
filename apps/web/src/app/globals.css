@@ -277,6 +277,10 @@ a { color: inherit; }
 .people-count-button:hover { border-color: #cbd6ff; background: #f8f9ff; color: #4e6cda; }
 .people-count-button strong { color: #455a7c; font-size: 9px; }
 .people-count-button > svg:last-child { margin-left: 2px; }
+.people-preview { display: flex !important; flex-direction: column; align-items: flex-start !important; gap: 2px !important; min-width: 88px; max-width: 135px; }
+.people-preview b { max-width: 135px; overflow: hidden; color: #455a7c; font-size: 8px; font-weight: 800; text-overflow: ellipsis; }
+.people-preview small { max-width: 135px; overflow: hidden; color: #98a5b6; font-size: 7px; text-overflow: ellipsis; }
+.contact-cell .badge { align-self: flex-start; margin-left: 17px; font-size: 7px; padding: 3px 5px; letter-spacing: .25px; }
 .contact-cell { display: flex; flex-direction: column; gap: 5px; max-width: 170px; }
 .contact-cell span { display: flex; align-items: center; gap: 5px; max-width: 170px; overflow: hidden; color: #77869b; text-overflow: ellipsis; }
 .contact-cell svg { flex-shrink: 0; color: #a5b0c0; }
