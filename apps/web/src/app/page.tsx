@@ -64,6 +64,14 @@ type Lead = {
   country: string | null;
   phones: string[];
   emails: string[];
+  employee_count: number | null;
+  employee_range: string | null;
+  annual_revenue: string | null;
+  founded_year: number | null;
+  company_type: string | null;
+  headquarters: string | null;
+  firmographic_source: string | null;
+  firmographic_confidence: number | null;
   score: number;
   status: string;
   source_names: string[];
@@ -2033,6 +2041,14 @@ function DashboardWorkspace() {
                   <button className="button button-secondary" disabled={!activeCampaign} onClick={() => activeCampaign && openEditCampaign(activeCampaign)}>
                     <Pencil size={16} /> Edit campaign
                   </button>
+                  <button className="button button-secondary" disabled={!activeId || !leads.some((lead) => lead.website) || enrichingDecisionMakers || !!activeJob} onClick={() => void findDecisionMakers()}>
+                    {enrichingDecisionMakers ? <LoaderCircle size={16} className="spin" /> : <Users size={16} />}
+                    {enrichingDecisionMakers ? "Finding people…" : "Find decision-makers"}
+                  </button>
+                  <button className="button button-secondary" disabled={!activeId || !leads.some((lead) => lead.website) || enrichingHunter || !!activeJob} onClick={() => void findBusinessEmails()}>
+                    {enrichingHunter ? <LoaderCircle size={16} className="spin" /> : <Mail size={16} />}
+                    {enrichingHunter ? "Finding emails…" : "Find business emails"}
+                  </button>
                   {user.role === "owner" && <button className="button button-secondary" disabled={!activeId || leads.length === 0 || validatingLeads || !!activeJob} onClick={() => void validateLeadData()}>{validatingLeads ? <LoaderCircle size={16} className="spin" /> : <ShieldCheck size={16} />}{validatingLeads ? "Reviewing" : "Validate data"}</button>}
                   <button className="button button-secondary" disabled={!activeId || leads.length === 0 || exporting} onClick={() => void exportLeads()}>{exporting ? <LoaderCircle size={16} className="spin" /> : <ArrowDownToLine size={16} />} {exporting ? "Exporting" : "Export CSV"}</button>
                   <button className="button button-primary" disabled={!activeId || running || !!activeJob || health !== "online"} onClick={() => setShowDiscoverySetup(true)}>{running || activeJob ? <LoaderCircle size={16} className="spin" /> : <Zap size={16} />}{activeJob ? "Running" : "Configure & discover"}</button>
@@ -2070,6 +2086,8 @@ function DashboardWorkspace() {
                 </div>
               )}
 
+              {decisionMakerMessage && <div className="inline-progress decision-maker-result" role="status"><CheckCircle2 size={15} />{decisionMakerMessage}</div>}
+              {hunterMessage && <div className="inline-progress decision-maker-result" role="status"><CheckCircle2 size={15} />{hunterMessage}</div>}
               <div className="lead-summary-strip">
                 <div><span>COMPANIES</span><strong>{leads.length}</strong></div>
                 <div><span>DECISION-MAKERS</span><strong>{peopleCount}</strong></div>
@@ -2103,7 +2121,7 @@ function DashboardWorkspace() {
               {deleteMessage && <div className="inline-progress decision-maker-result" role="status"><CheckCircle2 size={15} />{deleteMessage}</div>}
               <div className="table-wrap">
                 <table className="lead-table">
-                  <thead><tr>{user.role === "owner" && <th className="lead-selection-column"><input type="checkbox" aria-label="Select all visible prospects" checked={allVisibleLeadsSelected} onChange={toggleVisibleLeadSelection} disabled={!filteredLeads.length || filteredLeads.length > 100 || deletingLeads || !!activeJob} /></th>}<th>COMPANY</th><th>LOCATION</th><th>DECISION-MAKERS</th><th>CONTACT INFO</th><th>SCORE</th><th>STATUS</th></tr></thead>
+                  <thead><tr>{user.role === "owner" && <th className="lead-selection-column"><input type="checkbox" aria-label="Select all visible prospects" checked={allVisibleLeadsSelected} onChange={toggleVisibleLeadSelection} disabled={!filteredLeads.length || filteredLeads.length > 100 || deletingLeads || !!activeJob} /></th>}<th>COMPANY</th><th>LOCATION</th><th>COMPANY SIZE</th><th>DECISION-MAKERS</th><th>CONTACT INFO</th><th>SCORE</th><th>STATUS</th></tr></thead>
                   <tbody>
                     {filteredLeads.length === 0 ? (
                       <tr><td colSpan={user.role === "owner" ? 7 : 6}><div className="large-empty table-empty"><div className="empty-visual"><Globe2 size={23} /></div><h3>No prospects found</h3><p>{activeCampaign ? "Run discovery to find companies matching this campaign." : "Select or create a campaign to begin."}</p></div></td></tr>
@@ -2142,6 +2160,16 @@ function DashboardWorkspace() {
                     <div className="lead-copy-row"><span>Website</span>{activeLead.website ? <div><a href={activeLead.website.startsWith("http") ? activeLead.website : "https://" + activeLead.website} target="_blank" rel="noreferrer">{activeLead.website.replace(/^https?:\/\//, "")}</a><button onClick={() => void copyLeadValue(activeLead.website || "", "website")} aria-label="Copy website">{copiedLeadValue === "website" ? <CheckCircle2 size={15} /> : <Copy size={15} />}</button></div> : <strong>Not available</strong>}</div>
                     <div className="lead-copy-row"><span>Industry</span><strong>{activeLead.industry || "—"}</strong></div>
                     <div className="lead-copy-row"><span>Location</span><strong>{[activeLead.address, activeLead.city, activeLead.region, activeLead.country].filter(Boolean).join(", ") || "—"}</strong></div>
+                  </section>
+                  <section className="lead-drawer-section">
+                    <h3>Company size & firmographics</h3>
+                    <div className="lead-copy-row"><span>Employees</span><strong>{activeLead.employee_count !== null && activeLead.employee_count !== undefined ? activeLead.employee_count.toLocaleString() : "Not publicly available"}</strong></div>
+                    <div className="lead-copy-row"><span>Employee range</span><strong>{activeLead.employee_range || "Not available"}</strong></div>
+                    <div className="lead-copy-row"><span>Annual revenue</span><strong>{activeLead.annual_revenue || "Not publicly available"}</strong></div>
+                    <div className="lead-copy-row"><span>Founded</span><strong>{activeLead.founded_year || "Not available"}</strong></div>
+                    <div className="lead-copy-row"><span>Company type</span><strong>{activeLead.company_type || "Not available"}</strong></div>
+                    <div className="lead-copy-row"><span>Headquarters</span><strong>{activeLead.headquarters || "Not available"}</strong></div>
+                    {activeLead.firmographic_source && <small>{activeLead.firmographic_source} · confidence {Math.round((activeLead.firmographic_confidence || 0) * 100)}%</small>}
                   </section>
                   <section className="lead-drawer-section">
                     <h3>Email addresses <Badge>{activeLead.emails?.length || 0}</Badge></h3>
@@ -3443,13 +3471,14 @@ function FragmentLead({
           </div>
         </td>
         <td><div className="location-cell"><MapPin size={14} /><span>{[lead.city, lead.region, lead.country].filter(Boolean).join(", ") || lead.address || "—"}</span></div></td>
+        <td><div className="company-size-cell"><strong>{lead.employee_range || "Unknown"}</strong><small>{lead.employee_count !== null && lead.employee_count !== undefined ? lead.employee_count.toLocaleString() + " employees" : "Employee count unavailable"}</small></div></td>
         <td><button className="people-count-button" onClick={onToggle} aria-expanded={expanded}><Users size={15} /><strong>{people.length}</strong><span className="people-preview"><b>{people[0]?.name || (people.length ? "Name unavailable" : "No contact yet")}</b><small>{people[0]?.title || (people.length ? "Title not available" : "Decision-maker needed")}</small></span><ChevronDown size={13} /></button></td>
         <td><div className="contact-cell">{lead.emails?.[0] ? <><span><Mail size={12} />{lead.emails[0]}</span><Badge tone={isPersonalEmail(lead.emails[0]) ? "amber" : "neutral"}>{isPersonalEmail(lead.emails[0]) ? "PERSONAL · VERIFY" : "DOMAIN · UNVERIFIED"}</Badge></> : <span className="missing">No email</span>}{lead.phones?.[0] ? <span><Phone size={12} />{lead.phones[0]}</span> : <span className="missing">No phone</span>}</div></td>
         <td><div className="score-cell"><div className="score-track"><span style={{ width: `${Math.max(0, Math.min(100, lead.score))}%` }} /></div><strong>{lead.score}</strong></div></td>
         <td><Badge tone={statusTone(lead.status)}>{lead.status.replaceAll("_", " ")}</Badge></td>
       </tr>
       {expanded && (
-        <tr className="decision-maker-dropdown-row"><td colSpan={selectable ? 7 : 6}>
+        <tr className="decision-maker-dropdown-row"><td colSpan={selectable ? 8 : 7}>
           <div className="decision-maker-dropdown">
             <div className="decision-maker-dropdown-heading"><strong>Decision-makers at {lead.company_name}</strong><span>{people.length} contacts</span></div>
             {people.length ? people.map((person, index) => (
