@@ -509,3 +509,186 @@ class ApifyProvider:
             if isinstance(value, dict)
         }
         return safe_schema
+
+
+    def start_actor(
+        self,
+        actor_id: str,
+        input_config: dict,
+        timeout_seconds: int,
+        memory_mb: int,
+        max_items: int,
+        max_total_charge_usd: float,
+    ) -> dict:
+        """Start one explicitly approved Actor with all RINGO resource ceilings applied."""
+        normalized_id = str(actor_id or "").strip()
+        if not re.fullmatch(r"[A-Za-z0-9_-]{5,80}(?:~[A-Za-z0-9_-]{1,100})?", normalized_id):
+            raise ApifyProviderError(None, "Invalid Apify Actor ID format.")
+        if not isinstance(input_config, dict):
+            raise ApifyProviderError(None, "Actor input must be a JSON object.")
+        if not (60 <= int(timeout_seconds) <= 3600):
+            raise ApifyProviderError(None, "Actor runtime limit is outside the allowed range.")
+        if not (128 <= int(memory_mb) <= 32768) or (int(memory_mb) & (int(memory_mb) - 1)):
+            raise ApifyProviderError(None, "Actor memory must be a supported power of two.")
+        if not (1 <= int(max_items) <= 10000):
+            raise ApifyProviderError(None, "Actor dataset item billing limit is outside the allowed range.")
+        try:
+            charge_cap = float(max_total_charge_usd)
+        except (TypeError, ValueError, OverflowError):
+            raise ApifyProviderError(None, "Actor total-cost ceiling is invalid.")
+        if not math.isfinite(charge_cap) or charge_cap <= 0 or charge_cap > 250:
+            raise ApifyProviderError(None, "Actor total-cost ceiling must be between $0.01 and $250.")
+
+        token = (settings.apify_api_token or "").strip()
+        if not token:
+            raise ApifyProviderError(None, "Apify API token is not configured.")
+        endpoint = f"https://api.apify.com/v2/actors/{quote(normalized_id, safe='~')}/runs"
+        params = {
+            "timeout": int(timeout_seconds),
+            "memory": int(memory_mb),
+            "maxItems": int(max_items),
+            "maxTotalChargeUsd": f"{charge_cap:.6f}",
+            "restartOnError": "false",
+            "waitForFinish": 0,
+        }
+        try:
+            with httpx.Client(
+                timeout=settings.apify_timeout_seconds,
+                headers={
+                    "Authorization": f"Bearer {token}",
+                    "Accept": "application/json",
+                    "Content-Type": "application/json",
+                },
+                follow_redirects=False,
+            ) as client:
+                response = client.post(endpoint, params=params, json=input_config)
+                if response.status_code >= 400:
+                    status = response.status_code
+                    messages = {
+                        400: "Apify rejected the Actor input or execution options.",
+                        401: "Apify rejected the configured API token.",
+                        403: "Apify denied permission to run this Actor.",
+                        404: "Apify could not find this Actor.",
+                        422: "Apify could not validate the Actor run request.",
+                        429: "Apify rate limit reached before the Actor could be started.",
+                    }
+                    raise ApifyProviderError(
+                        status,
+                        messages.get(status, f"Apify Actor start failed (HTTP {status})."),
+                    )
+                payload = response.json()
+        except ApifyProviderError:
+            raise
+        except httpx.TimeoutException:
+            # The request may have reached Apify. The caller must keep the durable
+            # STARTING state for manual reconciliation and must never auto-retry it.
+            raise ApifyProviderError(None, "Apify Actor start timed out; execution outcome is uncertain.")
+        except httpx.RequestError:
+            raise ApifyProviderError(None, "Apify Actor start connection failed; execution outcome is uncertain.")
+        except ValueError:
+            raise ApifyProviderError(None, "Apify returned an invalid Actor start response.")
+
+        data = payload.get("data") if isinstance(payload, dict) else None
+        if not isinstance(data, dict):
+            raise ApifyProviderError(None, "Apify returned an unexpected Actor start response.")
+        run_id = str(data.get("id") or "").strip()
+        returned_actor_id = str(data.get("actId") or "").strip()
+        status = str(data.get("status") or "").upper()
+        if not re.fullmatch(r"[A-Za-z0-9_-]{5,120}", run_id):
+            raise ApifyProviderError(None, "Apify did not return a valid run ID; execution outcome is uncertain.")
+        if not returned_actor_id or status not in {
+            "READY", "RUNNING", "SUCCEEDED", "FAILED", "TIMING-OUT",
+            "TIMED-OUT", "ABORTING", "ABORTED",
+        }:
+            raise ApifyProviderError(None, "Apify returned incomplete run details; execution outcome is uncertain.")
+        return {
+            "run_id": run_id,
+            "actor_id": returned_actor_id,
+            "status": status,
+            "dataset_id": str(data.get("defaultDatasetId") or "")[:100] or None,
+            "started_at": str(data.get("startedAt") or "")[:40] or None,
+        }
+
+    def abort_actor_run(self, run_id: str) -> dict:
+        """Abort a tracked Actor run. This method never targets untracked runs."""
+        normalized_id = str(run_id or "").strip()
+        if not re.fullmatch(r"[A-Za-z0-9_-]{5,120}", normalized_id):
+            raise ApifyProviderError(None, "Invalid Apify run ID format.")
+        token = (settings.apify_api_token or "").strip()
+        if not token:
+            raise ApifyProviderError(None, "Apify API token is not configured.")
+        endpoint = f"https://api.apify.com/v2/actor-runs/{quote(normalized_id, safe='')}/abort"
+        try:
+            with httpx.Client(
+                timeout=settings.apify_timeout_seconds,
+                headers={"Authorization": f"Bearer {token}", "Accept": "application/json"},
+                follow_redirects=False,
+            ) as client:
+                response = client.post(endpoint, params={"gracefully": "false"})
+                if response.status_code >= 400:
+                    status = response.status_code
+                    message = {
+                        401: "Apify rejected the configured API token.",
+                        403: "Apify denied permission to abort this run.",
+                        404: "Apify could not find this run.",
+                        429: "Apify rate limit reached while aborting the run.",
+                    }.get(status, f"Apify run abort failed (HTTP {status}).")
+                    raise ApifyProviderError(status, message)
+                payload = response.json()
+        except ApifyProviderError:
+            raise
+        except httpx.TimeoutException:
+            raise ApifyProviderError(None, "Apify run abort timed out.")
+        except httpx.RequestError:
+            raise ApifyProviderError(None, "Could not connect to Apify run abort.")
+        except ValueError:
+            raise ApifyProviderError(None, "Apify returned an invalid abort response.")
+        data = payload.get("data") if isinstance(payload, dict) else None
+        if not isinstance(data, dict) or str(data.get("id") or "") != normalized_id:
+            raise ApifyProviderError(None, "Apify returned an unexpected abort response.")
+        status = str(data.get("status") or "").upper()
+        if status not in {
+            "READY", "RUNNING", "SUCCEEDED", "FAILED", "TIMING-OUT",
+            "TIMED-OUT", "ABORTING", "ABORTED",
+        }:
+            raise ApifyProviderError(None, "Apify returned an unsupported abort status.")
+        return {"run_id": normalized_id, "status": status}
+
+    def dataset_items(self, dataset_id: str, limit: int = 1000) -> list[dict]:
+        """Read a bounded page from a dataset belonging to a tracked Actor run."""
+        normalized_id = str(dataset_id or "").strip()
+        if not re.fullmatch(r"[A-Za-z0-9_-]{5,100}", normalized_id):
+            raise ApifyProviderError(None, "Invalid Apify dataset ID format.")
+        bounded = max(1, min(int(limit), 1000))
+        token = (settings.apify_api_token or "").strip()
+        if not token:
+            raise ApifyProviderError(None, "Apify API token is not configured.")
+        endpoint = f"https://api.apify.com/v2/datasets/{quote(normalized_id, safe='')}/items"
+        try:
+            with httpx.Client(
+                timeout=settings.apify_timeout_seconds,
+                headers={"Authorization": f"Bearer {token}", "Accept": "application/json"},
+                follow_redirects=False,
+            ) as client:
+                response = client.get(endpoint, params={"format": "json", "limit": bounded, "clean": "true"})
+                if response.status_code >= 400:
+                    status = response.status_code
+                    message = {
+                        401: "Apify rejected the configured API token.",
+                        403: "Apify denied access to this dataset.",
+                        404: "Apify could not find the run dataset.",
+                        429: "Apify rate limit reached while reading the dataset.",
+                    }.get(status, f"Apify dataset read failed (HTTP {status}).")
+                    raise ApifyProviderError(status, message)
+                payload = response.json()
+        except ApifyProviderError:
+            raise
+        except httpx.TimeoutException:
+            raise ApifyProviderError(None, "Apify dataset lookup timed out.")
+        except httpx.RequestError:
+            raise ApifyProviderError(None, "Could not connect to the Apify dataset.")
+        except ValueError:
+            raise ApifyProviderError(None, "Apify returned an invalid dataset response.")
+        if not isinstance(payload, list):
+            raise ApifyProviderError(None, "Apify returned an unexpected dataset response.")
+        return [item for item in payload[:bounded] if isinstance(item, dict)]
