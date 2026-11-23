@@ -2145,6 +2145,9 @@ function DashboardWorkspace() {
                             (!actorExecutionStatus.campaign_execution_enabled && (
                               !actorExecutionStatus.deployment_master_switch ||
                               !actorExecutionStatus.apify_token_configured ||
+                              !actorExecutionStatus.worker_online ||
+                              !actorExecutionStatus.worker_execution_enabled ||
+                              !actorExecutionStatus.worker_token_configured ||
                               actorPolicy.max_cost_usd <= 0 ||
                               actorPolicy.campaign_budget_usd < actorPolicy.max_cost_usd ||
                               actorPolicy.allowed_actor_ids.length === 0
