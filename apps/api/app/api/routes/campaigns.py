@@ -1220,6 +1220,7 @@ def enrich_campaign_decision_makers(
                 campaign.location,
                 decision_maker_titles=titles,
                 decision_maker_departments=departments,
+                target_industries=targeting.get("industries") or None,
             )
 
             lead.score = score
