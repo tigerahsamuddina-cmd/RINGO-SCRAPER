@@ -37,7 +37,7 @@ def mark_apify_run_started(
     request_id: int,
     apify_run_id: str,
 ) -> CampaignApifyRunRequest:
-    """Internal transition reserved for the future execution worker; no HTTP route calls it today."""
+    """Link the provider run to a durable approval claim without losing charge traceability."""
     if not apify_run_id or len(apify_run_id) > 120:
         raise ApifyAccountingError("Invalid Apify run ID.")
 
@@ -82,14 +82,15 @@ def mark_apify_run_started(
         ))
         if actor is None or str(actor.pricing_model or "UNKNOWN").upper() != request.pricing_model:
             raise ApifyAccountingError("The Actor is no longer shortlisted or its pricing changed.")
-    if policy.max_cost_usd <= 0 or policy.campaign_budget_usd <= 0:
-        raise ApifyAccountingError(
-            "A positive total run-cost cap and campaign budget are required for every Actor, including FREE Actors."
-        )
-    if policy.spent_to_date_usd + policy.reserved_spend_usd > policy.campaign_budget_usd:
-        raise ApifyAccountingError("Campaign budget is already exhausted or over-reserved.")
-    if request.requested_cost_cap_usd <= 0 or request.requested_cost_cap_usd > policy.max_cost_usd:
-        raise ApifyAccountingError("The approved total run-cost cap is no longer permitted by campaign policy.")
+    if request.status != "STARTING":
+        if policy.max_cost_usd <= 0 or policy.campaign_budget_usd <= 0:
+            raise ApifyAccountingError(
+                "A positive total run-cost cap and campaign budget are required for every Actor, including FREE Actors."
+            )
+        if policy.spent_to_date_usd + policy.reserved_spend_usd > policy.campaign_budget_usd:
+            raise ApifyAccountingError("Campaign budget is already exhausted or over-reserved.")
+        if request.requested_cost_cap_usd <= 0 or request.requested_cost_cap_usd > policy.max_cost_usd:
+            raise ApifyAccountingError("The approved total run-cost cap is no longer permitted by campaign policy.")
 
     if int(policy.reserved_run_count or 0) < 1:
         raise ApifyAccountingError("This approval no longer holds a concurrency reservation.")
