@@ -470,21 +470,23 @@ def _start_claimed_request(session_factory, request_id: int, provider: ApifyProv
         logger.warning("Apify start for request %s requires review: %s", request_id, str(exc))
         return False
 
-    if started["actor_id"] != actor_id:
-        try:
-            provider.abort_actor_run(started["run_id"])
-        except ApifyProviderError:
-            logger.exception("Could not abort mismatched Actor run for request %s", request_id)
-        logger.error("Apify returned a mismatched Actor ID for request %s; manual review required", request_id)
-        return False
-
     with session_factory() as db:
         try:
+            # Link the returned run ID before any further checks. If the provider
+            # response is anomalous, the worker can still abort and account for it.
             mark_apify_run_started(db, request_id, started["run_id"])
         except ApifyAccountingError:
             logger.exception("Could not link Apify run to approved request %s", request_id)
             # Do not reissue the start request. The STARTING record is a recovery marker.
             return False
+
+    if started["actor_id"] != actor_id:
+        try:
+            provider.abort_actor_run(started["run_id"])
+        except ApifyProviderError:
+            logger.exception("Could not abort mismatched Actor run for request %s", request_id)
+        logger.error("Apify returned a mismatched Actor ID for request %s; it was linked for safe monitoring", request_id)
+        return False
     return True
 
 
@@ -518,16 +520,17 @@ def _monitor_running_requests(session_factory, provider: ApifyProvider) -> dict:
         except ApifyProviderError as exc:
             logger.warning("Could not refresh tracked Apify run %s: %s", run_id, str(exc))
             continue
-        if run_info["actor_id"] != actor_id:
-            logger.error("Tracked Apify run %s has an unexpected Actor ID; refusing to settle", run_id)
-            continue
+        actor_mismatch = run_info["actor_id"] != actor_id
+        if actor_mismatch:
+            logger.error("Tracked Apify run %s has an unexpected Actor ID; aborting and recording any confirmed charge", run_id)
 
         started_at = _parse_datetime(run_info.get("started_at"))
         elapsed = (datetime.now(timezone.utc) - started_at).total_seconds() if started_at else 0
         should_abort = (
             run_info["status"] in {"READY", "RUNNING"}
             and (
-                not settings.apify_execution_master_switch
+                actor_mismatch
+                or not settings.apify_execution_master_switch
                 or not policy.execution_enabled
                 or elapsed > int(policy.max_runtime_seconds or 0)
             )
@@ -550,7 +553,7 @@ def _monitor_running_requests(session_factory, provider: ApifyProvider) -> dict:
         ):
             continue
 
-        final_status = "SUCCEEDED" if run_info["status"] == "SUCCEEDED" else "FAILED"
+        final_status = "SUCCEEDED" if run_info["status"] == "SUCCEEDED" and not actor_mismatch else "FAILED"
         with session_factory() as db:
             request_record = db.get(CampaignApifyRunRequest, request_id)
             if request_record is None or request_record.status != "RUNNING":
@@ -570,7 +573,7 @@ def _monitor_running_requests(session_factory, provider: ApifyProvider) -> dict:
                 continue
             outcomes["settled"] += 1
 
-        if final_status == "SUCCEEDED" and run_info.get("dataset_id"):
+        if final_status == "SUCCEEDED" and not actor_mismatch and run_info.get("dataset_id"):
             with session_factory() as db:
                 request_record = db.get(CampaignApifyRunRequest, request_id)
                 actor = db.scalar(select(CampaignApifyActor).where(
