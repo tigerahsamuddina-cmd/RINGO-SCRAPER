@@ -3136,7 +3136,7 @@ export default function DashboardPage() {
 function CompanyLogo({ name, website }: { name: string; website: string | null }) {
   const [failed, setFailed] = useState(false);
   const domain = website
-    ? (website.replace(/^https?:\\/\\//i, "").replace(/^www\\./i, "").split(/[/?#]/)[0] || "")
+    ? (website.replace(/^https?:\/\//i, "").replace(/^www\./i, "").split(/[/?#]/)[0] || "")
     : "";
   const logoUrl = domain
     ? `https://www.google.com/s2/favicons?domain=${encodeURIComponent(domain)}&sz=128`
