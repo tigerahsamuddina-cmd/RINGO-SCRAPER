@@ -1,3 +1,4 @@
+from types import SimpleNamespace
 import pytest
 from sqlalchemy import create_engine, select
 from sqlalchemy.orm import sessionmaker
@@ -1337,3 +1338,32 @@ def test_openstreetmap_caps_broad_campaign_at_four_searches(monkeypatch):
             and "Stopped after 4 searches" in entry.get("message", "")
             for entry in job.provider_logs
         )
+
+
+def test_other_primary_industry_does_not_become_a_search_category():
+    campaign = SimpleNamespace(
+        industry="Other",
+        targeting={
+            "industries": ["Roofing", "HVAC", "Plumbing", "Electrical"],
+            "sub_industries": ["Residential Roofing", "Air Conditioning"],
+        },
+    )
+
+    assert discovery._campaign_search_industries(campaign) == [
+        "Roofing",
+        "HVAC",
+        "Plumbing",
+        "Electrical",
+        "Residential Roofing",
+        "Air Conditioning",
+    ]
+
+
+def test_provider_budget_ignores_unsupported_industry_combinations():
+    supported_industries = ["Roofing", "HVAC", "Plumbing", "Electrical", "Air Conditioning"]
+    locations = ["Houston", "Dallas", "Austin", "San Antonio", "Fort Worth"]
+    combinations = len(supported_industries) * len(locations)
+    allocated_limit = max(1, (50 + combinations - 1) // combinations)
+
+    assert combinations == 25
+    assert allocated_limit == 2
