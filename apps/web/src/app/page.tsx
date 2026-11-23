@@ -2342,22 +2342,55 @@ function DashboardWorkspace() {
                     <div className="lead-copy-row"><span>Company type</span><strong>{activeLead.company_type || "Not available"}</strong></div>
                     <div className="lead-copy-row"><span>Published address</span><strong>{activeLead.headquarters || "Not available"}</strong></div>
                     {activeLead.firmographic_source && <small>{activeLead.firmographic_source}</small>}
-                    {Object.entries(activeLead.public_data || {}).length > 0 && (
+                    {Object.entries(activeLead.public_data?.["website_firmographics"] || {}).length > 0 && (
                       <div className="lead-public-records">
-                        <strong>Free public records</strong>
-                        {Object.entries(activeLead.public_data || {}).map(([provider, facts]) => {
-                          const url = typeof facts.url === "string" ? facts.url : null;
-                          const details = Object.entries(facts)
-                            .filter(([key, value]) => key !== "url" && value !== null && value !== "")
-                            .map(([key, value]) => `${key.replaceAll("_", " ")}: ${String(value)}`)
-                            .join(" · ");
+                        <strong>Website metric evidence</strong>
+                        {Object.entries(activeLead.public_data?.["website_firmographics"] || {}).map(([metric, raw]) => {
+                          const evidence = raw && typeof raw === "object"
+                            ? raw as Record<string, unknown>
+                            : {};
+                          const details = [
+                            typeof evidence.claim === "string" ? evidence.claim : null,
+                            typeof evidence.source_type === "string" ? evidence.source_type : null,
+                            typeof evidence.heading === "string" ? evidence.heading : null,
+                          ].filter(Boolean).join(" · ");
+                          const sourceUrl = typeof evidence.source_url === "string" ? evidence.source_url : null;
                           return (
-                            <div className="lead-copy-row" key={provider}>
-                              <span>{provider}<small>{details || "Public record matched"}</small></span>
-                              {url && <a href={url} target="_blank" rel="noreferrer">View source</a>}
+                            <div className="lead-copy-row" key={metric}>
+                              <span>{metric.replaceAll("_", " ")}<small>{details || "Published website claim"}</small></span>
+                              {sourceUrl && <a href={sourceUrl} target="_blank" rel="noreferrer">View page</a>}
                             </div>
                           );
                         })}
+                      </div>
+                    )}
+                    {Object.entries(activeLead.public_data || {}).filter(([provider]) => (
+                      provider !== "website_firmographics" && provider !== "hunter_email_results"
+                    )).length > 0 && (
+                      <div className="lead-public-records">
+                        <strong>Free public records</strong>
+                        {Object.entries(activeLead.public_data || {})
+                          .filter(([provider]) => (
+                            provider !== "website_firmographics" && provider !== "hunter_email_results"
+                          ))
+                          .map(([provider, facts]) => {
+                            const url = typeof facts.url === "string" ? facts.url : null;
+                            const details = Object.entries(facts)
+                              .filter(([key, value]) => key !== "url" && value !== null && value !== "")
+                              .map(([key, value]) => {
+                                const rendered = typeof value === "object"
+                                  ? JSON.stringify(value)
+                                  : String(value);
+                                return `${key.replaceAll("_", " ")}: ${rendered}`;
+                              })
+                              .join(" · ");
+                            return (
+                              <div className="lead-copy-row" key={provider}>
+                                <span>{provider}<small>{details || "Public record matched"}</small></span>
+                                {url && <a href={url} target="_blank" rel="noreferrer">View source</a>}
+                              </div>
+                            );
+                          })}
                       </div>
                     )}
                   </section>
