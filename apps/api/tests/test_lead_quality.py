@@ -227,7 +227,7 @@ def test_campaign_target_industries_override_generic_other_primary_label():
     assert assess_industry_match(
         contractor,
         "Other",
-        ["Roofing", "HVAC", "Plumbing"],
+        ["Roofing", "HVAC", "Plumbing", "Home Services"],
     )
     assert not assess_industry_match(
         supplier,
