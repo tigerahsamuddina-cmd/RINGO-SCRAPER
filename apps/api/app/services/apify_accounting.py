@@ -61,20 +61,27 @@ def mark_apify_run_started(
         .where(CampaignApifyExecutionPolicy.campaign_id == request.campaign_id)
         .with_for_update()
     )
-    if policy is None or not policy.execution_enabled:
-        raise ApifyAccountingError("Apify execution is globally disabled for this campaign.")
-    if request.actor_id not in (policy.allowed_actor_ids or []):
-        raise ApifyAccountingError("The Actor is no longer allowlisted.")
-    if request.pricing_model not in (policy.allowed_pricing_models or []):
-        raise ApifyAccountingError("The Actor pricing model is no longer allowed.")
-    if policy.free_only and request.pricing_model != "FREE":
-        raise ApifyAccountingError("Free-only mode blocks this paid Actor.")
-    actor = db.scalar(select(CampaignApifyActor).where(
-        CampaignApifyActor.campaign_id == request.campaign_id,
-        CampaignApifyActor.actor_id == request.actor_id,
-    ))
-    if actor is None or str(actor.pricing_model or "UNKNOWN").upper() != request.pricing_model:
-        raise ApifyAccountingError("The Actor is no longer shortlisted or its pricing changed.")
+    if policy is None:
+        raise ApifyAccountingError("Campaign execution policy not found.")
+    # STARTING means Apify may already have accepted the HTTP request. Always
+    # persist the returned run ID even if an owner disables execution or edits
+    # the allowlist while that network request is in flight. The monitor will
+    # immediately abort a run whose campaign/global switch is now disabled.
+    if request.status != "STARTING":
+        if not policy.execution_enabled:
+            raise ApifyAccountingError("Apify execution is globally disabled for this campaign.")
+        if request.actor_id not in (policy.allowed_actor_ids or []):
+            raise ApifyAccountingError("The Actor is no longer allowlisted.")
+        if request.pricing_model not in (policy.allowed_pricing_models or []):
+            raise ApifyAccountingError("The Actor pricing model is no longer allowed.")
+        if policy.free_only and request.pricing_model != "FREE":
+            raise ApifyAccountingError("Free-only mode blocks this paid Actor.")
+        actor = db.scalar(select(CampaignApifyActor).where(
+            CampaignApifyActor.campaign_id == request.campaign_id,
+            CampaignApifyActor.actor_id == request.actor_id,
+        ))
+        if actor is None or str(actor.pricing_model or "UNKNOWN").upper() != request.pricing_model:
+            raise ApifyAccountingError("The Actor is no longer shortlisted or its pricing changed.")
     if policy.max_cost_usd <= 0 or policy.campaign_budget_usd <= 0:
         raise ApifyAccountingError(
             "A positive total run-cost cap and campaign budget are required for every Actor, including FREE Actors."
