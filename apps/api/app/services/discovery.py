@@ -464,6 +464,7 @@ def _persist_new_discovery_leads(
         candidate["industry_match"] = assess_industry_match(
             candidate,
             campaign.industry,
+            (campaign.targeting or {}).get("industries") or None,
         )
 
         if key in saved_keys:
@@ -1025,6 +1026,7 @@ def run_discovery_job(
             candidate["industry_match"] = assess_industry_match(
                 candidate,
                 campaign.industry,
+                targeting.get("industries") or None,
             )
 
         # Save discovered leads.
@@ -1047,6 +1049,7 @@ def run_discovery_job(
                         targeting.get("decision_maker_departments")
                     ) or None
                 ),
+                target_industries=targeting.get("industries") or None,
             )
 
             existing = _find_existing_lead(
@@ -1125,6 +1128,7 @@ def run_discovery_job(
                             targeting.get("decision_maker_departments")
                         ) or None
                     ),
+                    target_industries=targeting.get("industries") or None,
                 )
 
                 existing.updated_at = datetime.now(timezone.utc)
