@@ -134,6 +134,14 @@ def set_apify_execution_status(
             )
         if not settings.apify_api_token:
             raise HTTPException(409, "The Apify API token is not configured.")
+        heartbeat = db.get(ApifyWorkerHeartbeat, 1)
+        last_seen = heartbeat.last_seen_at if heartbeat else None
+        if last_seen is not None and last_seen.tzinfo is None:
+            last_seen = last_seen.replace(tzinfo=timezone.utc)
+        if last_seen is None or datetime.now(timezone.utc) - last_seen > timedelta(seconds=45):
+            raise HTTPException(409, "The dedicated Apify worker has no recent heartbeat. Deploy and start the worker before enabling this campaign.")
+        if not heartbeat.execution_enabled or not heartbeat.api_token_configured:
+            raise HTTPException(409, "The dedicated Apify worker is online but its own execution switch or API token is not enabled.")
         if not policy.allowed_actor_ids:
             raise HTTPException(409, "Approve at least one shortlisted Actor in the campaign allowlist.")
         if policy.max_cost_usd <= 0 or policy.campaign_budget_usd <= 0:
