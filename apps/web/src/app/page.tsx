@@ -430,6 +430,8 @@ function DashboardWorkspace() {
   const [selectedLeadIds, setSelectedLeadIds] = useState<number[]>([]);
   const [deletingLeads, setDeletingLeads] = useState(false);
   const [deleteMessage, setDeleteMessage] = useState("");
+  const [validatingLeads, setValidatingLeads] = useState(false);
+  const [validationMessage, setValidationMessage] = useState("");
   const [search, setSearch] = useState("");
   const [statusFilter, setStatusFilter] = useState("active");
   const [selectedLead, setSelectedLead] = useState<number | null>(null);
@@ -1387,6 +1389,36 @@ function DashboardWorkspace() {
     }
   }
 
+  async function validateLeadData() {
+    if (activeId === null || user.role !== "owner") return;
+    setValidatingLeads(true);
+    setValidationMessage("");
+    setError("");
+    try {
+      const result = await api<{
+        companies_checked: number;
+        records_rescored: number;
+        invalid_emails_removed: number;
+        duplicate_emails_removed: number;
+        invalid_phones_removed: number;
+        duplicate_phones_removed: number;
+        personal_emails_flagged: number;
+        industry_mismatches_found: number;
+        qualified_after_review: number;
+      }>(`/campaigns/${activeId}/validate`, { method: "POST" });
+
+      await Promise.all([refreshCampaign(activeId), refreshOverview()]);
+      setSelectedLeadIds([]);
+      setValidationMessage(
+        `Reviewed ${result.companies_checked} companies. Removed ${result.invalid_emails_removed} invalid email(s), flagged ${result.personal_emails_flagged} personal mailbox(es), and found ${result.industry_mismatches_found} industry mismatch(es). ${result.qualified_after_review} remain qualified.`
+      );
+    } catch (err) {
+      setError(err instanceof Error ? err.message : "Could not validate prospect data.");
+    } finally {
+      setValidatingLeads(false);
+    }
+  }
+
   async function exportLeads() {
     if (!activeId) return;
     setExporting(true);
@@ -1784,7 +1816,7 @@ function DashboardWorkspace() {
                       {summary.recent_jobs.slice(0, 4).map((job) => (
                         <div className="compact-job" key={job.id}>
                           <div className={`job-icon ${job.status}`}><Activity size={16} /></div>
-                          <div className="job-copy"><strong>Discovery run #{job.id}</strong><span>{job.discovered_count} companies Â· {formatDate(job.created_at)}</span></div>
+                          <div className="job-copy"><strong>Discovery run #{job.id}</strong><span>{job.discovered_count} companies · {formatDate(job.created_at)}</span></div>
                           <Badge tone={statusTone(job.status)}>{job.status}</Badge>
                         </div>
                       ))}
@@ -1807,7 +1839,7 @@ function DashboardWorkspace() {
                       {campaigns.slice(0, 5).map((campaign) => (
                         <button className={`campaign-row ${activeId === campaign.id ? "selected" : ""}`} key={campaign.id} onClick={() => { setActiveId(campaign.id); setActiveView("leads"); }}>
                           <div className="campaign-initial">{initials(campaign.name)}</div>
-                          <div className="campaign-row-copy"><strong>{campaign.name}</strong><span>{campaign.industry} <i>Â·</i> {campaign.location}</span></div>
+                          <div className="campaign-row-copy"><strong>{campaign.name}</strong><span>{campaign.industry} <i>·</i> {campaign.location}</span></div>
                           <Badge tone={campaign.status === "active" ? "green" : "neutral"}>{campaign.status}</Badge>
                           <ChevronRight size={16} className="row-chevron" />
                         </button>
@@ -1853,7 +1885,7 @@ function DashboardWorkspace() {
                         <h3>{campaign.name}</h3>
                         <p>{campaign.description || "Company discovery and prospect intelligence campaign."}</p>
                         <div className="campaign-card-meta"><span><BriefcaseBusiness size={14} /> {campaign.industry}</span><span><MapPin size={14} /> {campaign.location}</span></div>
-                        <div className="campaign-card-bottom"><span>{campaign.id === activeId ? leads.length : "â€”"} prospects in selected view</span><button onClick={() => { setActiveId(campaign.id); setActiveView("leads"); }}>Open campaign <ArrowRight size={14} /></button></div>
+                        <div className="campaign-card-bottom"><span>{campaign.id === activeId ? leads.length : "—"} prospects in selected view</span><button onClick={() => { setActiveId(campaign.id); setActiveView("leads"); }}>Open campaign <ArrowRight size={14} /></button></div>
                       </article>
                     );
                   })}
@@ -1865,8 +1897,9 @@ function DashboardWorkspace() {
           {activeView === "leads" && (
             <section className="surface-panel leads-surface">
               <div className="leads-titlebar">
-                <div><div className="section-kicker">COMPANY & CONTACT INTELLIGENCE</div><h2>{activeCampaign?.name || "Prospect directory"}</h2><p>{activeCampaign ? `${activeCampaign.industry} Â· ${activeCampaign.location}` : "Select a campaign to see prospects."}</p></div>
+                <div><div className="section-kicker">COMPANY & CONTACT INTELLIGENCE</div><h2>{activeCampaign?.name || "Prospect directory"}</h2><p>{activeCampaign ? `${activeCampaign.industry} · ${activeCampaign.location}` : "Select a campaign to see prospects."}</p></div>
                 <div className="leads-title-actions">
+                  {user.role === "owner" && <button className="button button-secondary" disabled={!activeId || leads.length === 0 || validatingLeads || !!activeJob} onClick={() => void validateLeadData()}>{validatingLeads ? <LoaderCircle size={16} className="spin" /> : <ShieldCheck size={16} />}{validatingLeads ? "Reviewing" : "Validate data"}</button>}
                   <button className="button button-secondary" disabled={!activeId || leads.length === 0 || exporting} onClick={() => void exportLeads()}>{exporting ? <LoaderCircle size={16} className="spin" /> : <ArrowDownToLine size={16} />} {exporting ? "Exporting" : "Export CSV"}</button>
                   <button className="button button-primary" disabled={!activeId || running || !!activeJob || health !== "online"} onClick={() => void runDiscovery()}>{running || activeJob ? <LoaderCircle size={16} className="spin" /> : <Zap size={16} />}{activeJob ? "Running" : "Discover leads"}</button>
                 </div>
@@ -1879,6 +1912,7 @@ function DashboardWorkspace() {
                 <div><span>WITH EMAIL</span><strong>{leads.filter((lead) => lead.emails?.length > 0).length}</strong></div>
               </div>
 
+              {validationMessage && <div className="inline-progress decision-maker-result" role="status"><CheckCircle2 size={15} />{validationMessage}</div>}
               <div className="table-toolbar">
                 <div className="search-box"><Search size={16} /><input placeholder="Search companies, people or job titles..." value={search} onChange={(event) => setSearch(event.target.value)} /></div>
                 <div className="toolbar-controls">
@@ -1922,7 +1956,7 @@ function DashboardWorkspace() {
                   </tbody>
                 </table>
               </div>
-              <div className="table-footer"><span>Prospect information is sourced from configured providers and public company pages.</span><span><ShieldCheck size={14} /> RINGO WORKSPACE</span></div>
+              <div className="table-footer"><span>Public contact details are syntax-checked; email deliverability is not confirmed. Personal mailbox domains are flagged for review.</span><span><ShieldCheck size={14} /> RINGO WORKSPACE</span></div>
             </section>
           )}
 
@@ -1949,7 +1983,7 @@ function DashboardWorkspace() {
                         <div><span>Discovered</span><strong>{job.discovered_count}</strong></div>
                         <div><span>New</span><strong>{job.inserted_count}</strong></div>
                         <div><span>Updated</span><strong>{job.updated_count}</strong></div>
-                        <div><span>Requested</span><strong>{job.requested_limit ?? "â€”"}</strong></div>
+                        <div><span>Requested</span><strong>{job.requested_limit ?? "—"}</strong></div>
                       </div>
                       {job.providers_used?.length > 0 && <div className="history-providers"><span>COMPANY SOURCES</span>{job.providers_used.map((provider) => <Badge key={provider}>{provider}</Badge>)}</div>}
                       {job.provider_logs?.length > 0 && (
@@ -2697,7 +2731,7 @@ function DashboardWorkspace() {
 
           {activeView === "access" && user.role === "owner" && <AccessManagement />}
 
-          <footer className="page-footer"><span><strong>RINGO</strong> SCRAPER <i>v0.1.0</i></span><span>Independent workspace <b>Â·</b> RINGO CRM remains untouched</span></footer>
+          <footer className="page-footer"><span><strong>RINGO</strong> SCRAPER <i>v0.1.0</i></span><span>Independent workspace <b>·</b> RINGO CRM remains untouched</span></footer>
         </div>
       </section>
 
@@ -3129,9 +3163,9 @@ function FragmentLead({
             </div>
           </div>
         </td>
-        <td><div className="location-cell"><MapPin size={14} /><span>{[lead.city, lead.region, lead.country].filter(Boolean).join(", ") || lead.address || "â€”"}</span></div></td>
-        <td><button className="people-count-button" onClick={onToggle}><Users size={15} /><strong>{people.length}</strong><span>{people.length === 1 ? "person" : "people"}</span><ChevronDown size={13} /></button></td>
-        <td><div className="contact-cell">{lead.emails?.[0] ? <span><Mail size={12} />{lead.emails[0]}</span> : <span className="missing">No email</span>}{lead.phones?.[0] ? <span><Phone size={12} />{lead.phones[0]}</span> : <span className="missing">No phone</span>}</div></td>
+        <td><div className="location-cell"><MapPin size={14} /><span>{[lead.city, lead.region, lead.country].filter(Boolean).join(", ") || lead.address || "—"}</span></div></td>
+        <td><button className="people-count-button" onClick={onToggle}><Users size={15} /><strong>{people.length}</strong><span className="people-preview"><b>{people[0]?.name || (people.length ? "Name unavailable" : "No contact yet")}</b><small>{people[0]?.title || (people.length ? "Title not available" : "Decision-maker needed")}</small></span><ChevronDown size={13} /></button></td>
+        <td><div className="contact-cell">{lead.emails?.[0] ? <><span><Mail size={12} />{lead.emails[0]}</span><Badge tone={isPersonalEmail(lead.emails[0]) ? "amber" : "neutral"}>{isPersonalEmail(lead.emails[0]) ? "PERSONAL · VERIFY" : "DOMAIN · UNVERIFIED"}</Badge></> : <span className="missing">No email</span>}{lead.phones?.[0] ? <span><Phone size={12} />{lead.phones[0]}</span> : <span className="missing">No phone</span>}</div></td>
         <td><div className="score-cell"><div className="score-track"><span style={{ width: `${Math.max(0, Math.min(100, lead.score))}%` }} /></div><strong>{lead.score}</strong></div></td>
         <td><Badge tone={statusTone(lead.status)}>{lead.status.replaceAll("_", " ")}</Badge></td>
       </tr>
