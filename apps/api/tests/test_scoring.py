@@ -1,6 +1,54 @@
 from app.services.scoring import score_lead
 
 
+def test_general_manager_matches_executive_department_for_home_services():
+    lead = {
+        "company_name": "Local HVAC",
+        "website": "https://local-hvac.example",
+        "phones": ["+17135550100"],
+        "emails": ["info@local-hvac.example"],
+        "decision_makers": [{"name": "Taylor Jones", "title": "General Manager"}],
+        "industry_match": True,
+        "location_match": True,
+        "country": "US",
+    }
+
+    score, status, notes = score_lead(
+        lead,
+        "HVAC",
+        "Houston",
+        decision_maker_departments=["executive"],
+    )
+
+    assert score == 100
+    assert status == "qualified"
+    assert notes == []
+
+
+def test_service_manager_matches_operations_department():
+    lead = {
+        "company_name": "Local Plumbing",
+        "website": "https://local-plumbing.example",
+        "phones": ["+17135550100"],
+        "emails": ["info@local-plumbing.example"],
+        "decision_makers": [{"name": "Taylor Jones", "title": "Service Manager"}],
+        "industry_match": True,
+        "location_match": True,
+        "country": "US",
+    }
+
+    score, status, notes = score_lead(
+        lead,
+        "Plumbing",
+        "Houston",
+        decision_maker_departments=["operations"],
+    )
+
+    assert score == 100
+    assert status == "qualified"
+    assert notes == []
+
+
 def test_score_is_explainable_and_bounded():
     lead = {
         "company_name": "Example HVAC", "website": "https://example.com",
