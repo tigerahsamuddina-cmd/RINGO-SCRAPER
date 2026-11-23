@@ -64,6 +64,30 @@ def run_migrations(engine: Engine) -> None:
                     f"ALTER TABLE website_enrichment_cache ADD COLUMN {column_name} {column_type}"
                 ))
 
+    # Add optional firmographic fields without disturbing existing prospect data.
+    lead_columns = {column["name"] for column in inspect(engine).get_columns("leads")}
+    cache_columns = {column["name"] for column in inspect(engine).get_columns("website_enrichment_cache")}
+    firmographic_columns = {
+        "employee_count": "INTEGER",
+        "employee_range": "VARCHAR(80)",
+        "annual_revenue": "VARCHAR(120)",
+        "founded_year": "INTEGER",
+        "company_type": "VARCHAR(120)",
+        "headquarters": "VARCHAR(500)",
+        "firmographic_source": "VARCHAR(120)",
+        "firmographic_confidence": "FLOAT",
+    }
+    with engine.begin() as connection:
+        for column_name, column_type in firmographic_columns.items():
+            if column_name not in lead_columns:
+                connection.execute(text(
+                    f"ALTER TABLE leads ADD COLUMN {column_name} {column_type}"
+                ))
+            if column_name not in cache_columns:
+                connection.execute(text(
+                    f"ALTER TABLE website_enrichment_cache ADD COLUMN {column_name} {column_type}"
+                ))
+
     from app.models.entities import CampaignApifyExecutionPolicy
 
     CampaignApifyExecutionPolicy.__table__.create(
