@@ -1,4 +1,7 @@
 from app.services.enrichment import filter_business_emails
+from types import SimpleNamespace
+
+from app.services.lead_quality import review_lead_quality
 from app.services.scoring import assess_industry_match, score_lead
 
 
@@ -319,3 +322,37 @@ def test_missing_employee_count_keeps_company_for_manual_review():
     assert score >= 75
     assert status == "needs_review"
     assert "Company employee count not publicly available" in notes
+
+
+
+def test_lead_quality_review_applies_known_employee_size():
+    lead = SimpleNamespace(
+        company_name="Houston HVAC Services",
+        website="https://houston-hvac.test",
+        industry="HVAC",
+        description="Residential HVAC installation and AC repair.",
+        country="US",
+        phones=["+17135550100"],
+        emails=["owner@houstonhvac.com"],
+        decision_makers=[{"name": "Jane Smith", "title": "Owner"}],
+        location_match=True,
+        industry_match=True,
+        source_names=[],
+        employee_count=120,
+        employee_range="101–200",
+        validation_notes=[],
+    )
+    campaign = SimpleNamespace(
+        industry="Other",
+        location="Houston",
+        targeting={
+            "industries": ["HVAC"],
+            "company_sizes": ["1–10"],
+        },
+    )
+
+    result = review_lead_quality(lead, campaign)
+
+    assert result["status"] == "company_only"
+    assert result["score"] <= 44
+    assert "Company size does not match selected employee ranges" in result["validation_notes"]
