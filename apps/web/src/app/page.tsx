@@ -1523,7 +1523,7 @@ function DashboardWorkspace() {
   async function enrichCompanyProfiles() {
     const campaignId = activeId;
     if (!campaignId) return;
-    if (!window.confirm("Refresh public company websites for up to 100 prospects? RINGO will extract only explicitly published company facts such as employee counts, employee ranges, revenue, founding year and headquarters. Missing values will remain unknown.")) return;
+    if (!window.confirm("Refresh public company websites for up to 100 existing prospects? New discovery runs already check up to 50 company websites automatically. Use this optional action to refresh older records. RINGO stores only explicitly published facts; missing values remain unknown.")) return;
 
     setEnrichingFirmographics(true);
     setFirmographicsMessage("");
@@ -2077,7 +2077,7 @@ function DashboardWorkspace() {
                   </button>
                   <button className="button button-secondary" disabled={!activeId || !leads.some((lead) => lead.website) || enrichingFirmographics || !!activeJob} onClick={() => void enrichCompanyProfiles()}>
                     {enrichingFirmographics ? <LoaderCircle size={16} className="spin" /> : <Building2 size={16} />}
-                    {enrichingFirmographics ? "Enriching profiles…" : "Company size & details"}
+                    {enrichingFirmographics ? "Refreshing profiles…" : "Refresh company details"}
                   </button>
                   <button className="button button-secondary" disabled={!activeId || !leads.some((lead) => lead.website) || enrichingHunter || !!activeJob} onClick={() => void findBusinessEmails()}>
                     {enrichingHunter ? <LoaderCircle size={16} className="spin" /> : <Mail size={16} />}
@@ -3314,9 +3314,9 @@ function DashboardWorkspace() {
                   </div>
                 </div>
                 <div className="builder-info builder-info-muted">
-                  Company-size selections are applied when a public employee count or range is found.
-                  Companies without published size data stay in manual review instead of being guessed
-                  or silently excluded.
+                  Each discovery run automatically checks up to 50 company websites for published employee counts,
+                  employee ranges, revenue, founding year, company type and headquarters. Companies without
+                  published size data stay in manual review instead of being guessed or silently excluded.
                 </div>
               </section>
 

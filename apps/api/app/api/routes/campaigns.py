@@ -1298,7 +1298,7 @@ def enrich_campaign_firmographics(
     try:
         batch_size = max(1, min(int(settings.website_enrichment_max_leads), 50))
     except (TypeError, ValueError):
-        batch_size = 12
+        batch_size = 50
 
     report = {
         "attempted": 0, "enriched": 0, "errors": 0, "skipped": 0,

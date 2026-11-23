@@ -1485,7 +1485,7 @@ def enrich_candidates(
     try:
         maximum = max(0, int(settings.website_enrichment_max_leads))
     except (TypeError, ValueError):
-        maximum = 12
+        maximum = 50
 
     selected = eligible[:maximum]
     report["attempted"] = len(selected)

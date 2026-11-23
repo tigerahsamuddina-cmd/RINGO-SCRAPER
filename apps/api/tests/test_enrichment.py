@@ -2,6 +2,7 @@ import httpx
 from urllib.parse import urlsplit
 
 import app.services.enrichment as enrichment
+from app.core.config import Settings
 from app.services.enrichment import _parse_page, _is_public_url
 
 from datetime import datetime, timedelta, timezone
@@ -11,6 +12,12 @@ from sqlalchemy.orm import sessionmaker
 
 from app.db.session import Base
 from app.models.entities import WebsiteEnrichmentCache
+
+
+
+def test_default_website_enrichment_limit_covers_standard_discovery_run():
+    settings = Settings(_env_file=None)
+    assert settings.website_enrichment_max_leads == 50
 
 
 

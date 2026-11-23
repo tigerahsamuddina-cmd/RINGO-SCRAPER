@@ -31,7 +31,7 @@ class Settings(BaseSettings):
     overpass_request_timeout_seconds: float = 35.0
     provider_min_interval_seconds: float = 1.1
     website_enrichment_enabled: bool = True
-    website_enrichment_max_leads: int = 12
+    website_enrichment_max_leads: int = 50
     website_enrichment_timeout_seconds: float = 8.0
     website_enrichment_user_agent: str = "Mozilla/5.0 (compatible; RINGO-SCRAPER/1.0)"
     website_enrichment_cache_ttl_days: int = 30
