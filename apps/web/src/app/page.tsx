@@ -66,7 +66,11 @@ type ProviderLog = {
   people_found?: number;
   errors?: number;
   skipped?: number;
+  industry?: string;
   location?: string;
+  missing_website?: number;
+  keyword_mismatch?: number;
+  excluded_keyword?: number;
   message?: string;
 };
 
@@ -2111,7 +2115,20 @@ function DashboardWorkspace() {
                               <span className={`log-dot ${statusTone(log.status)}`} />
                               <strong>{log.provider}</strong>
                               <Badge tone={statusTone(log.status)}>{log.status}</Badge>
-                              <span className="log-description">{log.people_found !== undefined ? `${log.people_found} people found` : log.found !== undefined ? `${log.found} companies found` : log.enriched !== undefined ? `${log.enriched} websites enriched` : log.message || "Provider completed"}</span>
+                              <span className="log-description">
+                                {log.industry || log.location ? `${[log.industry, log.location].filter(Boolean).join(" · ")} — ` : ""}
+                                {(log.status === "error" || log.status === "skipped") && log.message
+                                  ? log.message
+                                  : log.provider === "Campaign Target Filters"
+                                    ? `Missing website: ${log.missing_website ?? 0} · Keyword mismatch: ${log.keyword_mismatch ?? 0} · Excluded keyword: ${log.excluded_keyword ?? 0}`
+                                    : log.people_found !== undefined
+                                      ? `${log.people_found} people found`
+                                      : log.found !== undefined
+                                        ? `${log.found} companies found`
+                                        : log.enriched !== undefined
+                                          ? `${log.enriched} websites enriched`
+                                          : log.message || "Provider completed"}
+                              </span>
                             </div>
                           ))}
                         </div>
