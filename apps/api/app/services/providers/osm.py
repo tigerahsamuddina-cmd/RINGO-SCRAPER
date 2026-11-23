@@ -27,6 +27,10 @@ TRADE_TAGS: dict[str, list[tuple[str, str]]] = {
 }
 
 
+class OpenStreetMapTransientError(RuntimeError):
+    """A retryable public OSM/Overpass outage that should stop this provider's run."""
+
+
 class OpenStreetMapProvider:
     name = "OpenStreetMap / Overpass"
     _geocode_cache: dict[str, dict] = {}
@@ -92,6 +96,12 @@ class OpenStreetMapProvider:
             try:
                 response = client.request(method, url, **kwargs)
 
+                if response.status_code == 429:
+                    raise OpenStreetMapTransientError(
+                        "OpenStreetMap/Overpass rate limit reached (HTTP 429). "
+                        "The remaining searches were stopped to avoid repeated requests."
+                    )
+
                 if (
                     response.status_code in self.RETRYABLE_STATUS_CODES
                     and attempt + 1 < self.MAX_REQUEST_ATTEMPTS
@@ -102,12 +112,23 @@ class OpenStreetMapProvider:
                 response.raise_for_status()
                 return response
 
+            except OpenStreetMapTransientError:
+                raise
             except (
                 httpx.TimeoutException,
                 httpx.HTTPStatusError,
                 httpx.NetworkError,
             ) as exc:
                 last_error = exc
+
+                if (
+                    isinstance(exc, httpx.HTTPStatusError)
+                    and exc.response.status_code == 429
+                ):
+                    raise OpenStreetMapTransientError(
+                        "OpenStreetMap/Overpass rate limit reached (HTTP 429). "
+                        "The remaining searches were stopped to avoid repeated requests."
+                    ) from exc
 
                 if (
                     isinstance(exc, httpx.HTTPStatusError)
@@ -125,7 +146,7 @@ class OpenStreetMapProvider:
 
                     time.sleep(self._retry_delay(attempt, retry_response))
 
-        raise RuntimeError(
+        raise OpenStreetMapTransientError(
             f"OpenStreetMap request failed after retries: {last_error}"
         )
 
