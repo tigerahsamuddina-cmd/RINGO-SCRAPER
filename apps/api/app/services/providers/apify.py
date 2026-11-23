@@ -659,7 +659,7 @@ class ApifyProvider:
         normalized_id = str(dataset_id or "").strip()
         if not re.fullmatch(r"[A-Za-z0-9_-]{5,100}", normalized_id):
             raise ApifyProviderError(None, "Invalid Apify dataset ID format.")
-        bounded = max(1, min(int(limit), 1000))
+        bounded = max(1, min(int(limit), 10000))
         token = (settings.apify_api_token or "").strip()
         if not token:
             raise ApifyProviderError(None, "Apify API token is not configured.")
