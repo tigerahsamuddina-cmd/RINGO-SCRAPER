@@ -29,6 +29,7 @@ from app.services.getprospect import GetProspectProvider
 from app.services.providers.apify import ApifyProvider, ApifyProviderError
 from app.services.providers.hunter import HunterProvider, HunterProviderError, normalize_domain as hunter_normalize_domain
 from app.services.scoring import score_lead
+from app.services.lead_quality import review_lead_quality
 
 
 router = APIRouter(
@@ -1279,6 +1280,82 @@ def bulk_delete_campaign_leads(
     }
 
 
+@router.post("/{campaign_id}/validate")
+def validate_campaign_leads(
+    campaign_id: int,
+    owner: User = Depends(require_owner),
+    db: Session = Depends(get_db),
+):
+    """Persist a non-destructive quality review of existing campaign prospects."""
+
+    campaign = db.get(Campaign, campaign_id)
+    if campaign is None:
+        raise HTTPException(404, "Campaign not found")
+
+    active_job = db.scalar(
+        select(DiscoveryJob.id)
+        .where(
+            DiscoveryJob.campaign_id == campaign_id,
+            DiscoveryJob.status.in_(["queued", "running"]),
+        )
+        .limit(1)
+    )
+    if active_job is not None:
+        raise HTTPException(
+            status_code=409,
+            detail="Wait for the active discovery run to finish before reviewing prospect data.",
+        )
+
+    leads = list(db.scalars(
+        select(Lead).where(Lead.campaign_id == campaign_id)
+    ).all())
+    report = {
+        "campaign_id": campaign_id,
+        "companies_checked": len(leads),
+        "records_rescored": 0,
+        "invalid_emails_removed": 0,
+        "duplicate_emails_removed": 0,
+        "invalid_phones_removed": 0,
+        "duplicate_phones_removed": 0,
+        "personal_emails_flagged": 0,
+        "industry_mismatches_found": 0,
+        "qualified_after_review": 0,
+        "needs_review_after_review": 0,
+        "company_only_after_review": 0,
+    }
+
+    for lead in leads:
+        review = review_lead_quality(lead, campaign)
+        lead.emails = review["emails"]
+        lead.phones = review["phones"]
+        lead.industry_match = review["industry_match"]
+        lead.score = review["score"]
+        lead.status = review["status"]
+        lead.validation_notes = review["validation_notes"]
+
+        report["records_rescored"] += 1
+        for key in (
+            "invalid_emails_removed",
+            "duplicate_emails_removed",
+            "invalid_phones_removed",
+            "duplicate_phones_removed",
+            "personal_emails_flagged",
+        ):
+            report[key] += review[key]
+
+        if not review["industry_match"]:
+            report["industry_mismatches_found"] += 1
+        if review["status"] == "qualified":
+            report["qualified_after_review"] += 1
+        elif review["status"] == "needs_review":
+            report["needs_review_after_review"] += 1
+        else:
+            report["company_only_after_review"] += 1
+
+    db.commit()
+    return report
+
+
 @router.get("/{campaign_id}/leads", response_model=list[LeadRead])
 def list_leads(
     campaign_id: int,
@@ -1290,34 +1367,72 @@ def list_leads(
     limit: int = Query(default=100, ge=1, le=500),
     db: Session = Depends(get_db),
 ):
-    if not db.get(Campaign, campaign_id):
+    campaign = db.get(Campaign, campaign_id)
+    if campaign is None:
         raise HTTPException(404, "Campaign not found")
-    query = select(Lead).where(Lead.campaign_id == campaign_id, Lead.score >= min_score)
+
+    query = select(Lead).where(Lead.campaign_id == campaign_id)
     if search:
         term = f"%{search.strip()}%"
         query = query.where(Lead.company_name.ilike(term))
-    if status:
-        query = query.where(Lead.status == status)
-    if has_email is True:
-        query = query.where(func.json_array_length(Lead.emails) > 0)
-    if has_phone is True:
-        query = query.where(func.json_array_length(Lead.phones) > 0)
-    return list(db.scalars(query.order_by(Lead.score.desc(), Lead.company_name.asc()).limit(limit)).all())
+
+    records = list(db.scalars(
+        query.order_by(Lead.company_name.asc())
+    ).all())
+
+    reviewed = []
+    for lead in records:
+        quality = review_lead_quality(lead, campaign)
+
+        if quality["score"] < min_score:
+            continue
+        if status and quality["status"] != status:
+            continue
+        if has_email is not None and bool(quality["emails"]) != has_email:
+            continue
+        if has_phone is not None and bool(quality["phones"]) != has_phone:
+            continue
+
+        payload = LeadRead.model_validate(lead).model_dump()
+        payload.update({
+            "emails": quality["emails"],
+            "phones": quality["phones"],
+            "industry_match": quality["industry_match"],
+            "score": quality["score"],
+            "status": quality["status"],
+            "validation_notes": quality["validation_notes"],
+        })
+        reviewed.append(payload)
+
+    reviewed.sort(key=lambda item: (-item["score"], item["company_name"].casefold()))
+    return reviewed[:limit]
 
 
 @router.get("/{campaign_id}/export.csv")
 def export_leads(campaign_id: int, db: Session = Depends(get_db)):
-    if not db.get(Campaign, campaign_id):
+    campaign = db.get(Campaign, campaign_id)
+    if campaign is None:
         raise HTTPException(404, "Campaign not found")
-    leads = db.scalars(select(Lead).where(Lead.campaign_id == campaign_id).order_by(Lead.score.desc())).all()
+
+    leads = db.scalars(
+        select(Lead).where(Lead.campaign_id == campaign_id)
+    ).all()
+    reviewed = [
+        (lead, review_lead_quality(lead, campaign))
+        for lead in leads
+    ]
+    reviewed.sort(
+        key=lambda item: (-item[1]["score"], item[0].company_name.casefold())
+    )
+
     output = io.StringIO()
     writer = csv.writer(output)
     writer.writerow(["Company", "Website", "Industry", "Address", "City", "Region", "Country", "Phones", "Emails", "LinkedIn", "Decision Makers", "Score", "Status", "Sources"])
-    for lead in leads:
+    for lead, quality in reviewed:
         writer.writerow([
             lead.company_name, lead.website or "", lead.industry or "", lead.address or "", lead.city or "", lead.region or "", lead.country or "",
-            " | ".join(lead.phones or []), " | ".join(lead.emails or []), lead.linkedin_url or "", " | ".join((p.get("name", "") + (f" ({p.get('title','')})" if p.get("title") else "")) for p in (lead.decision_makers or [])),
-            lead.score, lead.status, " | ".join(lead.source_names or []),
+            " | ".join(quality["phones"]), " | ".join(quality["emails"]), lead.linkedin_url or "", " | ".join((p.get("name", "") + (f" ({p.get('title','')})" if p.get("title") else "")) for p in (lead.decision_makers or []) if isinstance(p, dict)),
+            quality["score"], quality["status"], " | ".join(lead.source_names or []),
         ])
     filename = f"ringo-campaign-{campaign_id}-leads.csv"
     return Response(content="\ufeff" + output.getvalue(), media_type="text/csv; charset=utf-8", headers={"Content-Disposition": f'attachment; filename="{filename}"'})
