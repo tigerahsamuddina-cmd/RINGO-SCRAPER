@@ -2455,3 +2455,11 @@ html[data-theme="night"] .builder-info,html[data-theme="night"] .provider-notice
 html[data-theme="night"] .company-size-option{border-color:#303030;background:#101010}html[data-theme="night"] .company-size-option span{color:#e5e5e5}
 html[data-theme="night"] .sidebar-callout{background:linear-gradient(145deg,#151515,#090909)}html[data-theme="night"] .lead-table tbody tr.expanded{background:#141414}
 html[data-theme="night"] .table-footer,html[data-theme="night"] .page-footer{color:#858585;border-color:#262626}
+
+
+/* Multi-select company-size controls in campaign qualification. */
+.company-size-targeting{margin-top:16px}
+.company-size-options{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:8px;margin-top:10px}
+.company-size-option{min-height:40px;display:flex;align-items:center;gap:8px;padding:9px 11px;border:1px solid #e5eaf0;border-radius:9px;background:#fbfcfe;color:#53647b;font-size:10px;font-weight:700}
+.company-size-option input{width:14px;height:14px;accent-color:#b68a4a}
+@media(max-width:600px){.company-size-options{grid-template-columns:repeat(2,minmax(0,1fr))}}
