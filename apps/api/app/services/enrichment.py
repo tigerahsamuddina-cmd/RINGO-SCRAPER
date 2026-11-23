@@ -376,6 +376,151 @@ def _extract_linkedin_url(values):
     return None
 
 
+def _extract_company_firmographics(json_documents, page_url):
+    """Read only explicit company facts published in Schema.org JSON-LD."""
+    result = {
+        "employee_count": None,
+        "employee_range": None,
+        "annual_revenue": None,
+        "founded_year": None,
+        "company_type": None,
+        "headquarters": None,
+        "firmographic_source": None,
+        "firmographic_confidence": None,
+    }
+    organization_types = {
+        "Organization", "LocalBusiness", "Corporation", "ProfessionalService",
+        "HomeAndConstructionBusiness", "HVACBusiness", "Plumber", "Electrician",
+    }
+
+    def parse_employee_value(value):
+        if isinstance(value, dict):
+            exact = value.get("value")
+            minimum = value.get("minValue")
+            maximum = value.get("maxValue")
+            if exact is not None:
+                return parse_employee_value(exact)
+            try:
+                low = int(minimum) if minimum is not None else None
+                high = int(maximum) if maximum is not None else None
+            except (TypeError, ValueError):
+                return None, None
+            if low is not None and high is not None and low == high:
+                return low, None
+            if low is not None or high is not None:
+                return None, f"{low if low is not None else '?'}–{high if high is not None else '?'}"
+            return None, None
+        try:
+            number = int(str(value).replace(",", "").strip())
+            return (number, None) if number >= 0 else (None, None)
+        except (TypeError, ValueError):
+            return None, None
+
+    def employee_band(count):
+        if count is None:
+            return None
+        bands = (
+            (10, "1–10"), (50, "11–50"), (200, "51–200"),
+            (500, "201–500"), (1000, "501–1,000"),
+            (5000, "1,001–5,000"), (10000, "5,001–10,000"),
+        )
+        previous = 0
+        for upper, label in bands:
+            if count <= upper:
+                return label
+            previous = upper
+        return "10,001+"
+
+    nodes = []
+    def walk(node):
+        if isinstance(node, list):
+            for item in node:
+                walk(item)
+        elif isinstance(node, dict):
+            node_type = node.get("@type", [])
+            if isinstance(node_type, str):
+                node_type = [node_type]
+            if any(str(value).split("/")[-1] in organization_types or str(value).endswith("Business") for value in node_type):
+                nodes.append(node)
+            for value in node.values():
+                if isinstance(value, (dict, list)):
+                    walk(value)
+
+    for document in json_documents or []:
+        try:
+            walk(json.loads(document))
+        except (ValueError, TypeError):
+            continue
+
+    if not nodes:
+        return result
+
+    # Prefer the most complete Organization/LocalBusiness node.
+    nodes.sort(key=lambda node: sum(
+        node.get(key) not in (None, "", [], {})
+        for key in ("numberOfEmployees", "annualRevenue", "foundingDate", "address", "@type")
+    ), reverse=True)
+    node = nodes[0]
+
+    count, explicit_range = parse_employee_value(node.get("numberOfEmployees"))
+    if count is not None:
+        result["employee_count"] = count
+        result["employee_range"] = employee_band(count)
+    elif explicit_range:
+        result["employee_range"] = explicit_range
+
+    revenue = node.get("annualRevenue")
+    if isinstance(revenue, dict):
+        value = revenue.get("value")
+        currency = revenue.get("currency")
+        if value is not None:
+            revenue = f"{currency} {value}".strip() if currency else str(value)
+    if isinstance(revenue, (str, int, float)):
+        revenue_text = str(revenue).strip()
+        if revenue_text:
+            result["annual_revenue"] = revenue_text[:120]
+
+    founded = str(node.get("foundingDate") or "").strip()
+    year_match = re.match(r"^(\\d{4})", founded)
+    if year_match:
+        result["founded_year"] = int(year_match.group(1))
+
+    node_type = node.get("@type", [])
+    if isinstance(node_type, str):
+        node_type = [node_type]
+    business_types = [
+        str(value).split("/")[-1]
+        for value in node_type
+        if str(value).split("/")[-1] not in {"Organization", "LocalBusiness"}
+    ]
+    if business_types:
+        result["company_type"] = ", ".join(business_types)[:120]
+
+    address = node.get("address")
+    if isinstance(address, dict):
+        parts = [
+            address.get("streetAddress"),
+            address.get("addressLocality"),
+            address.get("addressRegion"),
+            address.get("postalCode"),
+            address.get("addressCountry"),
+        ]
+        address_text = ", ".join(str(value).strip() for value in parts if value)
+        if address_text:
+            result["headquarters"] = address_text[:500]
+    elif isinstance(address, str) and address.strip():
+        result["headquarters"] = address.strip()[:500]
+
+    if any(result[key] is not None for key in (
+        "employee_count", "employee_range", "annual_revenue",
+        "founded_year", "company_type", "headquarters",
+    )):
+        result["firmographic_source"] = "Company website · Schema.org"
+        result["firmographic_confidence"] = 0.95
+
+    return result
+
+
 def _extract_decision_makers(json_documents, page_url):
     people = {}
 
@@ -678,6 +823,9 @@ def _parse_page(
     html_people = _extract_decision_makers_from_blocks(
         parser.semantic_blocks, page_url
     )
+    firmographics = _extract_company_firmographics(
+        parser.jsonld, page_url
+    )
 
     return {
         "emails": emails[:MAX_EMAILS],
@@ -686,6 +834,7 @@ def _parse_page(
             jsonld_people, html_people
         ),
         "description": parser.description.strip() or None,
+        **firmographics,
         "contact_url": contact_urls[0] if contact_urls else None,
         "contact_urls": contact_urls,
     }
@@ -1165,6 +1314,14 @@ def _enrich_one(candidate):
             if not data.get("description") and page_data.get("description"):
                 data["description"] = page_data["description"]
 
+            for field in (
+                "employee_count", "employee_range", "annual_revenue",
+                "founded_year", "company_type", "headquarters",
+                "firmographic_source", "firmographic_confidence",
+            ):
+                if data.get(field) is None and page_data.get(field) is not None:
+                    data[field] = page_data[field]
+
         return data
 
 
@@ -1221,6 +1378,14 @@ def _cache_payload(result, default_region: str | None = None):
             if isinstance(person, dict) and person.get("name")
         ][:MAX_DECISION_MAKERS],
         "description": result.get("description") or None,
+        "employee_count": result.get("employee_count"),
+        "employee_range": result.get("employee_range"),
+        "annual_revenue": result.get("annual_revenue"),
+        "founded_year": result.get("founded_year"),
+        "company_type": result.get("company_type"),
+        "headquarters": result.get("headquarters"),
+        "firmographic_source": result.get("firmographic_source"),
+        "firmographic_confidence": result.get("firmographic_confidence"),
     }
 
 
@@ -1262,11 +1427,23 @@ def _apply_website_result(candidate, result):
     if not candidate.get("description") and result.get("description"):
         candidate["description"] = result["description"]
 
+    for field in (
+        "employee_count", "employee_range", "annual_revenue",
+        "founded_year", "company_type", "headquarters",
+        "firmographic_source", "firmographic_confidence",
+    ):
+        if candidate.get(field) is None and result.get(field) is not None:
+            candidate[field] = result[field]
+
     has_data = bool(
         result.get("emails")
         or result.get("phones")
         or result.get("decision_makers")
         or result.get("description")
+        or any(result.get(field) is not None for field in (
+            "employee_count", "employee_range", "annual_revenue",
+            "founded_year", "company_type", "headquarters",
+        ))
     )
 
     if has_data:
@@ -1365,6 +1542,14 @@ def enrich_candidates(
                     "phones": cached.phones or [],
                     "decision_makers": cached.decision_makers or [],
                     "description": cached.description,
+                    "employee_count": cached.employee_count,
+                    "employee_range": cached.employee_range,
+                    "annual_revenue": cached.annual_revenue,
+                    "founded_year": cached.founded_year,
+                    "company_type": cached.company_type,
+                    "headquarters": cached.headquarters,
+                    "firmographic_source": cached.firmographic_source,
+                    "firmographic_confidence": cached.firmographic_confidence,
                 }
 
                 for candidate in group_candidates:
@@ -1427,6 +1612,14 @@ def enrich_candidates(
                         phones=payload["phones"],
                         decision_makers=payload["decision_makers"],
                         description=payload["description"],
+                        employee_count=payload["employee_count"],
+                        employee_range=payload["employee_range"],
+                        annual_revenue=payload["annual_revenue"],
+                        founded_year=payload["founded_year"],
+                        company_type=payload["company_type"],
+                        headquarters=payload["headquarters"],
+                        firmographic_source=payload["firmographic_source"],
+                        firmographic_confidence=payload["firmographic_confidence"],
                         fetched_at=fetched_at,
                         expires_at=expires_at,
                     )
@@ -1436,6 +1629,14 @@ def enrich_candidates(
                     cached.phones = payload["phones"]
                     cached.decision_makers = payload["decision_makers"]
                     cached.description = payload["description"]
+                    cached.employee_count = payload["employee_count"]
+                    cached.employee_range = payload["employee_range"]
+                    cached.annual_revenue = payload["annual_revenue"]
+                    cached.founded_year = payload["founded_year"]
+                    cached.company_type = payload["company_type"]
+                    cached.headquarters = payload["headquarters"]
+                    cached.firmographic_source = payload["firmographic_source"]
+                    cached.firmographic_confidence = payload["firmographic_confidence"]
                     cached.fetched_at = fetched_at
                     cached.expires_at = expires_at
 
