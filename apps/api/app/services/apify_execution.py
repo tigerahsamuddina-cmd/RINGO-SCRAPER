@@ -527,7 +527,8 @@ def _monitor_running_requests(session_factory, provider: ApifyProvider) -> dict:
         should_abort = (
             run_info["status"] in {"READY", "RUNNING"}
             and (
-                not policy.execution_enabled
+                not settings.apify_execution_master_switch
+                or not policy.execution_enabled
                 or elapsed > int(policy.max_runtime_seconds or 0)
             )
         )
