@@ -5,20 +5,11 @@ import type { FormEvent, ReactNode } from "react";
 import Image from "next/image";
 import { ArrowRight, CheckCircle2, Copy, LockKeyhole, LogIn, ShieldCheck, Trash2, UserPlus, Users, XCircle } from "lucide-react";
 
-const configuredApiUrl = process.env.NEXT_PUBLIC_API_URL?.trim();
-const configuredApiIsLocal = (() => {
-  if (!configuredApiUrl) return false;
-  try {
-    return ["localhost", "127.0.0.1", "::1"].includes(new URL(configuredApiUrl).hostname);
-  } catch {
-    return false;
-  }
-})();
-const DEFAULT_API_URL = process.env.NODE_ENV === "production"
-  ? (configuredApiUrl && !configuredApiIsLocal ? configuredApiUrl : "https://api.ringooutbound.com")
-  : (configuredApiUrl || "http://127.0.0.1:8000");
-
-export const RINGO_API = DEFAULT_API_URL.replace(/\/$/, "");
+// Production browser requests stay same-origin and are forwarded by the Next.js API proxy.
+// Local development can still call a separately running FastAPI server.
+export const RINGO_API = process.env.NODE_ENV === "production"
+  ? ""
+  : (process.env.NEXT_PUBLIC_API_URL || "http://127.0.0.1:8000").replace(/\/$/, "");
 
 export type RingoUser = {
   id: number;
