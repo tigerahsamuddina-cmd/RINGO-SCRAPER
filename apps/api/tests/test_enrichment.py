@@ -729,6 +729,7 @@ def test_website_fetch_reports_permanent_http_failure_details(monkeypatch):
     assert diagnostics["category"] == "http_error"
     assert diagnostics["http_status"] == 404
     assert diagnostics["attempts"] == 1
+    assert diagnostics["retries_exhausted"] is False
 
 
 def test_website_fetch_reports_exhausted_server_retries(monkeypatch):
@@ -756,6 +757,7 @@ def test_website_fetch_reports_exhausted_server_retries(monkeypatch):
     assert diagnostics["category"] == "http_server_error"
     assert diagnostics["http_status"] == 503
     assert diagnostics["attempts"] == 3
+    assert diagnostics["retries_exhausted"] is True
 
 
 def test_enrichment_report_includes_company_website_failure_details(monkeypatch):
@@ -788,6 +790,7 @@ def test_enrichment_report_includes_company_website_failure_details(monkeypatch)
         "attempts": 3,
         "http_status": None,
         "content_type": None,
+        "retries_exhausted": True,
     }]
 
 
