@@ -484,6 +484,8 @@ function DashboardWorkspace() {
   const [running, setRunning] = useState(false);
   const [enrichingDecisionMakers, setEnrichingDecisionMakers] = useState(false);
   const [decisionMakerMessage, setDecisionMakerMessage] = useState("");
+  const [enrichingFirmographics, setEnrichingFirmographics] = useState(false);
+  const [firmographicsMessage, setFirmographicsMessage] = useState("");
   const [enrichingHunter, setEnrichingHunter] = useState(false);
   const [hunterMessage, setHunterMessage] = useState("");
   const [refreshing, setRefreshing] = useState(false);
@@ -1518,6 +1520,34 @@ function DashboardWorkspace() {
     }
   }
 
+  async function enrichCompanyProfiles() {
+    const campaignId = activeId;
+    if (!campaignId) return;
+    if (!window.confirm("Refresh public company websites for up to 100 prospects? RINGO will extract only explicitly published company facts such as employee counts, employee ranges, revenue, founding year and headquarters. Missing values will remain unknown.")) return;
+
+    setEnrichingFirmographics(true);
+    setFirmographicsMessage("");
+    setError("");
+    try {
+      const result = await api<{
+        companies_considered: number;
+        firmographics_updated: number;
+        contacts_updated: number;
+        provider_report: { errors?: number; network_attempted?: number; cache_saved?: number };
+      }>(`/campaigns/${campaignId}/firmographics?limit=100`, { method: "POST" });
+
+      await Promise.all([refreshCampaign(campaignId), refreshOverview()]);
+      const errors = result.provider_report?.errors || 0;
+      setFirmographicsMessage(
+        `Checked ${result.companies_considered} companies. Updated firmographic details for ${result.firmographics_updated}; refreshed contact information for ${result.contacts_updated}. ${errors} website request(s) failed.`
+      );
+    } catch (err) {
+      setError(err instanceof Error ? err.message : "Could not enrich company profiles.");
+    } finally {
+      setEnrichingFirmographics(false);
+    }
+  }
+
   async function validateLeadData() {
     if (activeId === null || user.role !== "owner") return;
     setValidatingLeads(true);
@@ -2045,6 +2075,10 @@ function DashboardWorkspace() {
                     {enrichingDecisionMakers ? <LoaderCircle size={16} className="spin" /> : <Users size={16} />}
                     {enrichingDecisionMakers ? "Finding people…" : "Find decision-makers"}
                   </button>
+                  <button className="button button-secondary" disabled={!activeId || !leads.some((lead) => lead.website) || enrichingFirmographics || !!activeJob} onClick={() => void enrichCompanyProfiles()}>
+                    {enrichingFirmographics ? <LoaderCircle size={16} className="spin" /> : <Building2 size={16} />}
+                    {enrichingFirmographics ? "Enriching profiles…" : "Company size & details"}
+                  </button>
                   <button className="button button-secondary" disabled={!activeId || !leads.some((lead) => lead.website) || enrichingHunter || !!activeJob} onClick={() => void findBusinessEmails()}>
                     {enrichingHunter ? <LoaderCircle size={16} className="spin" /> : <Mail size={16} />}
                     {enrichingHunter ? "Finding emails…" : "Find business emails"}
@@ -2087,6 +2121,7 @@ function DashboardWorkspace() {
               )}
 
               {decisionMakerMessage && <div className="inline-progress decision-maker-result" role="status"><CheckCircle2 size={15} />{decisionMakerMessage}</div>}
+              {firmographicsMessage && <div className="inline-progress decision-maker-result" role="status"><CheckCircle2 size={15} />{firmographicsMessage}</div>}
               {hunterMessage && <div className="inline-progress decision-maker-result" role="status"><CheckCircle2 size={15} />{hunterMessage}</div>}
               <div className="lead-summary-strip">
                 <div><span>COMPANIES</span><strong>{leads.length}</strong></div>
