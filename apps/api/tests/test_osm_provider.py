@@ -202,3 +202,23 @@ def test_search_uses_separate_overpass_request_timeout(monkeypatch):
     assert captured["url"] == osm.settings.overpass_url
     assert captured["timeout"].read == 42.0
     assert "[timeout:25]" in captured["data"]["data"]
+
+
+
+def test_request_stops_immediately_on_overpass_rate_limit(monkeypatch):
+    client = SequenceClient([
+        make_response(429, {"Retry-After": "30"}),
+        make_response(200),
+    ])
+
+    with pytest.raises(
+        osm.OpenStreetMapTransientError,
+        match="rate limit reached",
+    ):
+        OpenStreetMapProvider()._request(
+            client,
+            "POST",
+            "https://example.test/interpreter",
+        )
+
+    assert client.calls == 1
