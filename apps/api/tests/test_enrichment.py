@@ -530,3 +530,62 @@ def test_sitemap_discovery_respects_document_limit(monkeypatch):
 
     assert len(xml_requests) == enrichment.MAX_SITEMAP_DOCUMENTS
     assert "/map3.xml" not in requests
+
+
+
+def test_schema_org_firmographics_extract_employee_count_and_company_details():
+    html = """
+    <script type="application/ld+json">
+    {
+      "@context": "https://schema.org",
+      "@type": "HVACBusiness",
+      "name": "Acme Heating",
+      "numberOfEmployees": 24,
+      "annualRevenue": {
+        "@type": "MonetaryAmount",
+        "currency": "USD",
+        "value": 2500000
+      },
+      "foundingDate": "2009-04-10",
+      "address": {
+        "@type": "PostalAddress",
+        "streetAddress": "123 Main St",
+        "addressLocality": "Houston",
+        "addressRegion": "TX",
+        "postalCode": "77002",
+        "addressCountry": "US"
+      }
+    }
+    </script>
+    """
+
+    result = _parse_page("https://acme.test", html)
+
+    assert result["employee_count"] == 24
+    assert result["employee_range"] == "11–50"
+    assert result["annual_revenue"] == "USD 2500000"
+    assert result["founded_year"] == 2009
+    assert result["company_type"] == "HVACBusiness"
+    assert result["headquarters"] == "123 Main St, Houston, TX, 77002, US"
+    assert result["firmographic_source"] == "Company website · Schema.org"
+    assert result["firmographic_confidence"] == 0.95
+
+
+def test_schema_org_employee_range_is_not_fabricated_as_exact_count():
+    html = """
+    <script type="application/ld+json">
+    {
+      "@type": "Organization",
+      "numberOfEmployees": {
+        "@type": "QuantitativeValue",
+        "minValue": 11,
+        "maxValue": 50
+      }
+    }
+    </script>
+    """
+
+    result = _parse_page("https://acme.test", html)
+
+    assert result["employee_count"] is None
+    assert result["employee_range"] == "11–50"
