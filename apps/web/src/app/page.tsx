@@ -192,8 +192,13 @@ type ApifyExecutionStatus = {
   deployment_master_switch: boolean;
   apify_token_configured: boolean;
   campaign_execution_enabled: boolean;
+  worker_online: boolean;
+  worker_last_seen_at: string | null;
+  worker_execution_enabled: boolean;
+  worker_token_configured: boolean;
+  worker_dispatch_ready: boolean;
   worker_dispatch_gates_open: boolean;
-  worker_service_deployed_by_this_change: boolean;
+  worker_health_window_seconds: number;
   requires_owner_approval: boolean;
   run_requests: Record<string, number>;
   warning: string;
@@ -2118,7 +2123,18 @@ function DashboardWorkspace() {
                           <Badge tone={actorExecutionStatus.campaign_execution_enabled ? "green" : "neutral"}>
                             Campaign {actorExecutionStatus.campaign_execution_enabled ? "enabled" : "locked"}
                           </Badge>
+                          <Badge tone={actorExecutionStatus.worker_online ? "green" : "amber"}>
+                            Worker {actorExecutionStatus.worker_online ? "online" : "not detected"}
+                          </Badge>
+                          {actorExecutionStatus.worker_online && (
+                            <Badge tone={actorExecutionStatus.worker_execution_enabled && actorExecutionStatus.worker_token_configured ? "green" : "amber"}>
+                              Worker gate {actorExecutionStatus.worker_execution_enabled && actorExecutionStatus.worker_token_configured ? "ready" : "locked"}
+                            </Badge>
+                          )}
                           <small>{actorExecutionStatus.warning}</small>
+                          {!actorExecutionStatus.worker_online && (
+                            <small>No worker heartbeat within {actorExecutionStatus.worker_health_window_seconds}s. Approved requests will remain staged until the dedicated worker is running.</small>
+                          )}
                         </span>
                         <button
                           type="button"
