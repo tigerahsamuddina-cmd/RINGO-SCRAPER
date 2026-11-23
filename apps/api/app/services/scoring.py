@@ -273,6 +273,7 @@ def score_lead(
     decision_maker_titles: list[str] | None = None,
     decision_maker_departments: list[str] | None = None,
     target_industries: list[str] | None = None,
+    company_sizes: list[str] | None = None,
 ) -> tuple[int, str, list[str]]:
     """Score lead completeness and relevance without inventing verification."""
 
@@ -339,6 +340,38 @@ def score_lead(
         status = "needs_review"
     else:
         status = "company_only"
+
+    selected_sizes = {
+        re.sub(r"\\s+", "", str(value).replace("–", "-").replace("—", "-").replace(",", ""))
+        for value in (company_sizes or [])
+        if str(value).strip()
+    }
+    if selected_sizes:
+        employee_range = str(lead.get("employee_range") or "").replace("–", "-").replace("—", "-")
+        employee_range = re.sub(r"\\s+", "", employee_range).replace(",", "")
+        employee_count = lead.get("employee_count")
+        if not employee_range and employee_count is not None:
+            try:
+                count = int(employee_count)
+            except (TypeError, ValueError):
+                count = None
+            if count is not None:
+                bands = (
+                    (10, "1-10"), (50, "11-50"), (100, "51-100"),
+                    (200, "101-200"), (500, "201-500"), (1000, "501-1,000"),
+                )
+                employee_range = next(
+                    (label for upper, label in bands if count <= upper),
+                    "1,001+",
+                )
+        if not employee_range:
+            notes.append("Company employee count not publicly available")
+            if status == "qualified":
+                status = "needs_review"
+        elif employee_range not in selected_sizes:
+            notes.append("Company size does not match selected employee ranges")
+            score = min(score, 44)
+            status = "company_only"
 
     return min(score, 100), status, notes
 
