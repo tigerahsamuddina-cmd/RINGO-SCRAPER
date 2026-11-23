@@ -181,3 +181,125 @@ def test_apify_provider_start_actor_sends_all_resource_and_cost_ceilings(monkeyp
     assert observed["params"]["restartOnError"] == "false"
     assert observed["params"]["waitForFinish"] == 0
     assert observed["json"] == {"search": "Austin HVAC"}
+
+
+def test_campaign_execution_gate_requires_deployment_switch_and_owner_confirmation(monkeypatch):
+    from app.core.config import settings
+
+    monkeypatch.setattr(settings, "apify_execution_master_switch", False)
+    with SessionLocal() as db:
+        campaign, actor, _request = _seed_completed_request(db)
+        policy = CampaignApifyExecutionPolicy(
+            campaign_id=campaign.id,
+            free_only=True,
+            max_cost_usd=2,
+            campaign_budget_usd=10,
+            spent_to_date_usd=0,
+            reserved_spend_usd=0,
+            reserved_run_count=0,
+            max_concurrent_runs=1,
+            max_runtime_seconds=300,
+            max_memory_mb=1024,
+            max_result_items=50,
+            allowed_actor_ids=[actor.actor_id],
+            allowed_pricing_models=["FREE"],
+            execution_enabled=False,
+        )
+        db.add(policy)
+        db.commit()
+        campaign_id = campaign.id
+
+    with TestClient(app) as client:
+        status = client.get(f"/api/campaigns/{campaign_id}/apify-execution")
+        assert status.status_code == 200
+        assert status.json()["deployment_master_switch"] is False
+        assert status.json()["worker_can_start_runs"] is False
+
+        wrong_phrase = client.post(
+            f"/api/campaigns/{campaign_id}/apify-execution",
+            json={
+                "enabled": True,
+                "confirmation": "yes",
+                "note": "Enable the campaign run controls.",
+            },
+        )
+        assert wrong_phrase.status_code == 422
+
+        blocked = client.post(
+            f"/api/campaigns/{campaign_id}/apify-execution",
+            json={
+                "enabled": True,
+                "confirmation": "ENABLE RINGO APIFY EXECUTION",
+                "note": "Enable the campaign run controls.",
+            },
+        )
+        assert blocked.status_code == 409
+        assert "deployment-level safety switch is OFF" in blocked.json()["detail"]
+
+    with SessionLocal() as db:
+        policy = db.query(CampaignApifyExecutionPolicy).filter_by(campaign_id=campaign_id).one()
+        assert policy.execution_enabled is False
+
+
+def test_campaign_cannot_remove_actor_while_external_start_is_in_flight():
+    with SessionLocal() as db:
+        campaign = Campaign(name="Actor removal in-flight test", industry="HVAC", location="Austin, TX")
+        db.add(campaign)
+        db.flush()
+        actor = CampaignApifyActor(
+            campaign_id=campaign.id,
+            actor_id="publisher~inflight-actor",
+            title="In-flight Actor",
+            name="inflight-actor",
+            username="publisher",
+            actor_url="https://apify.com/publisher/inflight-actor",
+            pricing_model="FREE",
+        )
+        policy = CampaignApifyExecutionPolicy(
+            campaign_id=campaign.id,
+            free_only=True,
+            max_cost_usd=2,
+            campaign_budget_usd=10,
+            spent_to_date_usd=0,
+            reserved_spend_usd=2,
+            reserved_run_count=1,
+            max_concurrent_runs=1,
+            max_runtime_seconds=300,
+            max_memory_mb=1024,
+            max_result_items=50,
+            allowed_actor_ids=["publisher~inflight-actor"],
+            allowed_pricing_models=["FREE"],
+            execution_enabled=True,
+        )
+        request = CampaignApifyRunRequest(
+            campaign_id=campaign.id,
+            actor_id=actor.actor_id,
+            actor_title=actor.title,
+            pricing_model="FREE",
+            input_config={},
+            idempotency_key="inflight-start-unique-001",
+            status="STARTING",
+            requested_cost_cap_usd=2,
+            reserved_cost_usd=2,
+            requested_by_email="owner@example.test",
+            approved_by_email="owner@example.test",
+        )
+        db.add_all([actor, policy, request])
+        db.commit()
+        campaign_id = campaign.id
+        actor_id = actor.actor_id
+        request_id = request.id
+
+    with TestClient(app) as client:
+        response = client.delete(
+            f"/api/campaigns/{campaign_id}/apify-actors/{actor_id}"
+        )
+        assert response.status_code == 409
+
+    with SessionLocal() as db:
+        assert db.query(CampaignApifyActor).filter_by(
+            campaign_id=campaign_id, actor_id=actor_id
+        ).one_or_none() is not None
+        request = db.get(CampaignApifyRunRequest, request_id)
+        assert request.status == "STARTING"
+        assert float(request.reserved_cost_usd) == 2
