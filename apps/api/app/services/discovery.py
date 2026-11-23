@@ -695,6 +695,12 @@ def run_discovery_job(
                                 default_region=location,
                             )
                             candidate["_search_location"] = location
+                            # Preserve the category that produced this result.
+                            # Place providers often return a broad/empty industry
+                            # label even when the search itself was category-specific.
+                            candidate["_search_industry"] = industry
+                            if not candidate.get("industry"):
+                                candidate["industry"] = industry
 
                             if require_website and not normalize_domain(
                                 candidate.get("website")
@@ -709,6 +715,7 @@ def run_discovery_job(
                                     "website",
                                     "industry",
                                     "description",
+                                    "_search_industry",
                                 )
                             ).casefold()
 
