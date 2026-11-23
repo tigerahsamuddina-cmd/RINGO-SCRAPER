@@ -17,7 +17,7 @@ from app.models import (
     CampaignApifyRunRequest,
     User,
 )
-from app.services.apify_execution import import_dataset_items
+from app.services.apify_execution import import_run_dataset
 from app.services.auth import get_current_user, require_owner
 from app.services.providers.apify import ApifyProvider, ApifyProviderError
 
@@ -221,13 +221,14 @@ def import_apify_run_dataset(
             CampaignApifyExecutionPolicy.campaign_id == campaign_id
         ))
         limit = int(policy.max_result_items if policy else 1000)
-        items = ApifyProvider().dataset_items(run_info["dataset_id"], limit=limit)
+        items = None
+        provider = ApifyProvider()
     except ApifyProviderError as exc:
         status = 503 if exc.status_code is None or exc.status_code == 429 else (
             401 if exc.status_code == 401 else 403 if exc.status_code == 403 else 502
         )
         raise HTTPException(status_code=status, detail=str(exc)) from exc
-    imported = import_dataset_items(db, request_record, actor, items)
+    imported = import_run_dataset(db, request_record, actor, provider, run_info["dataset_id"], limit)
     return {
         "request_id": request_id,
         "dataset_id": run_info["dataset_id"],
