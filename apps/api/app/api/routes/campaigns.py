@@ -1321,6 +1321,10 @@ def enrich_campaign_firmographics(
         "revenues_found": 0,
         "founded_years_found": 0,
     }
+    available_data_report = {
+        "companies_with_employee_data": 0,
+        "companies_with_revenue": 0,
+    }
     open_data_report = {
         "companies_checked": 0,
         "companies_with_public_data": 0,
@@ -1376,6 +1380,19 @@ def enrich_campaign_firmographics(
             open_data_report["sources_matched"][source] = (
                 open_data_report["sources_matched"].get(source, 0) + int(count or 0)
             )
+
+        # Count distinct prospects with data available after both website and
+        # registry enrichment. Exact employee counts also carry a derived band,
+        # so do not add counts and ranges together as separate companies.
+        available_data_report["companies_with_employee_data"] += sum(
+            1 for candidate in batch_candidates
+            if candidate.get("employee_count") is not None
+            or candidate.get("employee_range")
+        )
+        available_data_report["companies_with_revenue"] += sum(
+            1 for candidate in batch_candidates
+            if candidate.get("annual_revenue") is not None
+        )
 
         for lead, candidate in zip(batch_leads, batch_candidates):
             before_firmographics = tuple(getattr(lead, field) for field in fields)
@@ -1471,6 +1488,7 @@ def enrich_campaign_firmographics(
         "firmographics_updated": firmographics_updated,
         "contacts_updated": contacts_updated,
         "website_data_report": website_data_report,
+        "available_data_report": available_data_report,
         "public_data_report": open_data_report,
         "provider_report": report,
     }

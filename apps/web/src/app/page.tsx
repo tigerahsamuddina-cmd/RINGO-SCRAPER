@@ -1540,6 +1540,10 @@ function DashboardWorkspace() {
           revenues_found?: number;
           founded_years_found?: number;
         };
+        available_data_report?: {
+          companies_with_employee_data?: number;
+          companies_with_revenue?: number;
+        };
         public_data_report?: {
           companies_with_public_data?: number;
           employee_counts_found?: number;
@@ -1560,11 +1564,14 @@ function DashboardWorkspace() {
       const websiteEmployeeCounts = websiteData?.employee_counts_found || 0;
       const websiteEmployeeRanges = websiteData?.employee_ranges_found || 0;
       const websiteRevenues = websiteData?.revenues_found || 0;
+      const availableData = result.available_data_report;
+      const companiesWithEmployeeData = availableData?.companies_with_employee_data || 0;
+      const companiesWithRevenue = availableData?.companies_with_revenue || 0;
       const sourceSummary = Object.entries(publicData?.sources_matched || {})
         .map(([source, count]) => `${source}: ${count}`)
         .join(", ");
       setFirmographicsMessage(
-        `Checked ${result.companies_considered} companies. Updated company details for ${result.firmographics_updated}. Company websites published ${websiteEmployeeCounts} exact employee count(s), ${websiteEmployeeRanges} employee range(s) and ${websiteRevenues} revenue figure(s). Public registries found ${employeeCounts} employee counts and ${revenues} revenue records across ${publicMatches} company matches${sourceSummary ? ` (${sourceSummary})` : ""}. Refreshed contacts for ${result.contacts_updated}. ${errors} website request(s) failed.`
+        `Checked ${result.companies_considered} companies. Company-size data is available for ${companiesWithEmployeeData} prospect(s), and revenue is available for ${companiesWithRevenue}. Websites published ${websiteEmployeeCounts} exact employee count(s), ${websiteEmployeeRanges} employee range(s) and ${websiteRevenues} revenue figure(s) (counts and ranges can overlap). Public registries found ${employeeCounts} employee counts and ${revenues} revenue records across ${publicMatches} company matches${sourceSummary ? ` (${sourceSummary})` : ""}. Newly changed company records: ${result.firmographics_updated}. Refreshed contacts for ${result.contacts_updated}. ${errors} website request(s) failed.`
       );
     } catch (err) {
       setError(err instanceof Error ? err.message : "Could not enrich company profiles.");
