@@ -2690,7 +2690,7 @@ function DashboardWorkspace() {
 
               <div className="settings-footnote">
                 <ShieldCheck size={16} />
-                <span>These are personal display preferences. They do not change campaign data, API settings or other users' dashboards.</span>
+                <span>These are personal display preferences. They do not change campaign data, API settings or other users&apos; dashboards.</span>
               </div>
             </section>
           )}
