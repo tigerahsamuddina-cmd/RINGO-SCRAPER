@@ -34,8 +34,10 @@ class OpenStreetMapProvider:
     _last_geocode_request = 0.0
 
     RETRYABLE_STATUS_CODES = frozenset({408, 429, 500, 502, 503, 504})
-    MAX_REQUEST_ATTEMPTS = 2
+    MAX_REQUEST_ATTEMPTS = 3
     MAX_RETRY_DELAY_SECONDS = 10.0
+    _overpass_request_lock = Lock()
+    _last_overpass_request = 0.0
 
     @staticmethod
     def _retry_delay(
@@ -201,6 +203,23 @@ class OpenStreetMapProvider:
                 1.0,
                 min(float(settings.overpass_request_timeout_seconds), 90.0),
             )
+
+            # Public Overpass instances are shared community infrastructure.
+            # Space requests across all discovery jobs in this API process so
+            # multi-industry campaigns do not send a burst to one endpoint.
+            with self._overpass_request_lock:
+                required_interval = max(
+                    2.0,
+                    float(settings.provider_min_interval_seconds),
+                )
+                wait = max(
+                    0.0,
+                    required_interval
+                    - (time.monotonic() - self._last_overpass_request),
+                )
+                if wait:
+                    time.sleep(wait)
+                self.__class__._last_overpass_request = time.monotonic()
 
             response = self._request(
                 client,
