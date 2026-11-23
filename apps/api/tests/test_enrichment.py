@@ -108,6 +108,25 @@ def test_html_leadership_extracts_unicode_person_names():
     assert "Jean-Luc Picard" in names
 
 
+def test_home_services_website_extracts_service_manager_as_decision_maker():
+    html = """
+    <html><body>
+      <h2>Maria Lopez</h2>
+      <p>Service Manager</p>
+      <h2>Daniel Reed</h2>
+      <p>Director of Operations</p>
+    </body></html>
+    """
+    result = _parse_page("https://local-hvac.example/our-team", html)
+
+    found = {
+        (person["name"], person["title"])
+        for person in result["decision_makers"]
+    }
+    assert ("Maria Lopez", "Service Manager") in found
+    assert ("Daniel Reed", "Director of Operations") in found
+
+
 def test_enrich_one_uses_common_leadership_paths(monkeypatch):
     requests = []
     request_user_agents = []
