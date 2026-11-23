@@ -264,7 +264,7 @@ def _company_size_test_lead():
         "industry": "HVAC",
         "description": "Residential HVAC installation, AC repair and heating maintenance.",
         "phones": ["+17135550100"],
-        "emails": ["owner@houston-hvac.test"],
+        "emails": ["owner@houstonhvac.com"],
         "decision_makers": [{"name": "Jane Smith", "title": "Owner"}],
         "industry_match": True,
         "location_match": True,
