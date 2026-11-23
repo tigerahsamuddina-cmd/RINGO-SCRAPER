@@ -1464,6 +1464,7 @@ def enrich_candidates(
     candidates: list[dict],
     *,
     db: Session | None = None,
+    force_refresh: bool = False,
 ) -> dict:
     """Enrich public company websites with optional persistent caching."""
 
@@ -1535,7 +1536,7 @@ def enrich_candidates(
             if expiry.tzinfo is None:
                 expiry = expiry.replace(tzinfo=timezone.utc)
 
-            if expiry > now:
+            if expiry > now and not force_refresh:
                 report["cache_hits"] += 1
                 result = {
                     "emails": cached.emails or [],
