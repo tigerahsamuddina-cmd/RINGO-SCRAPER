@@ -1313,7 +1313,7 @@ def enrich_campaign_firmographics(
     report = {
         "attempted": 0, "enriched": 0, "errors": 0, "skipped": 0,
         "cache_hits": 0, "cache_misses": 0, "cache_saved": 0,
-        "network_attempted": 0, "failures": [],
+        "network_attempted": 0, "failures": [], "website_checks": [],
     }
     firmographics_updated = 0
     contacts_updated = 0
@@ -1355,8 +1355,8 @@ def enrich_campaign_firmographics(
             force_refresh=True,
         )
         for key, value in batch_report.items():
-            if key == "failures":
-                report["failures"].extend(value or [])
+            if key in {"failures", "website_checks"}:
+                report[key].extend(value or [])
             else:
                 report[key] = report.get(key, 0) + int(value or 0)
 
