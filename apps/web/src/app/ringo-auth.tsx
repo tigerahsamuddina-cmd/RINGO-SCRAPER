@@ -5,7 +5,11 @@ import type { FormEvent, ReactNode } from "react";
 import Image from "next/image";
 import { ArrowRight, CheckCircle2, Copy, LockKeyhole, LogIn, ShieldCheck, Trash2, UserPlus, Users, XCircle } from "lucide-react";
 
-export const RINGO_API = (process.env.NEXT_PUBLIC_API_URL || "http://127.0.0.1:8000").replace(/\/$/, "");
+const DEFAULT_API_URL = process.env.NODE_ENV === "production"
+  ? "https://api.ringooutbound.com"
+  : "http://127.0.0.1:8000";
+
+export const RINGO_API = (process.env.NEXT_PUBLIC_API_URL || DEFAULT_API_URL).replace(/\/$/, "");
 
 export type RingoUser = {
   id: number;
@@ -237,7 +241,7 @@ export function RingoAuthGate({ children }: { children: ReactNode }) {
           if (!mounted) return;
           setUser(null);
           setStatus("signed-out");
-          if (err instanceof TypeError) setBootstrapMessage("The RINGO API could not be reached. Start the backend, then sign in again.");
+          if (err instanceof TypeError) setBootstrapMessage("RINGO couldn't reach its API. This preview's API URL or allowed frontend origin needs configuration.");
         });
     }
 
