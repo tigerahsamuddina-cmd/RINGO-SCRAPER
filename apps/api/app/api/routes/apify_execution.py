@@ -43,7 +43,7 @@ class ApifyExecutionToggle(BaseModel):
 @router.get("/{campaign_id}/apify-execution")
 def get_apify_execution_status(
     campaign_id: int,
-    owner: User = Depends(require_owner),
+    current_user: User = Depends(get_current_user),
     db: Session = Depends(get_db),
 ):
     if db.get(Campaign, campaign_id) is None:
