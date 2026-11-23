@@ -328,7 +328,7 @@ class CampaignApifyRunRequest(Base):
     requested_cost_cap_usd: Mapped[float] = mapped_column(Numeric(14, 6), default=0, nullable=False)
     reserved_cost_usd: Mapped[float] = mapped_column(Numeric(14, 6), default=0, nullable=False)
     actual_cost_usd: Mapped[float | None] = mapped_column(Numeric(14, 6), nullable=True)
-    budget_overrun: Mapped[bool] = mapped_column(Boolean, default=False, server_default=text("0"), nullable=False)
+    budget_overrun: Mapped[bool] = mapped_column(Boolean, default=False, server_default=text("false"), nullable=False)
     requested_by_email: Mapped[str] = mapped_column(String(320), nullable=False)
     approved_by_email: Mapped[str | None] = mapped_column(String(320), nullable=True)
     reviewed_by_email: Mapped[str | None] = mapped_column(String(320), nullable=True)
