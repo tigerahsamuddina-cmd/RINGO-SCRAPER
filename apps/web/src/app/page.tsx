@@ -3314,9 +3314,9 @@ function DashboardWorkspace() {
                   </div>
                 </div>
                 <div className="builder-info builder-info-muted">
-                  Company-size selections are saved with this campaign. RINGO can now read
-                  employee counts and company details explicitly published on company websites.
-                  Missing figures remain unknown; automatic size filtering is not enabled yet.
+                  Company-size selections are applied when a public employee count or range is found.
+                  Companies without published size data stay in manual review instead of being guessed
+                  or silently excluded.
                 </div>
               </section>
 
