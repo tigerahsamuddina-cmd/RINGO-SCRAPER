@@ -247,6 +247,21 @@ def test_campaign_execution_gate_requires_deployment_switch_and_owner_confirmati
         assert blocked.status_code == 409
         assert "deployment-level safety switch is OFF" in blocked.json()["detail"]
 
+        # Even after the API-side gate and token are configured, no campaign
+        # may be enabled until the separately deployed worker has checked in.
+        monkeypatch.setattr(settings, "apify_execution_master_switch", True)
+        monkeypatch.setattr(settings, "apify_api_token", "test-token")
+        worker_missing = client.post(
+            f"/api/campaigns/{campaign_id}/apify-execution",
+            json={
+                "enabled": True,
+                "confirmation": "ENABLE RINGO APIFY EXECUTION",
+                "note": "Enable the campaign run controls.",
+            },
+        )
+        assert worker_missing.status_code == 409
+        assert "dedicated Apify worker has no recent heartbeat" in worker_missing.json()["detail"]
+
     with SessionLocal() as db:
         policy = db.query(CampaignApifyExecutionPolicy).filter_by(campaign_id=campaign_id).one()
         assert policy.execution_enabled is False
