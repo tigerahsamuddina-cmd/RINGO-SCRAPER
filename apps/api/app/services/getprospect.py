@@ -26,8 +26,15 @@ TARGET_JOB_TITLES = [
     "Founder",
     "Co-Founder",
     "President",
+    "Owner",
+    "Business Owner",
+    "Managing Owner",
+    "General Manager",
     "Managing Director",
     "COO",
+    "Director of Operations",
+    "Operations Manager",
+    "Service Manager",
     "Chief Operating Officer",
     "VP Sales",
     "Vice President Sales",
@@ -55,8 +62,8 @@ MAX_PEOPLE_PER_COMPANY = 3
 
 DEPARTMENT_JOB_TITLES = {
     "executive": [
-        "CEO", "Founder", "Co-Founder", "President",
-        "Managing Director", "COO",
+        "CEO", "Founder", "Co-Founder", "Owner", "Business Owner",
+        "President", "General Manager", "Managing Director", "COO",
     ],
     "sales": [
         "VP Sales", "Vice President Sales", "Sales Director",
@@ -84,6 +91,9 @@ DEPARTMENT_JOB_TITLES = {
     "operations": [
         "COO", "Chief Operating Officer",
         "VP Operations", "Operations Director",
+        "Director of Operations", "General Manager",
+        "Operations Manager", "Service Manager",
+        "Field Operations Manager",
     ],
     "finance": [
         "CFO", "Chief Financial Officer",
@@ -302,7 +312,7 @@ class GetProspectProvider:
                 "job_titles": sorted(
                     title.casefold() for title in effective_titles
                 ),
-                "search_version": "organization-domain-v5-smart-titles-similar",
+                "search_version": "organization-domain-v6-home-services-titles",
             },
             sort_keys=True,
             separators=(",", ":"),
