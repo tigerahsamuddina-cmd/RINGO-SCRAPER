@@ -1466,11 +1466,15 @@ def enrich_campaign_firmographics(
             lead.source_urls = list(dict.fromkeys(
                 (lead.source_urls or []) + (candidate.get("source_urls") or [])
             ))
-            lead.firmographic_source = candidate.get("firmographic_source") or lead.firmographic_source
-            lead.firmographic_confidence = max(
-                float(lead.firmographic_confidence or 0),
-                float(candidate.get("firmographic_confidence") or 0),
-            ) or None
+            if website_only_facts:
+                lead.firmographic_source = candidate.get("firmographic_source")
+                lead.firmographic_confidence = candidate.get("firmographic_confidence")
+            else:
+                lead.firmographic_source = candidate.get("firmographic_source") or lead.firmographic_source
+                lead.firmographic_confidence = max(
+                    float(lead.firmographic_confidence or 0),
+                    float(candidate.get("firmographic_confidence") or 0),
+                ) or None
             after_firmographics = tuple(getattr(lead, field) for field in fields)
             if after_firmographics != before_firmographics:
                 firmographics_updated += 1
