@@ -111,10 +111,38 @@ def test_retry_delay_supports_http_date():
     assert 0 < delay <= 10
 
 
+def test_overpass_requests_are_spaced_across_searches(monkeypatch):
+    clock = {"now": 10.0}
+    sleeps = []
+
+    def fake_sleep(seconds):
+        sleeps.append(seconds)
+        clock["now"] += seconds
+
+    monkeypatch.setattr(osm.time, "monotonic", lambda: clock["now"])
+    monkeypatch.setattr(osm.time, "sleep", fake_sleep)
+    monkeypatch.setattr(
+        osm.settings,
+        "provider_min_interval_seconds",
+        1.1,
+    )
+
+    OpenStreetMapProvider._last_overpass_request = 9.0
+    provider = OpenStreetMapProvider()
+
+    provider._wait_for_overpass_slot()
+    provider._wait_for_overpass_slot()
+
+    assert sleeps == [1.0, 2.0]
+    assert OpenStreetMapProvider._last_overpass_request == 13.0
+    OpenStreetMapProvider._last_overpass_request = 0.0
+
+
 def test_search_uses_separate_overpass_request_timeout(monkeypatch):
     captured = {}
 
     provider = OpenStreetMapProvider()
+    monkeypatch.setattr(provider, "_wait_for_overpass_slot", lambda: None)
 
     monkeypatch.setattr(
         osm.settings,
