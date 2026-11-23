@@ -60,13 +60,14 @@ def get_apify_execution_status(
         "deployment_master_switch": bool(settings.apify_execution_master_switch),
         "apify_token_configured": bool(settings.apify_api_token),
         "campaign_execution_enabled": bool(policy.execution_enabled) if policy else False,
-        "worker_can_start_runs": bool(
+        "worker_dispatch_gates_open": bool(
             settings.apify_execution_master_switch
             and settings.apify_api_token
             and policy is not None
             and policy.execution_enabled
         ),
         "requires_owner_approval": True,
+        "worker_service_deployed_by_this_change": False,
         "run_requests": {
             "pending_approval": int(counts.get("PENDING_APPROVAL", 0)),
             "approved_staged": int(counts.get("APPROVED_STAGED", 0)),
