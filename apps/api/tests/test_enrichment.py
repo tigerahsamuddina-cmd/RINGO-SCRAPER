@@ -706,3 +706,86 @@ def test_website_fetch_does_not_retry_permanent_http_errors(monkeypatch):
 
     assert result is None
     assert len(attempts) == 1
+
+
+def test_website_fetch_reports_permanent_http_failure_details(monkeypatch):
+    monkeypatch.setattr(enrichment, "_is_public_url", lambda url: True)
+
+    def handler(request):
+        return httpx.Response(404, request=request)
+
+    diagnostics = {}
+    with httpx.Client(
+        transport=httpx.MockTransport(handler),
+        follow_redirects=False,
+    ) as client:
+        result = enrichment._fetch_html_with_final_url(
+            client,
+            "https://acme.test",
+            diagnostics=diagnostics,
+        )
+
+    assert result is None
+    assert diagnostics["category"] == "http_error"
+    assert diagnostics["http_status"] == 404
+    assert diagnostics["attempts"] == 1
+
+
+def test_website_fetch_reports_exhausted_server_retries(monkeypatch):
+    attempts = []
+    monkeypatch.setattr(enrichment, "_is_public_url", lambda url: True)
+    monkeypatch.setattr(enrichment.time, "sleep", lambda delay: None)
+
+    def handler(request):
+        attempts.append(request.url)
+        return httpx.Response(503, request=request)
+
+    diagnostics = {}
+    with httpx.Client(
+        transport=httpx.MockTransport(handler),
+        follow_redirects=False,
+    ) as client:
+        result = enrichment._fetch_html_with_final_url(
+            client,
+            "https://acme.test",
+            diagnostics=diagnostics,
+        )
+
+    assert result is None
+    assert len(attempts) == 3
+    assert diagnostics["category"] == "http_server_error"
+    assert diagnostics["http_status"] == 503
+    assert diagnostics["attempts"] == 3
+
+
+def test_enrichment_report_includes_company_website_failure_details(monkeypatch):
+    monkeypatch.setattr(enrichment.settings, "website_enrichment_enabled", True)
+    monkeypatch.setattr(enrichment.settings, "website_enrichment_max_leads", 50)
+
+    def failed_homepage(candidate):
+        return {
+            "_website_failure": {
+                "category": "timeout",
+                "message": "Website request timed out after retries.",
+                "attempts": 3,
+                "http_status": None,
+                "content_type": None,
+            }
+        }
+
+    monkeypatch.setattr(enrichment, "_enrich_one", failed_homepage)
+    report = enrichment.enrich_candidates([{
+        "company_name": "Acme Roofing",
+        "website": "https://acme.test",
+    }])
+
+    assert report["errors"] == 1
+    assert report["failures"] == [{
+        "company_name": "Acme Roofing",
+        "website": "https://acme.test/",
+        "category": "timeout",
+        "message": "Website request timed out after retries.",
+        "attempts": 3,
+        "http_status": None,
+        "content_type": None,
+    }]
