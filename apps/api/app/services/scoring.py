@@ -342,13 +342,13 @@ def score_lead(
         status = "company_only"
 
     selected_sizes = {
-        re.sub(r"\\s+", "", str(value).replace("–", "-").replace("—", "-").replace(",", ""))
+        re.sub(r"\s+", "", str(value).replace("–", "-").replace("—", "-").replace(",", ""))
         for value in (company_sizes or [])
         if str(value).strip()
     }
     if selected_sizes:
         employee_range = str(lead.get("employee_range") or "").replace("–", "-").replace("—", "-")
-        employee_range = re.sub(r"\\s+", "", employee_range).replace(",", "")
+        employee_range = re.sub(r"\s+", "", employee_range).replace(",", "")
         employee_count = lead.get("employee_count")
         if not employee_range and employee_count is not None:
             try:
