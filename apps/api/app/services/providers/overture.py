@@ -193,6 +193,12 @@ class OvertureProvider:
                         NOT IN ('closed', 'permanently_closed')
                 )
                 AND taxonomy.primary IN ({placeholders})
+            ORDER BY
+                CASE
+                    WHEN COALESCE(array_length(websites), 0) > 0 THEN 1
+                    ELSE 0
+                END DESC,
+                confidence DESC
             LIMIT ?
         """
 
