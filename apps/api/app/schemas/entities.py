@@ -128,6 +128,27 @@ class DiscoveryRequest(BaseModel):
         return result
 
 
+class LeadBulkDeleteRequest(BaseModel):
+    """Owner-authorized bulk deletion of explicitly selected campaign leads."""
+
+    ids: list[int] = Field(min_length=1, max_length=100)
+
+    @field_validator("ids")
+    @classmethod
+    def validate_selected_ids(cls, values: list[int]) -> list[int]:
+        normalized = []
+        seen = set()
+        for value in values:
+            if value < 1:
+                raise ValueError("Lead IDs must be positive integers.")
+            if value not in seen:
+                normalized.append(value)
+                seen.add(value)
+        if not normalized:
+            raise ValueError("Select at least one lead.")
+        return normalized
+
+
 class JobRead(BaseModel):
     model_config = ConfigDict(from_attributes=True)
     id: int
