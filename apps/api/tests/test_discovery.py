@@ -1375,3 +1375,36 @@ def test_overture_provider_budget_counts_unique_category_mappings():
 
     # Roofing, HVAC, plumbing, electrical, and the broad home-services union.
     assert len(keys) == 5
+
+
+def test_overture_category_deduplication_is_scoped_to_each_city():
+    houston_roofing = discovery._provider_search_identity(
+        OvertureProvider,
+        "Roofing",
+        "Houston, Texas, United States",
+    )
+    houston_residential_roofing = discovery._provider_search_identity(
+        OvertureProvider,
+        "Residential Roofing",
+        "Houston, Texas, United States",
+    )
+    dallas_roofing = discovery._provider_search_identity(
+        OvertureProvider,
+        "Roofing",
+        "Dallas, Texas, United States",
+    )
+
+    # Aliases deduplicate in the same city, but Houston and Dallas both run.
+    assert houston_roofing == houston_residential_roofing
+    assert houston_roofing != dallas_roofing
+
+
+def test_provider_search_identity_falls_back_to_industry_and_location():
+    class GenericProvider:
+        pass
+
+    assert discovery._provider_search_identity(
+        GenericProvider(),
+        "HVAC",
+        " Houston, Texas ",
+    ) == ("hvac", "houston, texas")
