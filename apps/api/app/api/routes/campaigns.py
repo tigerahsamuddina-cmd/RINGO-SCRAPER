@@ -265,7 +265,7 @@ def update_campaign_apify_execution_policy(
         newly_blocked_pricing = set(policy.allowed_pricing_models or []) - set(payload.allowed_pricing_models)
         staged_requests = list(db.scalars(select(CampaignApifyRunRequest).where(
             CampaignApifyRunRequest.campaign_id == campaign_id,
-            CampaignApifyRunRequest.status.in_(["APPROVED_STAGED", "RUNNING"]),
+            CampaignApifyRunRequest.status.in_(["APPROVED_STAGED", "STARTING", "RUNNING"]),
         )).all())
         conflicts = [
             item for item in staged_requests
