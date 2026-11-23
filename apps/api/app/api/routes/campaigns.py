@@ -30,7 +30,7 @@ from app.services.providers.apify import ApifyProvider, ApifyProviderError
 from app.services.providers.hunter import HunterProvider, HunterProviderError, normalize_domain as hunter_normalize_domain
 from app.services.scoring import score_lead
 from app.services.lead_quality import review_lead_quality
-from app.services.enrichment import is_valid_business_email
+from app.services.enrichment import is_valid_business_email, enrich_candidates
 
 
 router = APIRouter(
@@ -1237,6 +1237,158 @@ def enrich_campaign_decision_makers(
         "companies_with_websites": len(candidates),
         "decision_makers_found": report.get("people_found", 0),
         "updated_leads": updated_leads,
+        "provider_report": report,
+    }
+
+
+@router.post("/{campaign_id}/firmographics")
+def enrich_campaign_firmographics(
+    campaign_id: int,
+    limit: int = Query(default=100, ge=1, le=500),
+    db: Session = Depends(get_db),
+):
+    """Refresh public website firmographics for existing company prospects.
+
+    Only facts explicitly published in Schema.org JSON-LD are stored. Missing
+    employee counts or revenue are left unknown rather than estimated.
+    """
+    campaign = db.get(Campaign, campaign_id)
+    if campaign is None:
+        raise HTTPException(404, "Campaign not found")
+
+    leads = list(db.scalars(
+        select(Lead)
+        .where(Lead.campaign_id == campaign_id, Lead.website.is_not(None))
+        .order_by(Lead.score.desc(), Lead.company_name.asc())
+        .limit(limit)
+    ).all())
+
+    candidates = []
+    candidate_leads = []
+    for lead in leads:
+        candidate = {
+            "company_name": lead.company_name,
+            "website": lead.website,
+            "country": lead.country,
+            "phones": list(lead.phones or []),
+            "emails": list(lead.emails or []),
+            "decision_makers": list(lead.decision_makers or []),
+            "description": lead.description,
+            "source_names": list(lead.source_names or []),
+            "source_urls": list(lead.source_urls or []),
+            "employee_count": None,
+            "employee_range": None,
+            "annual_revenue": None,
+            "founded_year": None,
+            "company_type": None,
+            "headquarters": None,
+            "firmographic_source": None,
+            "firmographic_confidence": None,
+        }
+        candidates.append(candidate)
+        candidate_leads.append(lead)
+
+    try:
+        batch_size = max(1, min(int(settings.website_enrichment_max_leads), 50))
+    except (TypeError, ValueError):
+        batch_size = 12
+
+    report = {
+        "attempted": 0, "enriched": 0, "errors": 0, "skipped": 0,
+        "cache_hits": 0, "cache_misses": 0, "cache_saved": 0,
+        "network_attempted": 0,
+    }
+    firmographics_updated = 0
+    contacts_updated = 0
+    fields = (
+        "employee_count", "employee_range", "annual_revenue",
+        "founded_year", "company_type", "headquarters",
+        "firmographic_source", "firmographic_confidence",
+    )
+    targeting = campaign.targeting or {}
+
+    for start in range(0, len(candidates), batch_size):
+        batch_candidates = candidates[start:start + batch_size]
+        batch_leads = candidate_leads[start:start + batch_size]
+        batch_report = enrich_candidates(
+            batch_candidates,
+            db=db,
+            force_refresh=True,
+        )
+        for key, value in batch_report.items():
+            report[key] = report.get(key, 0) + int(value or 0)
+
+        for lead, candidate in zip(batch_leads, batch_candidates):
+            before_firmographics = tuple(getattr(lead, field) for field in fields)
+            for field in fields:
+                value = candidate.get(field)
+                if value is not None:
+                    setattr(lead, field, value)
+            after_firmographics = tuple(getattr(lead, field) for field in fields)
+            if after_firmographics != before_firmographics:
+                firmographics_updated += 1
+
+            old_contacts = (
+                list(lead.emails or []),
+                list(lead.phones or []),
+                list(lead.decision_makers or []),
+                lead.description,
+            )
+            lead.emails = candidate.get("emails") or []
+            lead.phones = candidate.get("phones") or []
+            lead.decision_makers = merge_decision_makers(
+                lead.decision_makers or [],
+                candidate.get("decision_makers") or [],
+                limit=20,
+            )
+            if not lead.description and candidate.get("description"):
+                lead.description = candidate["description"]
+            lead.source_names = list(dict.fromkeys(
+                (lead.source_names or []) + (candidate.get("source_names") or [])
+            ))
+            lead.source_urls = list(dict.fromkeys(
+                (lead.source_urls or []) + (candidate.get("source_urls") or [])
+            ))
+            new_contacts = (
+                list(lead.emails or []),
+                list(lead.phones or []),
+                list(lead.decision_makers or []),
+                lead.description,
+            )
+            if new_contacts != old_contacts:
+                contacts_updated += 1
+
+            score, status, notes = score_lead(
+                {
+                    "company_name": lead.company_name,
+                    "website": lead.website,
+                    "industry": lead.industry,
+                    "description": lead.description,
+                    "country": lead.country,
+                    "phones": lead.phones or [],
+                    "emails": lead.emails or [],
+                    "decision_makers": lead.decision_makers or [],
+                    "industry_match": lead.industry_match,
+                    "location_match": lead.location_match,
+                },
+                campaign.industry,
+                campaign.location,
+                decision_maker_titles=targeting.get("decision_maker_titles") or None,
+                decision_maker_departments=targeting.get("decision_maker_departments") or None,
+                target_industries=targeting.get("industries") or None,
+            )
+            lead.score = score
+            lead.status = status
+            lead.validation_notes = notes
+            lead.updated_at = datetime.now(timezone.utc)
+
+    db.commit()
+    return {
+        "campaign_id": campaign_id,
+        "companies_considered": len(leads),
+        "companies_with_websites": len(candidates),
+        "firmographics_updated": firmographics_updated,
+        "contacts_updated": contacts_updated,
         "provider_report": report,
     }
 
