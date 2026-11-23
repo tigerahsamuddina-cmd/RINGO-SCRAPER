@@ -1381,6 +1381,11 @@ def enrich_campaign_firmographics(
                 report[key].extend(value or [])
             else:
                 report[key] = report.get(key, 0) + int(value or 0)
+        batch_failed_companies = {
+            str(item.get("company_name") or "").strip().casefold()
+            for item in (batch_report.get("failures") or [])
+            if item.get("company_name")
+        }
 
         for candidate in batch_candidates:
             if candidate.get("employee_count") is not None:
@@ -1423,13 +1428,18 @@ def enrich_campaign_firmographics(
 
         for lead, candidate in zip(batch_leads, batch_candidates):
             before_firmographics = tuple(getattr(lead, field) for field in fields)
+            website_fetch_failed = (
+                str(lead.company_name or "").strip().casefold()
+                in batch_failed_companies
+            )
             existing_sources = {
                 source.strip().casefold()
                 for source in str(lead.firmographic_source or "").split(";")
                 if source.strip()
             }
             website_only_facts = (
-                any("company website" in source for source in existing_sources)
+                not website_fetch_failed
+                and any("company website" in source for source in existing_sources)
                 and not any(
                     provider in source
                     for source in existing_sources
@@ -1453,7 +1463,7 @@ def enrich_campaign_firmographics(
                 })
                 lead.public_data[provider] = merged_details
 
-            if lead.website:
+            if lead.website and not website_fetch_failed:
                 website_evidence = candidate.get("website_firmographic_evidence") or {}
                 if website_evidence:
                     lead.public_data["website_firmographics"] = website_evidence
