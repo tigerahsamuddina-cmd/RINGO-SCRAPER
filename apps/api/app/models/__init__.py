@@ -11,6 +11,7 @@ from app.models.entities import (
     CampaignApifyExecutionPolicy,
     CampaignApifyRunRequest,
     CampaignApifySpendLedger,
+    CampaignApifyDatasetItem,
 )
 
 __all__ = [
@@ -26,4 +27,5 @@ __all__ = [
     "CampaignApifyExecutionPolicy",
     "CampaignApifyRunRequest",
     "CampaignApifySpendLedger",
+    "CampaignApifyDatasetItem",
 ]
