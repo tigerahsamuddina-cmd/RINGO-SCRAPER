@@ -3133,6 +3133,34 @@ export default function DashboardPage() {
   );
 }
 
+function CompanyLogo({ name, website }: { name: string; website: string | null }) {
+  const [failed, setFailed] = useState(false);
+  const domain = website
+    ? (website.replace(/^https?:\\/\\//i, "").replace(/^www\\./i, "").split(/[/?#]/)[0] || "")
+    : "";
+  const logoUrl = domain
+    ? `https://www.google.com/s2/favicons?domain=${encodeURIComponent(domain)}&sz=128`
+    : "";
+
+  return (
+    <div className="company-avatar company-logo" aria-label={`${name} logo`}>
+      {logoUrl && !failed ? (
+        <img
+          src={logoUrl}
+          alt=""
+          width={36}
+          height={36}
+          loading="lazy"
+          referrerPolicy="no-referrer"
+          onError={() => setFailed(true)}
+        />
+      ) : (
+        <span>{initials(name)}</span>
+      )}
+    </div>
+  );
+}
+
 function FragmentLead({
   lead,
   selectable,
@@ -3168,7 +3196,7 @@ function FragmentLead({
         )}
         <td>
           <div className="company-cell">
-            <div className="company-avatar">{initials(lead.company_name)}</div>
+            <CompanyLogo name={lead.company_name} website={lead.website} />
             <div className="company-copy">
               <button onClick={onToggle} className="company-name-button">{lead.company_name}<ChevronRight size={13} /></button>
               {website ? <a href={website} target="_blank" rel="noreferrer">{website.replace(/^https?:\/\//, "").replace(/^www\./, "")} <ExternalLink size={11} /></a> : <span>Website not found</span>}
