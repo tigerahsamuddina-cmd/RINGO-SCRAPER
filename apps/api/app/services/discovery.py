@@ -164,6 +164,17 @@ def _build_campaign_search_locations(campaign) -> list[str]:
     return locations
 
 
+def _provider_industry_search_keys(provider, industries) -> set:
+    supports = getattr(provider, "supports_industry", None)
+    search_key = getattr(provider, "industry_search_key", None)
+    return {
+        search_key(industry) if callable(search_key)
+        else industry.casefold().strip()
+        for industry in industries
+        if not callable(supports) or supports(industry)
+    }
+
+
 def _campaign_search_industries(campaign) -> list[str]:
     targeting = campaign.targeting or {}
 
@@ -581,16 +592,10 @@ def run_discovery_job(
         osm_search_budget = 4
         provider_limits = {}
         for provider_instance in providers:
-            supports = getattr(provider_instance, "supports_industry", None)
-            search_key = getattr(
-                provider_instance, "industry_search_key", None
+            supported_keys = _provider_industry_search_keys(
+                provider_instance,
+                industries,
             )
-            supported_keys = {
-                search_key(industry) if callable(search_key)
-                else industry.casefold().strip()
-                for industry in industries
-                if not callable(supports) or supports(industry)
-            }
             eligible_combinations = len(supported_keys) * len(locations)
             if provider_instance.name.casefold().startswith("openstreetmap"):
                 eligible_combinations = min(
