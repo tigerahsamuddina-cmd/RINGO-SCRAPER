@@ -711,6 +711,7 @@ def test_website_cache_persists_across_discovery_campaigns(monkeypatch):
     discovery.run_discovery_job(
         second_job_id,
         test_session_factory,
+        selected_providers=["OpenStreetMap / Overpass"],
     )
 
     with test_session_factory() as db:
