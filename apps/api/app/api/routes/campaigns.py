@@ -159,7 +159,7 @@ def remove_campaign_apify_actor(
     active_requests = list(db.scalars(select(CampaignApifyRunRequest).where(
         CampaignApifyRunRequest.campaign_id == campaign_id,
         CampaignApifyRunRequest.actor_id == actor_id,
-        CampaignApifyRunRequest.status.in_(["APPROVED_STAGED", "RUNNING"]),
+        CampaignApifyRunRequest.status.in_(["APPROVED_STAGED", "STARTING", "RUNNING"]),
     ).with_for_update()).all())
     if any(item.status == "RUNNING" for item in active_requests):
         raise HTTPException(409, "This Actor has a running request and cannot be removed until that run is settled.")
@@ -178,7 +178,7 @@ def remove_campaign_apify_actor(
         CampaignApifyRunRequest.status == "PENDING_APPROVAL",
     )).all())
     for item in pending_requests + active_requests:
-        if item.status == "APPROVED_STAGED" and policy is not None:
+        if item.status in {"APPROVED_STAGED", "STARTING"} and policy is not None:
             reservation = float(item.reserved_cost_usd or 0)
             policy.reserved_spend_usd = max(0.0, policy.reserved_spend_usd - reservation)
             policy.reserved_run_count = max(0, policy.reserved_run_count - 1)
