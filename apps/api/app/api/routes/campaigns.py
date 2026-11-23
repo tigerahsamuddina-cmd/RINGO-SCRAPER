@@ -1293,6 +1293,8 @@ def enrich_campaign_firmographics(
             "firmographic_source": None,
             "firmographic_confidence": None,
             "public_data": dict(lead.public_data or {}),
+            "firmographic_source": lead.firmographic_source,
+            "firmographic_confidence": lead.firmographic_confidence,
         }
         candidates.append(candidate)
         candidate_leads.append(lead)
@@ -1369,6 +1371,17 @@ def enrich_campaign_firmographics(
                     if value is not None and value != ""
                 })
                 lead.public_data[provider] = merged_details
+            lead.source_names = list(dict.fromkeys(
+                (lead.source_names or []) + (candidate.get("source_names") or [])
+            ))
+            lead.source_urls = list(dict.fromkeys(
+                (lead.source_urls or []) + (candidate.get("source_urls") or [])
+            ))
+            lead.firmographic_source = candidate.get("firmographic_source") or lead.firmographic_source
+            lead.firmographic_confidence = max(
+                float(lead.firmographic_confidence or 0),
+                float(candidate.get("firmographic_confidence") or 0),
+            ) or None
             after_firmographics = tuple(getattr(lead, field) for field in fields)
             if after_firmographics != before_firmographics:
                 firmographics_updated += 1
