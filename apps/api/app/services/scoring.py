@@ -47,16 +47,20 @@ def assess_industry_match(
     """Verify relevance against campaign target industries, not its UI fallback label."""
 
     if target_industries:
-        normalized_targets = [
-            str(value).strip()
-            for value in target_industries
-            if str(value).strip()
-            and str(value).strip().casefold() not in {"other", "general"}
-        ]
-        if normalized_targets:
+        supported_targets = []
+        for value in target_industries:
+            target_value = str(value).strip()
+            key = target_value.casefold()
+            if any(term in key for term in (
+                "hvac", "air conditioning", "heating", "plumbing",
+                "plumber", "roofing", "roofer", "electrical",
+                "electrician",
+            )):
+                supported_targets.append(target_value)
+        if supported_targets:
             return any(
                 assess_industry_match(lead, target)
-                for target in normalized_targets
+                for target in supported_targets
             )
 
     original_match = bool(lead.get("industry_match"))
