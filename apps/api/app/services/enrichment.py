@@ -42,6 +42,48 @@ BLOCKED_EMAIL_LOCAL = re.compile(
     re.IGNORECASE,
 )
 
+# Common form placeholders that occasionally leak into scraped contact fields.
+# This deliberately blocks only exact generic local parts; real named contacts
+# at public mailbox providers remain usable but are classified as personal.
+PLACEHOLDER_EMAIL_LOCAL_PARTS = frozenset({
+    "your",
+    "youremail",
+    "yourname",
+    "name",
+    "email",
+    "user",
+    "test",
+    "sample",
+    "example",
+    "firstname",
+    "lastname",
+    "enteremail",
+    "placeholder",
+})
+
+PERSONAL_EMAIL_DOMAINS = frozenset({
+    "gmail.com",
+    "googlemail.com",
+    "yahoo.com",
+    "yahoo.co.uk",
+    "yahoo.ca",
+    "outlook.com",
+    "hotmail.com",
+    "hotmail.co.uk",
+    "live.com",
+    "msn.com",
+    "icloud.com",
+    "me.com",
+    "mac.com",
+    "aol.com",
+    "proton.me",
+    "protonmail.com",
+    "gmx.com",
+    "mail.com",
+    "yandex.com",
+    "fastmail.com",
+})
+
 
 def is_valid_business_email(value: str) -> bool:
     """Validate address syntax and domain structure, not deliverability."""
@@ -63,7 +105,7 @@ def is_valid_business_email(value: str) -> bool:
     normalized = validated.normalized.strip().lower()
     local, domain = normalized.rsplit("@", 1)
 
-    if BLOCKED_EMAIL_LOCAL.search(local):
+    if BLOCKED_EMAIL_LOCAL.search(local) or local in PLACEHOLDER_EMAIL_LOCAL_PARTS:
         return False
 
     if any(
