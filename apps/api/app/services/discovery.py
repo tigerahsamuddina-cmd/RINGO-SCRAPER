@@ -175,6 +175,17 @@ def _provider_industry_search_keys(provider, industries) -> set:
     }
 
 
+def _provider_search_identity(provider, industry: str, location: str) -> tuple:
+    """Deduplicate category aliases per location, never across distinct locations."""
+    search_key = getattr(provider, "industry_search_key", None)
+    industry_key = (
+        search_key(industry)
+        if callable(search_key)
+        else industry.casefold().strip()
+    )
+    return industry_key, location.casefold().strip()
+
+
 def _campaign_search_industries(campaign) -> list[str]:
     targeting = campaign.targeting or {}
 
@@ -696,8 +707,12 @@ def run_discovery_job(
                         continue
 
                     if callable(industry_search_key):
-                        industry_key = industry_search_key(industry)
-                        if industry_key in searched_industry_keys:
+                        search_identity = _provider_search_identity(
+                            provider,
+                            industry,
+                            location,
+                        )
+                        if search_identity in searched_industry_keys:
                             logs.append({
                                 "provider": provider.name,
                                 "industry": industry,
@@ -705,15 +720,16 @@ def run_discovery_job(
                                 "status": "skipped",
                                 "found": 0,
                                 "message": (
-                                    "Skipped duplicate provider category mapping; "
-                                    "an equivalent industry was already searched."
+                                    "Skipped duplicate provider category mapping "
+                                    "for this location; an equivalent industry "
+                                    "was already searched."
                                 ),
                             })
                             _persist_job_progress(
                                 db, job, logs, collected, providers_used
                             )
                             continue
-                        searched_industry_keys.add(industry_key)
+                        searched_industry_keys.add(search_identity)
 
                     progress_entry = {
                         "provider": provider.name,
