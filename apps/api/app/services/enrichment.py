@@ -475,7 +475,9 @@ def _extract_published_firmographics(
         re.IGNORECASE,
     )
     first_person_workforce = re.compile(
-        r"\bwe\b.{0,100}\b(?:employ|have|are|consist of|include)\b"
+        r"\bwe\s+(?:currently\s+)?(?:employ|employs|employed)\b"
+        r"|\bwe\s+have\s+(?:a team of\s+)?(?:more than\s+|over\s+|at least\s+)?"
+        r"[\d,]+\s+(?:employees|people|team members)\b"
         r"|\bour\s+(?:company|team|workforce|staff)\b",
         re.IGNORECASE,
     )
