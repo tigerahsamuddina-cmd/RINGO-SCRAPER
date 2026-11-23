@@ -6,7 +6,7 @@ import json
 from datetime import datetime, timedelta, timezone
 
 from fastapi import APIRouter, BackgroundTasks, Depends, HTTPException, Query, Response
-from sqlalchemy import case, func, select, update
+from sqlalchemy import case, delete as sa_delete, func, select, update
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
 
@@ -19,7 +19,7 @@ from app.schemas.entities import (
     ApifyExecutionPolicyUpdate, ApifyRunApproval, ApifyRunRejection,
     ApifyRunRequestCreate, ApifyRunRequestRead, ApifySpendLedgerRead,
     CampaignCreate, CampaignRead,
-    DiscoveryRequest, JobRead, LeadRead,
+    DiscoveryRequest, JobRead, LeadBulkDeleteRequest, LeadRead,
 )
 from app.services.auth import get_current_user, require_owner
 from app.services.apify_accounting import ApifyAccountingError, settle_apify_run
@@ -1216,6 +1216,67 @@ def list_jobs(campaign_id: int, db: Session = Depends(get_db)):
     if not db.get(Campaign, campaign_id):
         raise HTTPException(404, "Campaign not found")
     return list(db.scalars(select(DiscoveryJob).where(DiscoveryJob.campaign_id == campaign_id).order_by(DiscoveryJob.created_at.desc()).limit(25)).all())
+
+
+@router.delete("/{campaign_id}/leads")
+def bulk_delete_campaign_leads(
+    campaign_id: int,
+    payload: LeadBulkDeleteRequest,
+    current_user: User = Depends(require_owner),
+    db: Session = Depends(get_db),
+):
+    """Permanently delete up to 100 explicitly selected leads from one campaign.
+
+    Only the founder/owner may use this operation. Deletion is blocked while a
+    discovery job is queued or running, so an in-flight job cannot immediately
+    recreate or mutate records while the owner is cleaning the list.
+    """
+    campaign = db.get(Campaign, campaign_id)
+    if campaign is None:
+        raise HTTPException(status_code=404, detail="Campaign not found.")
+
+    active_job = db.scalar(
+        select(DiscoveryJob.id)
+        .where(
+            DiscoveryJob.campaign_id == campaign_id,
+            DiscoveryJob.status.in_(["queued", "running"]),
+        )
+        .limit(1)
+    )
+    if active_job is not None:
+        raise HTTPException(
+            status_code=409,
+            detail="Wait for the active discovery run to finish before deleting prospects.",
+        )
+
+    selected_ids = payload.ids
+    matching_ids = list(
+        db.scalars(
+            select(Lead.id).where(
+                Lead.campaign_id == campaign_id,
+                Lead.id.in_(selected_ids),
+            )
+        ).all()
+    )
+    if set(matching_ids) != set(selected_ids):
+        raise HTTPException(
+            status_code=404,
+            detail="One or more selected prospects were not found in this campaign. Refresh the list and try again.",
+        )
+
+    result = db.execute(
+        sa_delete(Lead).where(
+            Lead.campaign_id == campaign_id,
+            Lead.id.in_(selected_ids),
+        )
+    )
+    db.commit()
+
+    return {
+        "campaign_id": campaign_id,
+        "deleted_count": result.rowcount or len(selected_ids),
+        "deleted_ids": selected_ids,
+    }
 
 
 @router.get("/{campaign_id}/leads", response_model=list[LeadRead])
