@@ -1840,6 +1840,7 @@ html[data-theme="dark"] .campaign-row.selected {
 html[data-theme="dark"] .lead-table .company-name-button,
 html[data-theme="dark"] .company-copy strong,
 html[data-theme="dark"] .people-count-button,
+html[data-theme="dark"] .people-preview b,
 html[data-theme="dark"] .campaign-row-copy strong,
 html[data-theme="dark"] .detail-heading h3,
 html[data-theme="dark"] .person-info strong {
