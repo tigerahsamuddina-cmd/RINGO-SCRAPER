@@ -109,6 +109,29 @@ class CampaignRead(BaseModel):
 class DiscoveryRequest(BaseModel):
     limit: int = Field(default=settings.discovery_default_limit, ge=1, le=settings.discovery_max_limit)
     locations: list[str] = Field(default_factory=list, max_length=100)
+    providers: list[str] = Field(default_factory=list, min_length=1, max_length=4)
+
+    @field_validator("providers")
+    @classmethod
+    def validate_providers(cls, values: list[str]) -> list[str]:
+        allowed = {
+            "Geoapify",
+            "Foursquare Places",
+            "OpenStreetMap / Overpass",
+            "Overture Maps",
+        }
+        result = []
+        seen = set()
+        for raw in values:
+            value = raw.strip()
+            if value not in allowed:
+                raise ValueError(f"Unsupported discovery provider: {value}")
+            if value not in seen:
+                result.append(value)
+                seen.add(value)
+        if not result:
+            raise ValueError("Select at least one discovery provider.")
+        return result
 
     @field_validator("locations")
     @classmethod
