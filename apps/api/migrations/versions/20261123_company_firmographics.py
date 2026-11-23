@@ -29,14 +29,14 @@ FIRMOGRAPHIC_COLUMNS = (
 
 
 def upgrade() -> None:
-    for table in ("leads", "website_enrichment_cache"):
+    for table in ("leads",):
         with op.batch_alter_table(table) as batch_op:
             for name, column_type, nullable in FIRMOGRAPHIC_COLUMNS:
                 batch_op.add_column(sa.Column(name, column_type, nullable=nullable))
 
 
 def downgrade() -> None:
-    for table in ("website_enrichment_cache", "leads"):
+    for table in ("leads",):
         with op.batch_alter_table(table) as batch_op:
             for name, _, _ in reversed(FIRMOGRAPHIC_COLUMNS):
                 batch_op.drop_column(name)
