@@ -373,3 +373,37 @@ class CampaignApifySpendLedger(Base):
     created_at: Mapped[datetime] = mapped_column(
         DateTime(timezone=True), default=utcnow, nullable=False
     )
+
+
+class CampaignApifyDatasetItem(Base):
+    """Auditable raw Actor dataset item with an idempotent lead-import outcome."""
+
+    __tablename__ = "campaign_apify_dataset_items"
+    __table_args__ = (
+        UniqueConstraint("run_request_id", "item_key", name="uq_apify_dataset_request_item"),
+        Index("ix_apify_dataset_items_campaign_status", "campaign_id", "import_status"),
+    )
+
+    id: Mapped[int] = mapped_column(Integer, primary_key=True)
+    campaign_id: Mapped[int] = mapped_column(
+        ForeignKey("campaigns.id", ondelete="CASCADE"), nullable=False
+    )
+    run_request_id: Mapped[int] = mapped_column(
+        ForeignKey("campaign_apify_run_requests.id", ondelete="CASCADE"), nullable=False
+    )
+    item_key: Mapped[str] = mapped_column(String(64), nullable=False)
+    payload: Mapped[dict] = mapped_column(JSON, nullable=False)
+    normalized_dedupe_key: Mapped[str | None] = mapped_column(String(300), nullable=True)
+    imported_lead_id: Mapped[int | None] = mapped_column(
+        ForeignKey("leads.id", ondelete="SET NULL"), nullable=True
+    )
+    import_status: Mapped[str] = mapped_column(
+        String(24), default="PENDING", server_default=text("'PENDING'"), nullable=False
+    )
+    import_note: Mapped[str | None] = mapped_column(String(500), nullable=True)
+    created_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), default=utcnow, nullable=False
+    )
+    updated_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), default=utcnow, onupdate=utcnow, nullable=False
+    )
