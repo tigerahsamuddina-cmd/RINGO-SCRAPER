@@ -187,6 +187,17 @@ type ApifyExecutionPolicy = {
   updated_at: string | null;
 };
 
+type ApifyExecutionStatus = {
+  campaign_id: number;
+  deployment_master_switch: boolean;
+  apify_token_configured: boolean;
+  campaign_execution_enabled: boolean;
+  worker_can_start_runs: boolean;
+  requires_owner_approval: boolean;
+  run_requests: Record<string, number>;
+  warning: string;
+};
+
 type ApifyRunRequest = {
   id: number;
   campaign_id: number;
@@ -384,6 +395,9 @@ function DashboardWorkspace() {
   const [actorPolicyLoading, setActorPolicyLoading] = useState(false);
   const [actorPolicySaving, setActorPolicySaving] = useState(false);
   const [actorPolicyMessage, setActorPolicyMessage] = useState("");
+  const [actorExecutionStatus, setActorExecutionStatus] = useState<ApifyExecutionStatus | null>(null);
+  const [actorExecutionStatusMessage, setActorExecutionStatusMessage] = useState("");
+  const [actorExecutionToggleSaving, setActorExecutionToggleSaving] = useState(false);
   const [actorRunRequests, setActorRunRequests] = useState<ApifyRunRequest[]>([]);
   const [actorRunRequestsLoading, setActorRunRequestsLoading] = useState(false);
   const [actorRunRequestMessage, setActorRunRequestMessage] = useState("");
@@ -524,6 +538,17 @@ function DashboardWorkspace() {
     }
   }, []);
 
+  const loadActorExecutionStatus = useCallback(async (campaignId: number) => {
+    setActorExecutionStatusMessage("");
+    try {
+      const result = await api<ApifyExecutionStatus>(`/campaigns/${campaignId}/apify-execution`);
+      setActorExecutionStatus(result);
+    } catch (err) {
+      setActorExecutionStatus(null);
+      setActorExecutionStatusMessage(err instanceof Error ? err.message : "Could not load execution status.");
+    }
+  }, []);
+
   const loadActorRunRequests = useCallback(async (campaignId: number) => {
     setActorRunRequestsLoading(true);
     setActorRunRequestMessage("");
@@ -622,6 +647,81 @@ function DashboardWorkspace() {
     }
   }
 
+  async function toggleCampaignActorExecution(enabled: boolean) {
+    const campaignId = activeId;
+    if (campaignId === null || user.role !== "owner") return;
+    const phrase = enabled ? "ENABLE RINGO APIFY EXECUTION" : "DISABLE RINGO APIFY EXECUTION";
+    const entered = window.prompt(`To ${enabled ? "enable" : "disable"} this campaign's Apify execution, type exactly:\\n\\n${phrase}`);
+    if (entered !== phrase) return;
+    setActorExecutionToggleSaving(true);
+    setActorPolicyMessage("");
+    try {
+      await api<ApifyExecutionStatus>(`/campaigns/${campaignId}/apify-execution`, {
+        method: "POST",
+        body: JSON.stringify({
+          enabled,
+          confirmation: entered,
+          note: enabled
+            ? "Owner explicitly enabled this campaign after reviewing its execution controls."
+            : "Owner explicitly disabled this campaign and requested running Actors be aborted.",
+        }),
+      });
+      setActorPolicyMessage(enabled
+        ? "Campaign execution gate enabled. Only individually approved requests can be dispatched by the separately deployed worker."
+        : "Campaign execution gate disabled. Abort requests were sent for any tracked running Actors.");
+      await Promise.all([
+        loadActorExecutionStatus(campaignId),
+        loadActorPolicy(campaignId),
+        loadActorRunRequests(campaignId),
+        loadActorSpendLedger(campaignId),
+      ]);
+    } catch (err) {
+      setActorPolicyMessage(err instanceof Error ? err.message : "Could not update campaign execution.");
+      await loadActorExecutionStatus(campaignId);
+    } finally {
+      setActorExecutionToggleSaving(false);
+    }
+  }
+
+  async function abortActorRun(request: ApifyRunRequest) {
+    const campaignId = activeId;
+    if (campaignId === null || user.role !== "owner" || !request.apify_run_id) return;
+    if (!window.confirm(`Abort the tracked Apify run for "${request.actor_title}"? The worker will still reconcile any confirmed charge.`)) return;
+    setActorRunActionId(request.id);
+    try {
+      const result = await api<{ apify_status: string }>(
+        `/campaigns/${campaignId}/apify-run-requests/${request.id}/abort`,
+        { method: "POST" }
+      );
+      setActorRunRequestMessage(`Abort requested. Apify reports ${result.apify_status}; final billing will be reconciled after completion.`);
+      await loadActorRunRequests(campaignId);
+    } catch (err) {
+      setActorRunRequestMessage(err instanceof Error ? err.message : "Could not abort this Actor run.");
+    } finally {
+      setActorRunActionId(null);
+    }
+  }
+
+  async function importActorDataset(request: ApifyRunRequest) {
+    const campaignId = activeId;
+    if (campaignId === null || user.role !== "owner") return;
+    setActorRunActionId(request.id);
+    try {
+      const result = await api<{ result: { inserted: number; updated: number; skipped: number } }>(
+        `/campaigns/${campaignId}/apify-run-requests/${request.id}/import-dataset`,
+        { method: "POST" }
+      );
+      setActorRunRequestMessage(
+        `Dataset imported: ${result.result.inserted} new, ${result.result.updated} merged, ${result.result.skipped} skipped. Imported companies remain unqualified for review.`
+      );
+      await refreshCampaign(campaignId);
+    } catch (err) {
+      setActorRunRequestMessage(err instanceof Error ? err.message : "Could not import the Apify dataset.");
+    } finally {
+      setActorRunActionId(null);
+    }
+  }
+
   async function refreshActorRunStatus(request: ApifyRunRequest) {
     const campaignId = activeId;
     if (campaignId === null || !request.apify_run_id || user.role !== "owner") return;
@@ -705,8 +805,12 @@ function DashboardWorkspace() {
         { method: "PUT", body: JSON.stringify(payload) }
       );
       setActorPolicy(result);
-      setActorPolicyMessage("Safety limits saved. Actor execution is still disabled.");
-      await Promise.all([loadActorRunRequests(campaignId), loadActorSpendLedger(campaignId)]);
+      setActorPolicyMessage("Safety limits saved. For safety, changing campaign limits locks execution until the owner explicitly enables it again.");
+      await Promise.all([
+        loadActorExecutionStatus(campaignId),
+        loadActorRunRequests(campaignId),
+        loadActorSpendLedger(campaignId),
+      ]);
     } catch (err) {
       setActorPolicyMessage(err instanceof Error ? err.message : "Could not save Actor safety limits.");
     } finally {
@@ -730,11 +834,13 @@ function DashboardWorkspace() {
 
   useEffect(() => {
     if (activeView === "actors" && activeId !== null) {
+      void loadActorExecutionStatus(activeId);
       void loadActorPolicy(activeId);
     } else {
       setActorPolicy(null);
+      setActorExecutionStatus(null);
     }
-  }, [activeView, activeId, loadActorPolicy]);
+  }, [activeView, activeId, loadActorExecutionStatus, loadActorPolicy]);
 
   useEffect(() => {
     if (activeView === "actors" && activeId !== null) {
@@ -743,6 +849,7 @@ function DashboardWorkspace() {
     } else {
       setActorRunRequests([]);
       setActorSpendLedger([]);
+      setActorExecutionStatus(null);
     }
   }, [activeView, activeId, loadActorRunRequests, loadActorSpendLedger]);
 
@@ -1877,7 +1984,7 @@ function DashboardWorkspace() {
                   <>
                     <div className="actor-policy-notice">
                       <ShieldCheck size={16} />
-                      <span>These are staged guardrails only. RINGO has no Actor execution endpoint enabled. Important: an Actor marked FREE can still incur Apify platform charges for compute, proxies, data transfer and storage. The run cap and campaign budget below cover total Apify cost for every pricing model.</span>
+                      <span>Actor runs are dispatched only by a separate worker after campaign enablement and individual owner approval. FREE Actors can still incur Apify compute, proxy, transfer and storage charges; the total run cap and campaign budget cover these costs.</span>
                     </div>
                     <div className="actor-policy-grid">
                       <label className="actor-policy-toggle">
@@ -2000,6 +2107,39 @@ function DashboardWorkspace() {
                         </button>
                       ) : <Badge tone="neutral">Owner-managed settings</Badge>}
                     </div>
+                    {user.role === "owner" && actorExecutionStatus && (
+                      <div className="actor-policy-footer">
+                        <span>
+                          <Badge tone={actorExecutionStatus.deployment_master_switch ? "green" : "amber"}>
+                            Deployment gate {actorExecutionStatus.deployment_master_switch ? "ON" : "OFF"}
+                          </Badge>
+                          {" "}
+                          <Badge tone={actorExecutionStatus.campaign_execution_enabled ? "green" : "neutral"}>
+                            Campaign {actorExecutionStatus.campaign_execution_enabled ? "enabled" : "locked"}
+                          </Badge>
+                          <small>{actorExecutionStatus.warning}</small>
+                        </span>
+                        <button
+                          type="button"
+                          className="button button-primary"
+                          onClick={() => void toggleCampaignActorExecution(!actorExecutionStatus.campaign_execution_enabled)}
+                          disabled={
+                            actorExecutionToggleSaving ||
+                            (!actorExecutionStatus.campaign_execution_enabled && (
+                              !actorExecutionStatus.deployment_master_switch ||
+                              !actorExecutionStatus.apify_token_configured ||
+                              actorPolicy.max_cost_usd <= 0 ||
+                              actorPolicy.campaign_budget_usd < actorPolicy.max_cost_usd ||
+                              actorPolicy.allowed_actor_ids.length === 0
+                            ))
+                          }
+                        >
+                          {actorExecutionToggleSaving ? <LoaderCircle size={15} className="spin" /> : <ShieldCheck size={15} />}
+                          {actorExecutionToggleSaving ? "Updating…" : actorExecutionStatus.campaign_execution_enabled ? "Disable campaign execution" : "Enable campaign execution"}
+                        </button>
+                      </div>
+                    )}
+                    {actorExecutionStatusMessage && <div className="actor-schema-message">{actorExecutionStatusMessage}</div>}
                     {actorPolicyMessage && <div className="actor-schema-message">{actorPolicyMessage}</div>}
                   </>
                 ) : (
@@ -2012,7 +2152,7 @@ function DashboardWorkspace() {
                   <div>
                     <div className="section-kicker">OWNER APPROVAL WORKFLOW</div>
                     <strong>Actor approval queue</strong>
-                    <span>Review requests and reserve campaign capacity before an execution release.</span>
+                    <span>Review requests, reserve campaign capacity and monitor worker-dispatched runs.</span>
                   </div>
                   <Badge tone={actorRunRequests.some((item) => item.status === "PENDING_APPROVAL") ? "amber" : "neutral"}>
                     {actorRunRequests.filter((item) => item.status === "PENDING_APPROVAL").length} pending
@@ -2020,7 +2160,7 @@ function DashboardWorkspace() {
                 </div>
                 <div className="actor-policy-notice">
                   <ShieldCheck size={16} />
-                  <span>Approval is not execution. Approved requests are staged and budget-reserved, but RINGO still has no Actor launch endpoint. No Apify run starts from this queue.</span>
+                  <span>Approval is not automatic execution. The isolated worker dispatches only owner-approved requests when both the deployment master switch and campaign execution gate are enabled. Ambiguous start attempts are never auto-retried.</span>
                 </div>
                 {actorRunRequestsLoading ? (
                   <div className="actor-saved-empty"><LoaderCircle size={15} className="spin" /> Loading approval requests…</div>
@@ -2032,10 +2172,10 @@ function DashboardWorkspace() {
                           <div className="actor-approval-title">
                             <strong>{request.actor_title}</strong>
                             <Badge tone={
-                              request.status === "APPROVED_STAGED" ? "green"
-                                : request.status === "PENDING_APPROVAL" ? "amber"
-                                  : request.status === "SUCCEEDED" ? "green"
-                                    : request.status === "FAILED" ? "red" : "neutral"
+                              request.status === "APPROVED_STAGED" || request.status === "SUCCEEDED" ? "green"
+                                : request.status === "PENDING_APPROVAL" || request.status === "STARTING" ? "amber"
+                                  : request.status === "RUNNING" ? "blue"
+                                    : request.status === "FAILED" || request.status === "START_FAILED" ? "red" : "neutral"
                             }>{request.status.replaceAll("_", " ")}</Badge>
                           </div>
                           <span>{request.actor_id} · {request.pricing_model} · Requested by {request.requested_by_email}</span>
@@ -2059,6 +2199,18 @@ function DashboardWorkspace() {
                                     ? ` · ${(actorLiveRunStatuses[request.id].apify_run.usage_total_usd ?? 0).toFixed(4)} reported`
                                     : " · cost not reported"}
                                 </span>
+                              )}
+                              {user.role === "owner" && request.status === "RUNNING" && (
+                                <button type="button" className="reject" onClick={() => void abortActorRun(request)} disabled={actorRunActionId === request.id}>
+                                  {actorRunActionId === request.id ? <LoaderCircle size={12} className="spin" /> : <XCircle size={12} />}
+                                  Abort Actor
+                                </button>
+                              )}
+                              {user.role === "owner" && request.status === "SUCCEEDED" && (
+                                <button type="button" className="reconcile" onClick={() => void importActorDataset(request)} disabled={actorRunActionId === request.id}>
+                                  {actorRunActionId === request.id ? <LoaderCircle size={12} className="spin" /> : <Database size={12} />}
+                                  Import dataset
+                                </button>
                               )}
                               {actorLiveRunStatuses[request.id]?.reconciliation_ready && user.role === "owner" && (
                                 <button type="button" className="reconcile" onClick={() => void reconcileActorRun(request)} disabled={actorRunReconcilingId === request.id}>
