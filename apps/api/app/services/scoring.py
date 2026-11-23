@@ -39,8 +39,25 @@ EDUCATION_TERMS = (
 )
 
 
-def assess_industry_match(lead: dict, target_industry: str) -> bool:
-    """Verify relevance for supported commercial service industries."""
+def assess_industry_match(
+    lead: dict,
+    target_industry: str,
+    target_industries: list[str] | None = None,
+) -> bool:
+    """Verify relevance against campaign target industries, not its UI fallback label."""
+
+    if target_industries:
+        normalized_targets = [
+            str(value).strip()
+            for value in target_industries
+            if str(value).strip()
+            and str(value).strip().casefold() not in {"other", "general"}
+        ]
+        if normalized_targets:
+            return any(
+                assess_industry_match(lead, target)
+                for target in normalized_targets
+            )
 
     original_match = bool(lead.get("industry_match"))
     target = str(target_industry or "").casefold()
@@ -251,13 +268,14 @@ def score_lead(
     target_location: str,
     decision_maker_titles: list[str] | None = None,
     decision_maker_departments: list[str] | None = None,
+    target_industries: list[str] | None = None,
 ) -> tuple[int, str, list[str]]:
     """Score lead completeness and relevance without inventing verification."""
 
     score = 0
     notes: list[str] = []
 
-    industry_match = assess_industry_match(lead, target_industry)
+    industry_match = assess_industry_match(lead, target_industry, target_industries)
 
     if lead.get("company_name"):
         score += 5
