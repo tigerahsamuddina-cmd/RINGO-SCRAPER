@@ -13,7 +13,7 @@ import {
   Search, ShieldCheck, Sparkles, Target, Users,
   X, XCircle, Zap, Phone, TrendingUp, ExternalLink, BriefcaseBusiness, Copy,
   SlidersHorizontal, Network, CalendarDays, Layers3, LogOut,
-  Moon, Sun, Trash2, Settings, Type, Palette,
+  Moon, Sun, Trash2, Settings, Type, Palette, Pencil,
 } from "lucide-react";
 import { RingoAuthGate, useRingoAuth, ringoApi, ringoDownload, AccessManagement } from "./ringo-auth";
 
@@ -26,6 +26,21 @@ type Campaign = {
   location: string;
   status: string;
   description?: string | null;
+  targeting?: {
+    country?: string | null;
+    states?: string[];
+    cities?: string[];
+    zip_codes?: string[];
+    industries?: string[];
+    sub_industries?: string[];
+    keywords?: string[];
+    excluded_keywords?: string[];
+    require_website?: boolean;
+    company_sizes?: string[];
+    decision_maker_departments?: string[];
+    decision_maker_titles?: string[];
+    max_decision_makers_per_company?: number;
+  } | null;
 };
 
 type Person = {
@@ -456,6 +471,7 @@ function DashboardWorkspace() {
   const [expandedDecisionMakersLead, setExpandedDecisionMakersLead] = useState<number | null>(null);
   const [copiedLeadValue, setCopiedLeadValue] = useState<string | null>(null);
   const [showCreate, setShowCreate] = useState(false);
+  const [editingCampaignId, setEditingCampaignId] = useState<number | null>(null);
   const [saving, setSaving] = useState(false);
   const [running, setRunning] = useState(false);
   const [enrichingDecisionMakers, setEnrichingDecisionMakers] = useState(false);
@@ -489,6 +505,63 @@ function DashboardWorkspace() {
     max_decision_makers_per_company: "3",
     company_sizes: [] as string[],
   });
+
+  function openCreateCampaign() {
+    setEditingCampaignId(null);
+    setCampaignForm({
+      name: "",
+      industry: "Information Technology",
+      location: "United States",
+      country: "United States",
+      description: "",
+      states: "",
+      cities: "",
+      zip_codes: "",
+      industries: "",
+      sub_industries: "",
+      keywords: "",
+      excluded_keywords: "",
+      require_website: false,
+      decision_maker_departments: "Executive\nTechnology",
+      decision_maker_titles: "",
+      max_decision_makers_per_company: "3",
+      company_sizes: [],
+    });
+    setError("");
+    setShowCreate(true);
+  }
+
+  function openEditCampaign(campaign: Campaign) {
+    const targeting = campaign.targeting || {};
+    const lines = (values?: string[] | null) => (values || []).join("\n");
+    setEditingCampaignId(campaign.id);
+    setCampaignForm({
+      name: campaign.name,
+      industry: campaign.industry,
+      location: campaign.location,
+      country: targeting.country || campaign.location,
+      description: campaign.description || "",
+      states: lines(targeting.states),
+      cities: lines(targeting.cities),
+      zip_codes: lines(targeting.zip_codes),
+      industries: lines(targeting.industries),
+      sub_industries: lines(targeting.sub_industries),
+      keywords: lines(targeting.keywords),
+      excluded_keywords: lines(targeting.excluded_keywords),
+      require_website: targeting.require_website === true,
+      decision_maker_departments: lines(targeting.decision_maker_departments),
+      decision_maker_titles: lines(targeting.decision_maker_titles),
+      max_decision_makers_per_company: String(targeting.max_decision_makers_per_company || 3),
+      company_sizes: targeting.company_sizes || [],
+    });
+    setError("");
+    setShowCreate(true);
+  }
+
+  function closeCampaignEditor() {
+    setShowCreate(false);
+    setEditingCampaignId(null);
+  }
 
   useEffect(() => {
     const savedTheme = window.localStorage.getItem("ringo-theme");
@@ -1224,8 +1297,9 @@ function DashboardWorkspace() {
     setRefreshing(false);
   }
 
-  async function createCampaign(event: FormEvent) {
+  async function saveCampaign(event: FormEvent) {
     event.preventDefault();
+    const isEditing = editingCampaignId !== null;
     setSaving(true);
     setError("");
 
@@ -1264,15 +1338,18 @@ function DashboardWorkspace() {
         targeting,
       };
 
-      const created = await api<Campaign>("/campaigns", {
-        method: "POST",
-        body: JSON.stringify(payload),
-      });
+      const saved = await api<Campaign>(
+        isEditing ? `/campaigns/${editingCampaignId}` : "/campaigns",
+        {
+          method: isEditing ? "PUT" : "POST",
+          body: JSON.stringify(payload),
+        }
+      );
 
       await refreshOverview();
-      setActiveId(created.id);
-      setActiveView("leads");
-      setShowCreate(false);
+      setActiveId(saved.id);
+      if (!isEditing) setActiveView("leads");
+      closeCampaignEditor();
 
       setCampaignForm({
         name: "",
@@ -1294,7 +1371,7 @@ function DashboardWorkspace() {
         company_sizes: [],
       });
     } catch (err) {
-      setError(err instanceof Error ? err.message : "Could not create campaign.");
+      setError(err instanceof Error ? err.message : (isEditing ? "Could not update campaign." : "Could not create campaign."));
     } finally {
       setSaving(false);
     }
@@ -1657,7 +1734,7 @@ function DashboardWorkspace() {
             </div>
             <div className="heading-actions">
               <button className="button button-secondary" onClick={() => void refreshAll()}><RefreshCw size={16} /> Refresh</button>
-              {activeView !== "access" && <button className="button button-primary" onClick={() => setShowCreate(true)}><Plus size={17} /> New campaign</button>}
+              {activeView !== "access" && <button className="button button-primary" onClick={openCreateCampaign}><Plus size={17} /> New campaign</button>}
             </div>
           </div>
 
@@ -1669,7 +1746,7 @@ function DashboardWorkspace() {
                   <h2>Better prospects.<br /><span>Better conversations.</span></h2>
                   <p>Build your pipeline with company discovery and decision-maker intelligence, all in one place.</p>
                   <div className="welcome-actions">
-                    <button className="button button-white" onClick={() => setShowCreate(true)}><Plus size={16} /> Create campaign</button>
+                    <button className="button button-white" onClick={openCreateCampaign}><Plus size={16} /> Create campaign</button>
                     <button className="welcome-text-button" onClick={() => setActiveView("leads")}>Explore prospects <ArrowRight size={15} /></button>
                   </div>
                 </div>
@@ -1916,10 +1993,10 @@ function DashboardWorkspace() {
             <section className="view-section">
               <div className="view-toolbar">
                 <div><span className="result-caption">{campaigns.length} CAMPAIGNS IN WORKSPACE</span><h2>All campaigns</h2></div>
-                <button className="button button-primary" onClick={() => setShowCreate(true)}><Plus size={16} /> Create campaign</button>
+                <button className="button button-primary" onClick={openCreateCampaign}><Plus size={16} /> Create campaign</button>
               </div>
               {campaigns.length === 0 ? (
-                <div className="large-empty"><div className="empty-visual"><Target size={25} /></div><h3>Your pipeline starts here</h3><p>Create your first campaign to begin finding companies.</p><button className="button button-primary" onClick={() => setShowCreate(true)}><Plus size={16} /> New campaign</button></div>
+                <div className="large-empty"><div className="empty-visual"><Target size={25} /></div><h3>Your pipeline starts here</h3><p>Create your first campaign to begin finding companies.</p><button className="button button-primary" onClick={openCreateCampaign}><Plus size={16} /> New campaign</button></div>
               ) : (
                 <div className="campaign-card-grid">
                   {campaigns.map((campaign) => {
@@ -1929,7 +2006,17 @@ function DashboardWorkspace() {
                         <h3>{campaign.name}</h3>
                         <p>{campaign.description || "Company discovery and prospect intelligence campaign."}</p>
                         <div className="campaign-card-meta"><span><BriefcaseBusiness size={14} /> {campaign.industry}</span><span><MapPin size={14} /> {campaign.location}</span></div>
-                        <div className="campaign-card-bottom"><span>{campaign.id === activeId ? leads.length : "—"} prospects in selected view</span><button onClick={() => { setActiveId(campaign.id); setActiveView("leads"); }}>Open campaign <ArrowRight size={14} /></button></div>
+                        <div className="campaign-card-bottom">
+                          <span>{campaign.id === activeId ? leads.length : "—"} prospects in selected view</span>
+                          <div style={{ display: "flex", alignItems: "center", gap: 14 }}>
+                            <button type="button" className="text-link" onClick={() => openEditCampaign(campaign)}>
+                              <Pencil size={14} /> Edit
+                            </button>
+                            <button onClick={() => { setActiveId(campaign.id); setActiveView("leads"); }}>
+                              Open campaign <ArrowRight size={14} />
+                            </button>
+                          </div>
+                        </div>
                       </article>
                     );
                   })}
@@ -1943,6 +2030,9 @@ function DashboardWorkspace() {
               <div className="leads-titlebar">
                 <div><div className="section-kicker">COMPANY & CONTACT INTELLIGENCE</div><h2>{activeCampaign?.name || "Prospect directory"}</h2><p>{activeCampaign ? `${activeCampaign.industry} · ${activeCampaign.location}` : "Select a campaign to see prospects."}</p></div>
                 <div className="leads-title-actions">
+                  <button className="button button-secondary" disabled={!activeCampaign} onClick={() => activeCampaign && openEditCampaign(activeCampaign)}>
+                    <Pencil size={16} /> Edit campaign
+                  </button>
                   {user.role === "owner" && <button className="button button-secondary" disabled={!activeId || leads.length === 0 || validatingLeads || !!activeJob} onClick={() => void validateLeadData()}>{validatingLeads ? <LoaderCircle size={16} className="spin" /> : <ShieldCheck size={16} />}{validatingLeads ? "Reviewing" : "Validate data"}</button>}
                   <button className="button button-secondary" disabled={!activeId || leads.length === 0 || exporting} onClick={() => void exportLeads()}>{exporting ? <LoaderCircle size={16} className="spin" /> : <ArrowDownToLine size={16} />} {exporting ? "Exporting" : "Export CSV"}</button>
                   <button className="button button-primary" disabled={!activeId || running || !!activeJob || health !== "online"} onClick={() => setShowDiscoverySetup(true)}>{running || activeJob ? <LoaderCircle size={16} className="spin" /> : <Zap size={16} />}{activeJob ? "Running" : "Configure & discover"}</button>
@@ -2877,23 +2967,23 @@ function DashboardWorkspace() {
         <div
           className="modal-backdrop"
           onMouseDown={(event) => {
-            if (event.target === event.currentTarget) setShowCreate(false);
+            if (event.target === event.currentTarget) closeCampaignEditor();
           }}
         >
           <form
             className="modal-card modal-card-wide"
-            onSubmit={createCampaign}
+            onSubmit={saveCampaign}
           >
             <div className="modal-heading">
               <div>
                 <div className="section-kicker">ADVANCED PROSPECTING</div>
-                <h2>Create a campaign</h2>
-                <p>Define exactly which companies and decision-makers RINGO should find.</p>
+                <h2>{editingCampaignId ? "Edit campaign" : "Create a campaign"}</h2>
+                <p>{editingCampaignId ? "Update the campaign details and targeting criteria." : "Define exactly which companies and decision-makers RINGO should find."}</p>
               </div>
               <button
                 type="button"
                 className="modal-close"
-                onClick={() => setShowCreate(false)}
+                onClick={closeCampaignEditor}
                 aria-label="Close"
               >
                 <X size={19} />
@@ -3250,7 +3340,7 @@ function DashboardWorkspace() {
               <button
                 type="button"
                 className="button button-secondary"
-                onClick={() => setShowCreate(false)}
+                onClick={closeCampaignEditor}
               >
                 Cancel
               </button>
@@ -3261,8 +3351,8 @@ function DashboardWorkspace() {
               >
                 {saving
                   ? <LoaderCircle size={16} className="spin" />
-                  : <Plus size={16} />}
-                Create campaign
+                  : editingCampaignId ? <CheckCircle2 size={16} /> : <Plus size={16} />}
+                {editingCampaignId ? "Save changes" : "Create campaign"}
               </button>
             </div>
           </form>
