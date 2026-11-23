@@ -2,10 +2,13 @@ from __future__ import annotations
 
 from app.core.config import settings
 from app.db.session import SessionLocal
+from fastapi.testclient import TestClient
+from app.main import app
 from app.models import (
     Campaign,
     CampaignApifyActor,
     CampaignApifyDatasetItem,
+    CampaignApifyExecutionPolicy,
     CampaignApifyRunRequest,
     Lead,
 )
