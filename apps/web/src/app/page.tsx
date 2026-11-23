@@ -1104,9 +1104,14 @@ function DashboardWorkspace() {
   }
 
   function toggleLeadSelection(leadId: number) {
-    setSelectedLeadIds((current) => current.includes(leadId)
+    const alreadySelected = selectedLeadIds.includes(leadId);
+    if (!alreadySelected && selectedLeadIds.length >= 100) {
+      setError("You can select up to 100 prospects per deletion. Clear some selections first.");
+      return;
+    }
+    setSelectedLeadIds((current) => alreadySelected
       ? current.filter((id) => id !== leadId)
-      : current.length < 100 ? [...current, leadId] : current);
+      : [...current, leadId]);
     setDeleteMessage("");
   }
 
