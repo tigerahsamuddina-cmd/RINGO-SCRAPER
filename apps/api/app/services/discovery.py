@@ -485,6 +485,7 @@ def _persist_new_discovery_leads(
             campaign.industry,
             campaign.location,
             target_industries=(campaign.targeting or {}).get("industries") or None,
+        company_sizes=(campaign.targeting or {}).get("company_sizes") or None,
         )
 
         db.add(
@@ -1059,6 +1060,7 @@ def run_discovery_job(
                     ) or None
                 ),
                 target_industries=targeting.get("industries") or None,
+            company_sizes=(campaign.targeting or {}).get("company_sizes") or None,
             )
 
             existing = _find_existing_lead(
@@ -1146,6 +1148,7 @@ def run_discovery_job(
                         ) or None
                     ),
                     target_industries=targeting.get("industries") or None,
+                company_sizes=(campaign.targeting or {}).get("company_sizes") or None,
                 )
 
                 existing.updated_at = datetime.now(timezone.utc)
