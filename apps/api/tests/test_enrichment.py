@@ -603,3 +603,52 @@ def test_schema_org_employee_range_is_not_fabricated_as_exact_count():
 
     assert result["employee_count"] is None
     assert result["employee_range"] == "11–50"
+
+
+def test_company_website_extracts_published_employee_counts_and_revenue_from_text():
+    html = """
+    <html><body>
+      <h1>At a Glance</h1>
+      <p>$9.7B Annual Revenue</p>
+      <p>15,000+ Employees</p>
+      <p>Founded in 1919</p>
+    </body></html>
+    """
+    result = _parse_page("https://company.test/about", html)
+
+    assert result["employee_count"] is None
+    assert result["employee_range"] == "15,000+"
+    assert result["annual_revenue"] == "$9.7B"
+    assert result["founded_year"] == 1919
+    assert result["firmographic_source"] == "Company website · Published text"
+    assert result["firmographic_confidence"] >= 0.8
+
+
+def test_company_website_extracts_more_than_employee_claim_without_faking_exact_count():
+    html = """
+    <html><body>
+      <h1>About Our Company</h1>
+      <p>With more than 2,500 employees coast to coast.</p>
+    </body></html>
+    """
+    result = _parse_page("https://company.test/about", html)
+
+    assert result["employee_count"] is None
+    assert result["employee_range"] == "2,500+"
+    assert result["firmographic_source"] == "Company website · Published text"
+
+
+def test_company_website_ignores_employee_size_ceiling_and_unrelated_numbers():
+    html = """
+    <html><body>
+      <p>We support up to 500 employees at customer organizations.</p>
+      <p>Our 10 offices serve 40 cities.</p>
+    </body></html>
+    """
+    result = _parse_page("https://company.test/about", html)
+
+    assert result["employee_count"] is None
+    assert result["employee_range"] is None
+    assert result["annual_revenue"] is None
+
+

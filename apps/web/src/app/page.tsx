@@ -1524,7 +1524,7 @@ function DashboardWorkspace() {
   async function enrichCompanyProfiles() {
     const campaignId = activeId;
     if (!campaignId) return;
-    if (!window.confirm("Refresh up to 100 existing prospects using company websites and free public data sources (Wikidata, SEC EDGAR, GLEIF and USAspending)? No paid credits or subscriptions are used. Ambiguous matches and unpublished employee counts remain unknown.")) return;
+    if (!window.confirm("Refresh up to 100 existing prospects using company websites (including published employee/revenue statements, not just Schema.org) and free public data sources (Wikidata, SEC EDGAR, GLEIF and USAspending)? No paid credits or subscriptions are used. Ambiguous matches and unpublished employee counts remain unknown.")) return;
 
     setEnrichingFirmographics(true);
     setFirmographicsMessage("");
@@ -1534,6 +1534,12 @@ function DashboardWorkspace() {
         companies_considered: number;
         firmographics_updated: number;
         contacts_updated: number;
+        website_data_report?: {
+          employee_counts_found?: number;
+          employee_ranges_found?: number;
+          revenues_found?: number;
+          founded_years_found?: number;
+        };
         public_data_report?: {
           companies_with_public_data?: number;
           employee_counts_found?: number;
@@ -1550,8 +1556,15 @@ function DashboardWorkspace() {
       const publicMatches = publicData?.companies_with_public_data || 0;
       const employeeCounts = publicData?.employee_counts_found || 0;
       const revenues = publicData?.revenues_found || 0;
+      const websiteData = result.website_data_report;
+      const websiteEmployeeCounts = websiteData?.employee_counts_found || 0;
+      const websiteEmployeeRanges = websiteData?.employee_ranges_found || 0;
+      const websiteRevenues = websiteData?.revenues_found || 0;
+      const sourceSummary = Object.entries(publicData?.sources_matched || {})
+        .map(([source, count]) => `${source}: ${count}`)
+        .join(", ");
       setFirmographicsMessage(
-        `Checked ${result.companies_considered} companies. Updated company details for ${result.firmographics_updated}; found ${employeeCounts} public employee counts and ${revenues} revenue records across ${publicMatches} public-data matches. Refreshed contacts for ${result.contacts_updated}. ${errors} website request(s) failed.`
+        `Checked ${result.companies_considered} companies. Updated company details for ${result.firmographics_updated}. Company websites published ${websiteEmployeeCounts} exact employee count(s), ${websiteEmployeeRanges} employee range(s) and ${websiteRevenues} revenue figure(s). Public registries found ${employeeCounts} employee counts and ${revenues} revenue records across ${publicMatches} company matches${sourceSummary ? ` (${sourceSummary})` : ""}. Refreshed contacts for ${result.contacts_updated}. ${errors} website request(s) failed.`
       );
     } catch (err) {
       setError(err instanceof Error ? err.message : "Could not enrich company profiles.");

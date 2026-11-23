@@ -376,7 +376,173 @@ def _extract_linkedin_url(values):
     return None
 
 
-def _extract_company_firmographics(json_documents, page_url):
+
+
+_PUBLISHED_METRIC_NUMBER = (
+    r"(?:\d{1,3}(?:,\d{3})+(?:\.\d+)?|\d+(?:\.\d+)?)"
+    r"(?:\s*(?:k|m|b|thousand|million|billion))?"
+)
+_EMPLOYEE_TERMS = (
+    r"(?:employees?|team\s+members?|staff(?:\s+members?)?|people)"
+)
+_EMPLOYEE_QUALIFIER = (
+    r"(?:more\s+than|over|at\s+least|above|nearly|almost|"
+    r"approximately|approx\.?|about|around|roughly|up\s+to)"
+)
+_EMPLOYEE_TEXT_PATTERNS = (
+    re.compile(
+        rf"\b(?P<qual>{_EMPLOYEE_QUALIFIER})?\s*"
+        rf"(?P<number>{_PUBLISHED_METRIC_NUMBER})\s*(?P<plus>\+)?\s*"
+        rf"(?:full[- ]time\s+)?(?P<unit>{_EMPLOYEE_TERMS})\b",
+        re.IGNORECASE,
+    ),
+    re.compile(
+        rf"\b(?P<unit>{_EMPLOYEE_TERMS})\s*(?:of|:)?\s*"
+        rf"(?P<qual>{_EMPLOYEE_QUALIFIER})?\s*"
+        rf"(?P<number>{_PUBLISHED_METRIC_NUMBER})\s*(?P<plus>\+)?\b",
+        re.IGNORECASE,
+    ),
+)
+_REVENUE_AMOUNT = (
+    r"(?:\d{1,3}(?:,\d{3})+(?:\.\d+)?|\d+(?:\.\d+)?)"
+    r"(?:\s*(?:k|m|b|thousand|million|billion))?"
+)
+_REVENUE_TEXT_PATTERNS = (
+    re.compile(
+        rf"(?P<amount>(?:US\$|USD\s*|[$€£])\s*{_REVENUE_AMOUNT})"
+        rf"\s*(?:in\s+)?(?:annual\s+)?(?:revenue|sales)\b",
+        re.IGNORECASE,
+    ),
+    re.compile(
+        rf"\b(?:annual\s+revenue|sales\s+revenue|annual\s+sales|revenue)"
+        rf"\s*(?:of|is|was|:)?\s*"
+        rf"(?P<amount>(?:US\$|USD\s*|[$€£])?\s*{_REVENUE_AMOUNT})",
+        re.IGNORECASE,
+    ),
+)
+
+
+def _published_metric_number(raw: str) -> int | None:
+    """Convert a published count such as 2,500, 15k or 1.2 million."""
+    value = re.sub(r"\s+", "", str(raw or "").casefold()).replace(",", "")
+    multiplier = 1
+    for suffix, factor in (
+        ("billion", 1_000_000_000), ("million", 1_000_000),
+        ("thousand", 1_000), ("k", 1_000), ("m", 1_000_000),
+        ("b", 1_000_000_000),
+    ):
+        if value.endswith(suffix):
+            value = value[:-len(suffix)]
+            multiplier = factor
+            break
+    try:
+        number = float(value) * multiplier
+    except (TypeError, ValueError):
+        return None
+    if number <= 0 or number > 10_000_000_000:
+        return None
+    return int(round(number))
+
+
+def _extract_published_firmographics(visible_text: str) -> dict:
+    """Extract only explicit employee/revenue/founded claims from company-page text.
+
+    Approximate and lower-bound employee statements are stored as a display
+    range, never as an exact employee_count. 'Up to' claims are not treated as
+    company size. This prevents marketing language from becoming false
+    precision in RINGO's employee-count filters.
+    """
+    result = {
+        "employee_count": None,
+        "employee_range": None,
+        "annual_revenue": None,
+        "founded_year": None,
+        "company_type": None,
+        "headquarters": None,
+        "firmographic_source": None,
+        "firmographic_confidence": None,
+    }
+    text = unescape(re.sub(r"\s+", " ", str(visible_text or ""))).strip()
+    if not text:
+        return result
+
+    employee_match = None
+    for pattern in _EMPLOYEE_TEXT_PATTERNS:
+        employee_match = pattern.search(text)
+        if employee_match:
+            # Reject the upper end of a size interval such as "1–10 employees".
+            prefix = text[max(0, employee_match.start() - 8):employee_match.start()]
+            if re.search(r"[\d]\s*[-–—]\s*$", prefix):
+                employee_match = None
+                continue
+            break
+
+    if employee_match:
+        qualifier = (employee_match.groupdict().get("qual") or "").casefold().strip()
+        number = _published_metric_number(employee_match.group("number"))
+        has_plus = bool(employee_match.groupdict().get("plus"))
+        if number is not None and qualifier != "up to":
+            approximate = qualifier in {
+                "nearly", "almost", "approximately", "approx.", "approx",
+                "about", "around", "roughly",
+            }
+            lower_bound = has_plus or qualifier in {
+                "more than", "over", "at least", "above",
+            }
+            if lower_bound:
+                result["employee_range"] = f"{number:,}+"
+            elif approximate:
+                result["employee_range"] = f"Approx. {number:,}"
+            else:
+                result["employee_count"] = number
+                result["employee_range"] = _employee_band(number)
+            result["firmographic_confidence"] = 0.84 if not approximate else 0.76
+
+    revenue_match = None
+    for pattern in _REVENUE_TEXT_PATTERNS:
+        revenue_match = pattern.search(text)
+        if revenue_match:
+            break
+    if revenue_match:
+        amount = re.sub(r"\s+", " ", revenue_match.group("amount")).strip()
+        if amount and len(amount) <= 100:
+            result["annual_revenue"] = amount[:120]
+            result["firmographic_confidence"] = max(
+                float(result["firmographic_confidence"] or 0), 0.82
+            )
+
+    founded = re.search(
+        r"\b(?:founded|established)(?:\s+(?:in|since))?\s+(17\d{2}|18\d{2}|19\d{2}|20\d{2})\b",
+        text,
+        re.IGNORECASE,
+    )
+    if founded:
+        result["founded_year"] = int(founded.group(1))
+        result["firmographic_confidence"] = max(
+            float(result["firmographic_confidence"] or 0), 0.80
+        )
+
+    if any(result.get(field) is not None for field in (
+        "employee_count", "employee_range", "annual_revenue", "founded_year",
+    )):
+        result["firmographic_source"] = "Company website · Published text"
+    return result
+
+
+def _employee_band(count: int) -> str:
+    bands = (
+        (10, "1–10"), (50, "11–50"), (100, "51–100"),
+        (200, "101–200"), (500, "201–500"), (1000, "501–1,000"),
+        (5000, "1,001–5,000"), (10000, "5,001–10,000"),
+    )
+    for upper, label in bands:
+        if count <= upper:
+            return label
+    return "10,001+"
+
+
+
+def _extract_company_firmographics(json_documents, page_url, visible_text=""):
     """Read only explicit company facts published in Schema.org JSON-LD."""
     result = {
         "employee_count": None,
@@ -450,8 +616,9 @@ def _extract_company_firmographics(json_documents, page_url):
         except (ValueError, TypeError):
             continue
 
+    text_facts = _extract_published_firmographics(visible_text)
     if not nodes:
-        return result
+        return text_facts
 
     # Prefer the most complete Organization/LocalBusiness node.
     nodes.sort(key=lambda node: sum(
@@ -509,11 +676,34 @@ def _extract_company_firmographics(json_documents, page_url):
     elif isinstance(address, str) and address.strip():
         result["headquarters"] = address.strip()[:500]
 
-    if any(result[key] is not None for key in (
+    schema_has_facts = any(result[key] is not None for key in (
         "employee_count", "employee_range", "annual_revenue",
         "founded_year", "company_type", "headquarters",
-    )):
+    ))
+    if schema_has_facts:
         result["firmographic_source"] = "Company website · Schema.org"
+        result["firmographic_confidence"] = 0.96
+
+    # Structured values take precedence. Text-based claims fill only gaps.
+    for field in (
+        "employee_count", "employee_range", "annual_revenue", "founded_year",
+        "company_type", "headquarters",
+    ):
+        if result.get(field) is None and text_facts.get(field) is not None:
+            result[field] = text_facts[field]
+
+    if text_facts.get("firmographic_source"):
+        sources = [
+            value.strip()
+            for value in str(result.get("firmographic_source") or "").split(";")
+            if value.strip()
+        ]
+        sources.append(text_facts["firmographic_source"])
+        result["firmographic_source"] = "; ".join(dict.fromkeys(sources))
+        result["firmographic_confidence"] = max(
+            float(result.get("firmographic_confidence") or 0),
+            float(text_facts.get("firmographic_confidence") or 0),
+        )
 
     return result
 
@@ -821,7 +1011,9 @@ def _parse_page(
         parser.semantic_blocks, page_url
     )
     firmographics = _extract_company_firmographics(
-        parser.jsonld, page_url
+        parser.jsonld,
+        page_url,
+        visible_text=" ".join(parser.visible_text),
     )
 
     return {

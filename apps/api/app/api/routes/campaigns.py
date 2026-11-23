@@ -1277,6 +1277,10 @@ def enrich_campaign_firmographics(
         candidate = {
             "company_name": lead.company_name,
             "website": lead.website,
+            "domain": lead.domain,
+            "address": lead.address,
+            "city": lead.city,
+            "region": lead.region,
             "country": lead.country,
             "phones": list(lead.phones or []),
             "emails": list(lead.emails or []),
@@ -1311,6 +1315,12 @@ def enrich_campaign_firmographics(
     }
     firmographics_updated = 0
     contacts_updated = 0
+    website_data_report = {
+        "employee_counts_found": 0,
+        "employee_ranges_found": 0,
+        "revenues_found": 0,
+        "founded_years_found": 0,
+    }
     open_data_report = {
         "companies_checked": 0,
         "companies_with_public_data": 0,
@@ -1340,6 +1350,16 @@ def enrich_campaign_firmographics(
         )
         for key, value in batch_report.items():
             report[key] = report.get(key, 0) + int(value or 0)
+
+        for candidate in batch_candidates:
+            if candidate.get("employee_count") is not None:
+                website_data_report["employee_counts_found"] += 1
+            if candidate.get("employee_range") is not None:
+                website_data_report["employee_ranges_found"] += 1
+            if candidate.get("annual_revenue") is not None:
+                website_data_report["revenues_found"] += 1
+            if candidate.get("founded_year") is not None:
+                website_data_report["founded_years_found"] += 1
 
         batch_open_data_report = enrich_public_company_data(
             batch_candidates,
@@ -1450,6 +1470,7 @@ def enrich_campaign_firmographics(
         "companies_with_websites": len(candidates),
         "firmographics_updated": firmographics_updated,
         "contacts_updated": contacts_updated,
+        "website_data_report": website_data_report,
         "public_data_report": open_data_report,
         "provider_report": report,
     }
