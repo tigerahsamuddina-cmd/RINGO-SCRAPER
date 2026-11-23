@@ -1081,6 +1081,8 @@ def enrich_campaign_hunter_emails(
                     campaign.industry, campaign.location,
                     decision_maker_titles=targeting.get("decision_maker_titles") or None,
                     decision_maker_departments=targeting.get("decision_maker_departments") or None,
+                    target_industries=targeting.get("industries") or None,
+                    company_sizes=targeting.get("company_sizes") or None,
                 )
                 lead.score, lead.status = score, status
                 lead.validation_notes = (lead.validation_notes or [])[-90:] + score_notes[-10:]
@@ -1221,7 +1223,7 @@ def enrich_campaign_decision_makers(
                 decision_maker_titles=titles,
                 decision_maker_departments=departments,
                 target_industries=targeting.get("industries") or None,
-            company_sizes=(campaign.targeting or {}).get("company_sizes") or None,
+                company_sizes=(campaign.targeting or {}).get("company_sizes") or None,
             )
 
             lead.score = score
@@ -1377,7 +1379,7 @@ def enrich_campaign_firmographics(
                 decision_maker_titles=targeting.get("decision_maker_titles") or None,
                 decision_maker_departments=targeting.get("decision_maker_departments") or None,
                 target_industries=targeting.get("industries") or None,
-            company_sizes=(campaign.targeting or {}).get("company_sizes") or None,
+                company_sizes=(campaign.targeting or {}).get("company_sizes") or None,
             )
             lead.score = score
             lead.status = status
