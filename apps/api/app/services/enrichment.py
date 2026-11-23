@@ -424,11 +424,9 @@ def _extract_company_firmographics(json_documents, page_url):
             (500, "201–500"), (1000, "501–1,000"),
             (5000, "1,001–5,000"), (10000, "5,001–10,000"),
         )
-        previous = 0
         for upper, label in bands:
             if count <= upper:
                 return label
-            previous = upper
         return "10,001+"
 
     nodes = []
