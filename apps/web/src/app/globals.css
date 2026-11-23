@@ -2600,3 +2600,23 @@ html:is([data-theme="dark"],[data-theme="night"]) .decision-maker-dropdown-perso
 html[data-theme="night"] .decision-maker-dropdown-row>td{background:#080808}
 html[data-theme="night"] .decision-maker-dropdown{border-color:#303030;background:#101010}
 html[data-theme="night"] .decision-maker-dropdown-person{border-color:#292929}
+
+
+/* Per-run discovery platform selection */
+.discovery-setup-card{margin:0 0 22px;padding:22px;border:1px solid var(--border, #dbe2ea);border-radius:16px;background:var(--surface, #fff);box-shadow:0 12px 32px rgba(15,23,42,.08)}
+.discovery-setup-heading{display:flex;justify-content:space-between;gap:18px;align-items:flex-start;margin-bottom:18px}
+.discovery-setup-heading h3{margin:5px 0 6px;font-size:19px}
+.discovery-setup-heading p{margin:0;color:var(--muted,#64748b);font-size:13px;line-height:1.5}
+.discovery-provider-options{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:10px}
+.discovery-provider-option{display:flex;align-items:center;gap:12px;min-width:0;padding:14px;border:1px solid var(--border,#dbe2ea);border-radius:12px;cursor:pointer;background:var(--surface-muted,#f8fafc)}
+.discovery-provider-option.selected{border-color:var(--accent,#c59a4a);background:rgba(197,154,74,.08)}
+.discovery-provider-option.unavailable{opacity:.55;cursor:not-allowed}
+.discovery-provider-option input{width:17px;height:17px;accent-color:var(--accent,#c59a4a);flex:0 0 auto}
+.discovery-provider-copy{display:flex;flex:1;min-width:0;flex-direction:column;gap:3px}
+.discovery-provider-copy strong{font-size:13px}
+.discovery-provider-copy small,.discovery-provider-copy em{font-size:11px;color:var(--muted,#64748b);font-style:normal}
+.discovery-provider-check{font-size:11px;font-weight:700;color:var(--muted,#64748b)}
+.discovery-provider-option.selected .discovery-provider-check{color:var(--accent-strong,#98702c)}
+.discovery-setup-footer{display:flex;align-items:center;justify-content:space-between;gap:12px;margin-top:18px;padding-top:16px;border-top:1px solid var(--border,#dbe2ea);font-size:12px;color:var(--muted,#64748b)}
+.discovery-setup-footer>div{display:flex;gap:8px}
+@media(max-width:680px){.discovery-provider-options{grid-template-columns:1fr}.discovery-setup-footer{align-items:stretch;flex-direction:column}.discovery-setup-footer>div{justify-content:flex-end}}
