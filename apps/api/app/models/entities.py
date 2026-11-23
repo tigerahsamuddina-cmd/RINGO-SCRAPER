@@ -407,3 +407,17 @@ class CampaignApifyDatasetItem(Base):
     updated_at: Mapped[datetime] = mapped_column(
         DateTime(timezone=True), default=utcnow, onupdate=utcnow, nullable=False
     )
+
+
+class ApifyWorkerHeartbeat(Base):
+    """Singleton heartbeat used to detect whether the isolated Actor worker is alive."""
+
+    __tablename__ = "apify_worker_heartbeat"
+
+    id: Mapped[int] = mapped_column(Integer, primary_key=True, default=1)
+    last_seen_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False)
+    execution_enabled: Mapped[bool] = mapped_column(Boolean, default=False, nullable=False)
+    api_token_configured: Mapped[bool] = mapped_column(Boolean, default=False, nullable=False)
+    last_result: Mapped[dict] = mapped_column(
+        JSON, default=dict, server_default=text("'{}'"), nullable=False
+    )
