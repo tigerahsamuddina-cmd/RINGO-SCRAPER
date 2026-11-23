@@ -1800,6 +1800,24 @@ def _apply_website_result(candidate, result):
     return has_data
 
 
+def _website_check_record(candidate: dict) -> dict:
+    """Summarize a successfully fetched page without implying missing facts exist."""
+    employee_data_found = (
+        candidate.get("employee_count") is not None
+        or bool(candidate.get("employee_range"))
+    )
+    revenue_data_found = candidate.get("annual_revenue") is not None
+    return {
+        "company_name": str(candidate.get("company_name") or "Unknown company")[:160],
+        "website": _safe_diagnostic_website_url(
+            _normalize_website(candidate.get("website")) or ""
+        ),
+        "employee_data_found": employee_data_found,
+        "revenue_data_found": revenue_data_found,
+        "firmographic_data_detected": employee_data_found or revenue_data_found,
+    }
+
+
 def enrich_candidates(
     candidates: list[dict],
     *,
@@ -1818,6 +1836,7 @@ def enrich_candidates(
         "cache_saved": 0,
         "network_attempted": 0,
         "failures": [],
+        "website_checks": [],
     }
 
     if not settings.website_enrichment_enabled:
@@ -1897,6 +1916,9 @@ def enrich_candidates(
                 for candidate in group_candidates:
                     if _apply_website_result(candidate, result):
                         report["enriched"] += 1
+                    report["website_checks"].append(
+                        _website_check_record(candidate)
+                    )
 
                 continue
 
@@ -1976,6 +1998,9 @@ def enrich_candidates(
             for candidate in group_candidates:
                 if _apply_website_result(candidate, payload):
                     report["enriched"] += 1
+                report["website_checks"].append(
+                    _website_check_record(candidate)
+                )
 
             # Empty results are cached only when the website fetched
             # successfully and returned a valid parsed result.
