@@ -13,11 +13,11 @@ import {
   Search, ShieldCheck, Sparkles, Target, Users,
   X, XCircle, Zap, Phone, TrendingUp, ExternalLink, BriefcaseBusiness,
   SlidersHorizontal, Network, CalendarDays, Layers3, LogOut,
-  Moon, Sun, Trash2,
+  Moon, Sun, Trash2, Settings, Type, Palette,
 } from "lucide-react";
 import { RingoAuthGate, useRingoAuth, ringoApi, ringoDownload, AccessManagement } from "./ringo-auth";
 
-type View = "overview" | "campaigns" | "leads" | "activity" | "providers" | "actors" | "access";
+type View = "overview" | "campaigns" | "leads" | "activity" | "providers" | "actors" | "access" | "settings";
 
 type Campaign = {
   id: number;
@@ -425,6 +425,8 @@ function DashboardWorkspace() {
 
   const [activeView, setActiveView] = useState<View>("overview");
   const [theme, setTheme] = useState<"light" | "dark">("light");
+  const [fontStyle, setFontStyle] = useState<"modern" | "clean" | "classic" | "editorial">("modern");
+  const [density, setDensity] = useState<"comfortable" | "compact">("comfortable");
   const [selectedLeadIds, setSelectedLeadIds] = useState<number[]>([]);
   const [deletingLeads, setDeletingLeads] = useState(false);
   const [deleteMessage, setDeleteMessage] = useState("");
@@ -465,16 +467,47 @@ function DashboardWorkspace() {
 
   useEffect(() => {
     const savedTheme = window.localStorage.getItem("ringo-theme");
+    const savedFontStyle = window.localStorage.getItem("ringo-font-style");
+    const savedDensity = window.localStorage.getItem("ringo-density");
     const nextTheme = savedTheme === "dark" ? "dark" : "light";
+    const nextFontStyle = ["modern", "clean", "classic", "editorial"].includes(savedFontStyle || "")
+      ? savedFontStyle as "modern" | "clean" | "classic" | "editorial"
+      : "modern";
+    const nextDensity = savedDensity === "compact" ? "compact" : "comfortable";
     setTheme(nextTheme);
+    setFontStyle(nextFontStyle);
+    setDensity(nextDensity);
     document.documentElement.dataset.theme = nextTheme;
+    document.documentElement.dataset.fontStyle = nextFontStyle;
+    document.documentElement.dataset.density = nextDensity;
   }, []);
 
-  function toggleTheme() {
-    const nextTheme = theme === "dark" ? "light" : "dark";
+  function applyTheme(nextTheme: "light" | "dark") {
     setTheme(nextTheme);
     document.documentElement.dataset.theme = nextTheme;
     window.localStorage.setItem("ringo-theme", nextTheme);
+  }
+
+  function applyFontStyle(nextFontStyle: "modern" | "clean" | "classic" | "editorial") {
+    setFontStyle(nextFontStyle);
+    document.documentElement.dataset.fontStyle = nextFontStyle;
+    window.localStorage.setItem("ringo-font-style", nextFontStyle);
+  }
+
+  function applyDensity(nextDensity: "comfortable" | "compact") {
+    setDensity(nextDensity);
+    document.documentElement.dataset.density = nextDensity;
+    window.localStorage.setItem("ringo-density", nextDensity);
+  }
+
+  function resetAppearance() {
+    applyTheme("light");
+    applyFontStyle("modern");
+    applyDensity("comfortable");
+  }
+
+  function toggleTheme() {
+    applyTheme(theme === "dark" ? "light" : "dark");
   }
 
   const refreshOverview = useCallback(async () => {
@@ -1395,6 +1428,10 @@ function DashboardWorkspace() {
       title: "Access management",
       subtitle: "Control who can enter the private RINGO Scraper workspace.",
     },
+    settings: {
+      title: "Workspace settings",
+      subtitle: "Personalize the RINGO dashboard, typography and display preferences.",
+    },
   };
 
   const currentPage = pageTitles[activeView];
@@ -1449,6 +1486,9 @@ function DashboardWorkspace() {
           <button className="nav-link" onClick={() => { setActiveView("providers"); setMobileMenu(false); }}>
             <RadioTower size={18} strokeWidth={1.9} /><span>Integrations</span>
           </button>
+          <button className={`nav-link ${activeView === "settings" ? "active" : ""}`} onClick={() => { setActiveView("settings"); setMobileMenu(false); }}>
+            <Settings size={18} strokeWidth={1.9} /><span>Settings</span>
+          </button>
           <button className="nav-link" onClick={() => { setActiveView("activity"); setMobileMenu(false); }}>
             <BarChart3 size={18} strokeWidth={1.9} /><span>Reports & activity</span>
           </button>
@@ -1491,6 +1531,14 @@ function DashboardWorkspace() {
               <span className="connection-dot" />
               {health === "online" ? "API connected" : health === "checking" ? "Connecting" : "API offline"}
             </div>
+            <button
+              className="top-icon-button"
+              onClick={() => setActiveView("settings")}
+              aria-label="Open dashboard settings"
+              title="Dashboard settings"
+            >
+              <Settings size={18} />
+            </button>
             <button
               className="top-icon-button theme-toggle"
               onClick={toggleTheme}
@@ -2536,6 +2584,114 @@ function DashboardWorkspace() {
                 </section>
               ))}
               <div className="provider-notice"><ShieldCheck size={18} /><div><strong>Safe integration policy</strong><p>Only implemented adapters can run. Planned providers are shown for planning and cannot consume credits. API keys stay on the backend. Paid sources must be explicitly approved, budget-limited and checked against provider licensing before activation.</p></div></div>
+            </section>
+          )}
+
+          {activeView === "settings" && (
+            <section className="settings-view">
+              <div className="settings-hero surface-panel">
+                <div className="settings-hero-mark"><Settings size={25} /></div>
+                <div className="settings-hero-copy">
+                  <div className="section-kicker">PERSONAL WORKSPACE</div>
+                  <h2>Make RINGO feel like yours.</h2>
+                  <p>Adjust the look, typography and spacing of your dashboard. Your preferences are saved in this browser.</p>
+                </div>
+                <button className="button button-secondary settings-reset" type="button" onClick={resetAppearance}>
+                  <RefreshCw size={15} /> Restore defaults
+                </button>
+              </div>
+
+              <div className="settings-grid">
+                <section className="surface-panel settings-card">
+                  <div className="settings-card-heading">
+                    <div className="settings-card-icon"><Palette size={19} /></div>
+                    <div><h2>Appearance</h2><p>Choose the visual style that works best for you.</p></div>
+                  </div>
+
+                  <div className="settings-setting-row">
+                    <div className="settings-setting-copy">
+                      <strong>Color theme</strong>
+                      <span>Switch between daylight and midnight mode.</span>
+                    </div>
+                    <div className="settings-option-group">
+                      <button type="button" className={`settings-option-button ${theme === "light" ? "selected" : ""}`} onClick={() => applyTheme("light")} aria-pressed={theme === "light"}>
+                        <Sun size={16} /> Light
+                      </button>
+                      <button type="button" className={`settings-option-button ${theme === "dark" ? "selected" : ""}`} onClick={() => applyTheme("dark")} aria-pressed={theme === "dark"}>
+                        <Moon size={16} /> Midnight
+                      </button>
+                    </div>
+                  </div>
+
+                  <div className="settings-block">
+                    <div className="settings-setting-copy">
+                      <strong>Font style</strong>
+                      <span>Pick a typeface pairing for headings, tables and controls.</span>
+                    </div>
+                    <div className="settings-font-grid">
+                      <button type="button" className={`settings-font-option ${fontStyle === "modern" ? "selected" : ""}`} onClick={() => applyFontStyle("modern")} aria-pressed={fontStyle === "modern"}>
+                        <span className="font-sample modern">Aa</span><strong>Modern</strong><small>DM Sans + Manrope</small>
+                      </button>
+                      <button type="button" className={`settings-font-option ${fontStyle === "clean" ? "selected" : ""}`} onClick={() => applyFontStyle("clean")} aria-pressed={fontStyle === "clean"}>
+                        <span className="font-sample clean">Aa</span><strong>Clean</strong><small>System sans-serif</small>
+                      </button>
+                      <button type="button" className={`settings-font-option ${fontStyle === "classic" ? "selected" : ""}`} onClick={() => applyFontStyle("classic")} aria-pressed={fontStyle === "classic"}>
+                        <span className="font-sample classic">Aa</span><strong>Classic</strong><small>Arial</small>
+                      </button>
+                      <button type="button" className={`settings-font-option ${fontStyle === "editorial" ? "selected" : ""}`} onClick={() => applyFontStyle("editorial")} aria-pressed={fontStyle === "editorial"}>
+                        <span className="font-sample editorial">Aa</span><strong>Editorial</strong><small>Serif headings</small>
+                      </button>
+                    </div>
+                  </div>
+
+                  <div className="settings-setting-row settings-density-row">
+                    <div className="settings-setting-copy">
+                      <strong>Dashboard spacing</strong>
+                      <span>Control how compact cards and tables appear.</span>
+                    </div>
+                    <div className="settings-option-group">
+                      <button type="button" className={`settings-option-button ${density === "comfortable" ? "selected" : ""}`} onClick={() => applyDensity("comfortable")} aria-pressed={density === "comfortable"}>
+                        Comfortable
+                      </button>
+                      <button type="button" className={`settings-option-button ${density === "compact" ? "selected" : ""}`} onClick={() => applyDensity("compact")} aria-pressed={density === "compact"}>
+                        Compact
+                      </button>
+                    </div>
+                  </div>
+                </section>
+
+                <section className="surface-panel settings-card">
+                  <div className="settings-card-heading">
+                    <div className="settings-card-icon"><Type size={19} /></div>
+                    <div><h2>Account & workspace</h2><p>Your current private workspace session.</p></div>
+                  </div>
+                  <div className="settings-profile">
+                    <div className="settings-profile-avatar">{initials(user.display_name)}</div>
+                    <div className="settings-profile-copy"><strong>{user.display_name}</strong><span>{user.email}</span></div>
+                    <Badge tone="green">Active</Badge>
+                  </div>
+                  <div className="settings-detail-list">
+                    <div><span>Account role</span><strong>{user.role === "owner" ? "Founder / Owner" : user.role === "cofounder" ? "Co-founder" : "Member"}</strong></div>
+                    <div><span>Workspace</span><strong>RINGO Private Workspace</strong></div>
+                    <div><span>Access control</span><strong>Invitation-only</strong></div>
+                  </div>
+                  <div className="settings-account-actions">
+                    {user.role === "owner" && (
+                      <button type="button" className="button button-secondary" onClick={() => setActiveView("access")}>
+                        <ShieldCheck size={15} /> Access management
+                      </button>
+                    )}
+                    <button type="button" className="button button-secondary" onClick={() => void logout()}>
+                      <LogOut size={15} /> Sign out
+                    </button>
+                  </div>
+                </section>
+              </div>
+
+              <div className="settings-footnote">
+                <ShieldCheck size={16} />
+                <span>These are personal display preferences. They do not change campaign data, API settings or other users' dashboards.</span>
+              </div>
             </section>
           )}
 
