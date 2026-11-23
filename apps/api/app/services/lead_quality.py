@@ -70,7 +70,11 @@ def review_lead_quality(lead, campaign) -> dict:
         "source_names": lead.source_names or [],
     }
 
-    industry_match = assess_industry_match(lead_data, campaign.industry)
+    industry_match = assess_industry_match(
+        lead_data,
+        campaign.industry,
+        (campaign.targeting or {}).get("industries") or None,
+    )
     lead_data["industry_match"] = industry_match
     targeting = campaign.targeting or {}
     score, status, score_notes = score_lead(
@@ -79,6 +83,7 @@ def review_lead_quality(lead, campaign) -> dict:
         campaign.location,
         decision_maker_titles=targeting.get("decision_maker_titles") or None,
         decision_maker_departments=targeting.get("decision_maker_departments") or None,
+        target_industries=targeting.get("industries") or None,
     )
 
     notes = [
