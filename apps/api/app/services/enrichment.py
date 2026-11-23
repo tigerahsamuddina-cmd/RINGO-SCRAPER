@@ -481,7 +481,7 @@ def _extract_company_firmographics(json_documents, page_url):
             result["annual_revenue"] = revenue_text[:120]
 
     founded = str(node.get("foundingDate") or "").strip()
-    year_match = re.match(r"^(\\d{4})", founded)
+    year_match = re.match(r"^(\d{4})", founded)
     if year_match:
         result["founded_year"] = int(year_match.group(1))
 
