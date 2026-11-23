@@ -62,8 +62,19 @@ def prepare_search(monkeypatch, provider, rows, place):
     ("industry", "expected"),
     [
         ("HVAC", {"hvac_service"}),
+        (" HVAC Contractors ", {"hvac_service"}),
+        ("Heating", {"hvac_service"}),
         (" Heating and Air Conditioning ", {"hvac_service"}),
         ("Plumber", {"plumbing"}),
+        ("Residential Plumbing", {"plumbing"}),
+        ("Commercial Roofing", {"roofing"}),
+        ("Electrical Contractors", {
+            "electrical_service", "electrician", "electrical_contractor",
+        }),
+        ("Home Services", {
+            "hvac_service", "plumbing", "roofing", "electrical_service",
+            "electrician", "electrical_contractor", "contractor",
+        }),
         ("ROOFING", {"roofing"}),
         ("Software Development", {"software_development"}),
         ("Marketing Agency", {"marketing_agency"}),
