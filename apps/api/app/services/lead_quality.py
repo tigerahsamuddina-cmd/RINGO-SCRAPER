@@ -67,6 +67,8 @@ def review_lead_quality(lead, campaign) -> dict:
             person for person in (lead.decision_makers or [])
             if isinstance(person, dict)
         ],
+        "employee_count": lead.employee_count,
+        "employee_range": lead.employee_range,
         "location_match": bool(lead.location_match),
         "industry_match": bool(lead.industry_match),
         "source_names": lead.source_names or [],
