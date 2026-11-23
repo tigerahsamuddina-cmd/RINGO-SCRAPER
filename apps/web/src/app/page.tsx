@@ -1546,6 +1546,7 @@ function DashboardWorkspace() {
     setEnrichingFirmographics(true);
     setFirmographicsMessage("");
     setFirmographicsFailures([]);
+    setFirmographicsWebsiteChecks([]);
     setError("");
     try {
       const result = await api<{
@@ -1582,6 +1583,7 @@ function DashboardWorkspace() {
             http_status?: number | null;
             content_type?: string | null;
             error_type?: string | null;
+            retries_exhausted?: boolean;
           }>;
           website_checks?: Array<{
             company_name: string;
@@ -2229,6 +2231,7 @@ function DashboardWorkspace() {
                           {failure.attempts != null && <span>{failure.attempts} request attempt(s)</span>}
                           {failure.content_type && <span>{failure.content_type}</span>}
                           {failure.error_type && <span>{failure.error_type}</span>}
+                          {failure.retries_exhausted && <span>Retries exhausted</span>}
                         </div>
                         <p>{failure.message}</p>
                       </div>
