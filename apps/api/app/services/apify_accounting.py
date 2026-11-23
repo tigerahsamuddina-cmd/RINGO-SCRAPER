@@ -51,8 +51,8 @@ def mark_apify_run_started(
 
     if request.status == "RUNNING" and request.apify_run_id == apify_run_id:
         return request
-    if request.status != "APPROVED_STAGED":
-        raise ApifyAccountingError("Only an approved staged request can start.")
+    if request.status not in {"APPROVED_STAGED", "STARTING"}:
+        raise ApifyAccountingError("Only an approved or durably claimed request can start.")
     if request.apify_run_id is not None:
         raise ApifyAccountingError("This approval is already linked to an Apify run.")
 
