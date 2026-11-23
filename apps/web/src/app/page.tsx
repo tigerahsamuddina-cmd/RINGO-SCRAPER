@@ -634,7 +634,7 @@ function DashboardWorkspace() {
       setActorRunRequests((current) => current.map((item) => item.id === request.id ? updated : item));
       setActorRunRequestMessage(
         action === "approve"
-          ? "Approval saved and spend reserved. Actor execution is still locked."
+          ? "Owner approval saved and spend reserved. Deployment and campaign execution gates still apply."
           : action === "reject"
             ? "Approval request rejected."
             : "Request cancelled and any reservation released."
@@ -651,7 +651,7 @@ function DashboardWorkspace() {
     const campaignId = activeId;
     if (campaignId === null || user.role !== "owner") return;
     const phrase = enabled ? "ENABLE RINGO APIFY EXECUTION" : "DISABLE RINGO APIFY EXECUTION";
-    const entered = window.prompt(`To ${enabled ? "enable" : "disable"} this campaign's Apify execution, type exactly:\\n\\n${phrase}`);
+    const entered = window.prompt(`To ${enabled ? "enable" : "disable"} this campaign's Apify execution, type exactly:\n\n${phrase}`);
     if (entered !== phrase) return;
     setActorExecutionToggleSaving(true);
     setActorPolicyMessage("");
@@ -1938,7 +1938,7 @@ function DashboardWorkspace() {
                           {(() => {
                             const existingRequest = actorRunRequests.find((item) =>
                               item.actor_id === actor.actor_id
-                              && ["PENDING_APPROVAL", "APPROVED_STAGED", "RUNNING"].includes(item.status)
+                              && ["PENDING_APPROVAL", "APPROVED_STAGED", "STARTING", "RUNNING"].includes(item.status)
                             );
                             const isAllowlisted = actorPolicy?.allowed_actor_ids.includes(actor.actor_id) === true;
                             return (
