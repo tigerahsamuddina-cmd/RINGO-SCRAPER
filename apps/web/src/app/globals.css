@@ -2605,6 +2605,8 @@ html[data-theme="night"] .lead-drawer-section,html[data-theme="night"] .lead-dra
 .decision-maker-dropdown-info span,.decision-maker-dropdown-info small{color:var(--text-muted,#78869a);font-size:10px}
 .person-work-email{display:flex;align-items:center;gap:6px;flex-wrap:wrap}
 .decision-maker-person-actions{display:flex;flex-direction:column;align-items:flex-end;gap:7px;flex-shrink:0}
+.decision-maker-provider-select{width:154px;max-width:170px;padding:7px 9px;border:1px solid var(--border,#e1e7ef);border-radius:7px;background:var(--surface,#fff);color:var(--text-primary,#44536a);font-size:10px;outline:0}
+.decision-maker-provider-select:focus{border-color:var(--accent,#a0783e);box-shadow:0 0 0 2px color-mix(in srgb,var(--accent,#a0783e) 16%,transparent)}
 .decision-maker-person-actions>a{display:inline-flex;align-items:center;gap:4px;color:var(--accent,#a0783e);font-size:10px;font-weight:700}
 .decision-maker-dropdown-person>a{display:inline-flex;align-items:center;gap:4px;color:var(--accent,#a0783e);font-size:10px;font-weight:700}
 html:is([data-theme="dark"],[data-theme="night"]) .decision-maker-dropdown-row>td{background:#101d2d}
@@ -2613,6 +2615,7 @@ html:is([data-theme="dark"],[data-theme="night"]) .decision-maker-dropdown-headi
 html:is([data-theme="dark"],[data-theme="night"]) .decision-maker-single-message{color:#aebdd0}
 html:is([data-theme="dark"],[data-theme="night"]) .decision-maker-dropdown-heading span,html:is([data-theme="dark"],[data-theme="night"]) .decision-maker-dropdown-info span,html:is([data-theme="dark"],[data-theme="night"]) .decision-maker-dropdown-info small{color:#aebdd0}
 html:is([data-theme="dark"],[data-theme="night"]) .decision-maker-dropdown-person{border-color:#2b3d53}
+html:is([data-theme="dark"],[data-theme="night"]) .decision-maker-provider-select{border-color:#34465b;background:#132238;color:#e7edf5}
 html[data-theme="night"] .decision-maker-dropdown-row>td{background:#080808}
 html[data-theme="night"] .decision-maker-dropdown{border-color:#303030;background:#101010}
 html[data-theme="night"] .decision-maker-dropdown-person{border-color:#292929}
