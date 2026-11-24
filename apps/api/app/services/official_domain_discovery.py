@@ -101,6 +101,7 @@ def discover_official_domains(
             "candidate_needs_review": 0,
             "no_match": 0,
             "provider_unavailable": 0,
+            "candidate_unavailable": 0,
             "skipped_verified": 0,
             "skipped_no_location": 0,
         },
@@ -228,6 +229,7 @@ def discover_official_domains(
             found_review_candidate = False
             verified_candidate = False
             tried = set()
+            candidate_failures = []
 
             for candidate in matching[:5]:
                 candidate_url = website_enrichment._normalize_website(
@@ -266,6 +268,11 @@ def discover_official_domains(
                     diagnostics = {"category": "candidate_fetch_error", "error_type": type(exc).__name__}
 
                 if not page:
+                    candidate_failures.append({
+                        "candidate_url": candidate_url,
+                        "source": candidate.get("source_name"),
+                        "diagnostic": diagnostics or {"category": "fetch_failed"},
+                    })
                     continue
 
                 html, final_url = page
@@ -344,10 +351,11 @@ def discover_official_domains(
                         "checked_at": now.isoformat(),
                         "searched_location": location,
                         "candidate_count": len(matching),
+                        "fetch_failures": candidate_failures[:3],
                         "note": "A matching public listing contained a domain, but RINGO could not safely fetch or independently verify its live company identity.",
                     }
                     lead.website_evidence = evidence
-                    report["counts"]["no_match"] += 1
+                    report["counts"]["candidate_unavailable"] += 1
                     report["details"].append({
                         "company_name": lead.company_name,
                         "status": "candidate_unavailable",
