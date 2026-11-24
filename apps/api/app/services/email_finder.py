@@ -44,8 +44,10 @@ def configured_provider_slugs() -> list[str]:
     }
     raw_order = str(settings.email_finder_provider_order or "").strip()
     requested = [part.strip().casefold() for part in raw_order.split(",") if part.strip()]
+    if not requested:
+        requested = list(DEFAULT_PROVIDER_ORDER)
     order = []
-    for slug in requested + list(DEFAULT_PROVIDER_ORDER):
+    for slug in requested:
         if slug in PROVIDER_LABELS and slug not in order:
             order.append(slug)
     return [slug for slug in order if configured.get(slug, False)]
