@@ -40,9 +40,9 @@ def create_campaign_and_leads():
         db.flush()
         leads = []
         for index, domain in enumerate((
-            "selected-one.example",
-            "selected-two.example",
-            "not-selected.example",
+            "selected-one.com",
+            "selected-two.com",
+            "not-selected.com",
         )):
             lead = Lead(
                 campaign_id=campaign.id,
@@ -89,8 +89,8 @@ def test_hunter_search_targets_only_selected_campaign_leads(monkeypatch):
     assert result["emails_found"] == 2
     assert result["emails_added"] == 2
     assert set(FakeHunterProvider.calls) == {
-        "selected-one.example",
-        "selected-two.example",
+        "selected-one.com",
+        "selected-two.com",
     }
 
     with SessionLocal() as db:
