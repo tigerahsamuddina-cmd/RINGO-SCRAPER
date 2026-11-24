@@ -1567,6 +1567,35 @@ def enrich_campaign_firmographics(
     }
 
 
+@router.post("/{campaign_id}/jobs/{job_id}/cancel", response_model=JobRead)
+def cancel_discovery_job(
+    campaign_id: int,
+    job_id: int,
+    owner: User = Depends(require_owner),
+    db: Session = Depends(get_db),
+):
+    """Request cooperative cancellation of one queued or running discovery job."""
+    if db.get(Campaign, campaign_id) is None:
+        raise HTTPException(404, "Campaign not found")
+    job = db.scalar(
+        select(DiscoveryJob).where(
+            DiscoveryJob.id == job_id,
+            DiscoveryJob.campaign_id == campaign_id,
+        ).with_for_update()
+    )
+    if job is None:
+        raise HTTPException(404, "Discovery run not found")
+    if job.status in {"completed", "failed", "cancelled"}:
+        raise HTTPException(409, f"This discovery run is already {job.status}.")
+    if job.status not in {"queued", "running", "cancelling"}:
+        raise HTTPException(409, f"This discovery run cannot be cancelled from status {job.status}.")
+    if job.status != "cancelling":
+        job.status = "cancelling"
+        db.commit()
+        db.refresh(job)
+    return job
+
+
 @router.get("/{campaign_id}/jobs", response_model=list[JobRead])
 def list_jobs(campaign_id: int, db: Session = Depends(get_db)):
     if not db.get(Campaign, campaign_id):
