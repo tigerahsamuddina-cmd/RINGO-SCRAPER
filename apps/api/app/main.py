@@ -18,18 +18,35 @@ from sqlalchemy import select
 from datetime import datetime, timezone
 
 
+def recover_interrupted_discovery_jobs(db) -> None:
+    """Finalize jobs that cannot survive an API process restart."""
+    stale_jobs = db.scalars(
+        select(DiscoveryJob).where(
+            DiscoveryJob.status.in_(["queued", "running", "cancelling"])
+        )
+    ).all()
+    for job in stale_jobs:
+        if job.status == "cancelling":
+            # Cancellation was explicitly requested; preserve the saved leads
+            # and finish the cancellation instead of leaving the UI stuck.
+            job.status = "cancelled"
+            job.error_message = None
+        else:
+            job.status = "failed"
+            job.error_message = (
+                "The local API restarted before this job completed. Start a new run."
+            )
+        job.finished_at = datetime.now(timezone.utc)
+    db.commit()
+
+
 @asynccontextmanager
 async def lifespan(app: FastAPI):
     Base.metadata.create_all(bind=engine)
     run_migrations(engine)
     # A process restart cannot safely resume in-process background jobs.
     with SessionLocal() as db:
-        stale_jobs = db.scalars(select(DiscoveryJob).where(DiscoveryJob.status.in_(["queued", "running"]))).all()
-        for job in stale_jobs:
-            job.status = "failed"
-            job.error_message = "The local API restarted before this job completed. Start a new run."
-            job.finished_at = datetime.now(timezone.utc)
-        db.commit()
+        recover_interrupted_discovery_jobs(db)
     yield
 
 
