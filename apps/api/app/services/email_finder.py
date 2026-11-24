@@ -529,6 +529,7 @@ def find_person_work_email(
     linkedin_url: str | None = None,
     *,
     pending_tasks: list[dict] | None = None,
+    prior_attempts: list[dict] | None = None,
     hunter_provider_cls=HunterProvider,
 ) -> dict:
     """Try every configured email finder in order; fail over on no-match, quota, or provider errors."""
@@ -547,12 +548,27 @@ def find_person_work_email(
         for item in (pending_tasks or [])
         if isinstance(item, dict) and item.get("provider")
     }
+    prior_by_provider = {
+        str(item.get("provider")): item
+        for item in (prior_attempts or [])
+        if isinstance(item, dict) and item.get("provider")
+    }
     attempts: list[dict] = []
     estimated_credits = 0
     estimated_credits_max = 0
     for slug in configured_provider_slugs():
         label = PROVIDER_LABELS[slug]
         pending_task = pending_by_provider.get(slug)
+        prior_attempt = prior_by_provider.get(label)
+        if prior_attempt and not pending_task:
+            attempts.append(prior_attempt)
+            estimated_credits += int(prior_attempt.get("estimated_credits") or 0)
+            estimated_credits_max += int(
+                prior_attempt.get("estimated_credits_max")
+                or prior_attempt.get("estimated_credits")
+                or 0
+            )
+            continue
         if pending_task:
             if slug == "dropcontact":
                 outcome = _dropcontact_poll(normalized_domain, normalized_name, pending_task)
