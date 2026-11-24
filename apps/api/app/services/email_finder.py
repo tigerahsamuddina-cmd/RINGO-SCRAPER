@@ -50,6 +50,12 @@ def configured_provider_slugs() -> list[str]:
     for slug in requested:
         if slug in PROVIDER_LABELS and slug not in order:
             order.append(slug)
+    # The preferred waterfall order must never hide a configured provider from
+    # the manual provider selector. Unlisted providers follow the configured
+    # preference list in the stable provider-catalog order.
+    for slug in PROVIDER_LABELS:
+        if slug not in order:
+            order.append(slug)
     return [slug for slug in order if configured.get(slug, False)]
 
 
