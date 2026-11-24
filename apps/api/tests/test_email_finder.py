@@ -205,6 +205,41 @@ def test_provider_order_lists_only_configured_integrations(monkeypatch):
     ]
 
 
+def test_user_selected_provider_does_not_fall_through_to_other_providers(monkeypatch):
+    monkeypatch.setattr(settings, "hunter_api_key", "hunter-test-key")
+    monkeypatch.setattr(settings, "prospeo_api_key", "prospeo-test-key")
+    monkeypatch.setattr(settings, "findymail_api_key", "")
+    monkeypatch.setattr(settings, "dropcontact_api_key", "")
+    monkeypatch.setattr(settings, "snov_client_id", "")
+    monkeypatch.setattr(settings, "snov_client_secret", "")
+    monkeypatch.setattr(settings, "apollo_api_key", "")
+    monkeypatch.setattr(settings, "email_finder_provider_order", "hunter,prospeo")
+
+    calls = []
+
+    def hunter_must_not_run(*args, **kwargs):
+        calls.append("hunter")
+        raise AssertionError("A provider the user did not select must not be called.")
+
+    def prospeo_no_match(*args, **kwargs):
+        calls.append("prospeo")
+        return {"status": "not_found", "reason": "No matching profile."}
+
+    monkeypatch.setattr(email_finder, "_hunter_find", hunter_must_not_run)
+    monkeypatch.setattr(email_finder, "_prospeo_find", prospeo_no_match)
+
+    result = email_finder.find_person_work_email(
+        "acme-test.com",
+        "Alex Smith",
+        provider_slugs=["prospeo"],
+    )
+
+    assert calls == ["prospeo"]
+    assert result["email"] is None
+    assert [attempt["provider"] for attempt in result["provider_attempts"]] == ["Prospeo"]
+    assert result["provider_attempts"][0]["status"] == "not_found"
+
+
 def test_pending_provider_resume_skips_previously_completed_providers(monkeypatch):
     monkeypatch.setattr(settings, "hunter_api_key", "hunter-test-key")
     monkeypatch.setattr(settings, "prospeo_api_key", "")
