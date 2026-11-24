@@ -594,6 +594,8 @@ function DashboardWorkspace() {
   const [decisionMakerMessage, setDecisionMakerMessage] = useState("");
   const [enrichingDecisionMakerLeadId, setEnrichingDecisionMakerLeadId] = useState<number | null>(null);
   const [decisionMakerLeadMessages, setDecisionMakerLeadMessages] = useState<Record<number, string>>({});
+  const [enrichingDecisionMakerSelection, setEnrichingDecisionMakerSelection] = useState(false);
+  const [decisionMakerSelectionMessage, setDecisionMakerSelectionMessage] = useState("");
   const [enrichingFirmographics, setEnrichingFirmographics] = useState(false);
   const [firmographicsMessage, setFirmographicsMessage] = useState("");
   const [firmographicsFailures, setFirmographicsFailures] = useState<Array<{
@@ -1710,7 +1712,7 @@ function DashboardWorkspace() {
   async function findHunterEmailsForLead(lead: Lead) {
     const campaignId = activeId;
     if (campaignId === null || !lead.id || !lead.website) return;
-    if (enrichingHunter || enrichingHunterLeadId !== null || enrichingDecisionMakers || enrichingDecisionMakerLeadId !== null || running || activeJob) return;
+    if (enrichingHunter || enrichingHunterLeadId !== null || enrichingDecisionMakers || enrichingDecisionMakerLeadId !== null || enrichingDecisionMakerSelection || running || activeJob) return;
     if (!window.confirm(`Search Hunter.io for business emails at ${lead.company_name} only? This will not search other companies. Cached results are reused; an uncached domain returning 1–10 emails may use one Hunter credit.`)) return;
     setEnrichingHunterLeadId(lead.id);
     setHunterLeadMessages((current) => ({ ...current, [lead.id]: "" }));
@@ -1731,7 +1733,7 @@ function DashboardWorkspace() {
   async function findHunterEmailsForSelectedLeads() {
     const campaignId = activeId;
     if (!canSelectLeads || campaignId === null || selectedLeadIds.length === 0 || enrichingHunterSelection) return;
-    if (enrichingHunter || enrichingHunterLeadId !== null || enrichingDecisionMakers || enrichingDecisionMakerLeadId !== null || running || activeJob) return;
+    if (enrichingHunter || enrichingHunterLeadId !== null || enrichingDecisionMakers || enrichingDecisionMakerLeadId !== null || enrichingDecisionMakerSelection || running || activeJob) return;
 
     const hunterReady = providers.some(
       (provider) => provider.name === "Hunter.io" && provider.implemented && provider.configured
@@ -1795,9 +1797,74 @@ function DashboardWorkspace() {
     }
   }
 
+  async function findDecisionMakersForSelectedLeads() {
+    const campaignId = activeId;
+    if (!canSelectLeads || campaignId === null || selectedLeadIds.length === 0 || enrichingDecisionMakerSelection) return;
+    if (enrichingDecisionMakers || enrichingDecisionMakerLeadId !== null || enrichingHunter || enrichingHunterLeadId !== null || enrichingHunterSelection || running || activeJob) return;
+
+    const getProspectReady = providers.some(
+      (provider) => provider.name === "GetProspect People Search" &&
+        provider.implemented && provider.configured
+    );
+    if (!getProspectReady) {
+      setDecisionMakerSelectionMessage("GetProspect is not configured on the RINGO API.");
+      return;
+    }
+
+    const selectedLeads = selectedLeadIds
+      .map((id) => leads.find((lead) => lead.id === id))
+      .filter((lead): lead is Lead => Boolean(lead));
+    if (selectedLeads.length !== selectedLeadIds.length) {
+      setDecisionMakerSelectionMessage("Some selected prospects are no longer in this campaign. Clear the selection and try again.");
+      return;
+    }
+
+    const withWebsite = selectedLeads.filter((lead) => Boolean(lead.website));
+    if (withWebsite.length === 0) {
+      setDecisionMakerSelectionMessage("None of the selected companies has a website to search with GetProspect.");
+      return;
+    }
+
+    const confirmed = window.confirm(
+      `Search GetProspect for decision-makers at ${selectedLeads.length} selected companies? ${withWebsite.length} have websites. Cached results are reused where available; credit usage depends on your GetProspect plan. Continue?`
+    );
+    if (!confirmed) return;
+
+    setEnrichingDecisionMakerSelection(true);
+    setDecisionMakerSelectionMessage("");
+    setError("");
+    try {
+      const leadQuery = selectedLeadIds.map((id) => `lead_ids=${encodeURIComponent(id)}`).join("&");
+      const result = await api<{
+        companies_considered: number;
+        companies_with_websites: number;
+        decision_makers_found: number;
+        updated_leads: number;
+        provider_report: {
+          errors?: number;
+          skipped?: number;
+          cache_hits?: number;
+          cache_misses?: number;
+          api_requests?: number;
+        };
+      }>(`/campaigns/${campaignId}/decision-makers?${leadQuery}`, { method: "POST" });
+
+      await Promise.all([refreshCampaign(campaignId), refreshOverview()]);
+      const report = result.provider_report || {};
+      setDecisionMakerSelectionMessage(
+        `GetProspect processed ${result.companies_considered} selected companies (${result.companies_with_websites} with websites): found ${result.decision_makers_found} decision-maker(s) and updated ${result.updated_leads} lead record(s). Cached results: ${report.cache_hits ?? 0}; API requests: ${report.api_requests ?? 0}; skipped: ${report.skipped ?? 0}; errors: ${report.errors ?? 0}.`
+      );
+    } catch (err) {
+      setDecisionMakerSelectionMessage(err instanceof Error ? err.message : "GetProspect could not search the selected companies.");
+    } finally {
+      setEnrichingDecisionMakerSelection(false);
+    }
+  }
+
   async function findDecisionMakersForLead(lead: Lead) {
     const campaignId = activeId;
     if (!campaignId || !lead.id || !lead.website) return;
+    if (enrichingDecisionMakerSelection || enrichingHunterSelection) return;
 
     const getProspectReady = providers.some(
       (provider) => provider.name === "GetProspect People Search" &&
@@ -2767,7 +2834,7 @@ function DashboardWorkspace() {
                 <div className="lead-selection-toolbar">
                   <span>{selectedLeadIds.length ? selectedLeadIds.length + " prospect(s) selected" : "Select prospects using the checkboxes."}</span>
                   <div>
-                    <small>Up to 100 selected · Hunter search: max 25</small>
+                    <small>Up to 100 selected · Hunter / GetProspect: max 25</small>
                     {selectedLeadIds.length > 0 && (
                       <>
                         <button
@@ -2776,7 +2843,7 @@ function DashboardWorkspace() {
                           onClick={() => void findHunterEmailsForSelectedLeads()}
                           disabled={
                             enrichingHunterSelection || enrichingHunter || enrichingHunterLeadId !== null ||
-                            enrichingDecisionMakers || enrichingDecisionMakerLeadId !== null || running || !!activeJob ||
+                            enrichingDecisionMakers || enrichingDecisionMakerLeadId !== null || enrichingDecisionMakerSelection || running || !!activeJob ||
                             health !== "online" || selectedLeadIds.length > 25 ||
                             !providers.some((provider) => provider.name === "Hunter.io" && provider.implemented && provider.configured)
                           }
@@ -2784,6 +2851,21 @@ function DashboardWorkspace() {
                         >
                           {enrichingHunterSelection ? <LoaderCircle size={15} className="spin" /> : <Mail size={15} />}
                           {enrichingHunterSelection ? "Searching selected…" : "Find emails for selected (" + selectedLeadIds.length + ")"}
+                        </button>
+                        <button
+                          className="button button-secondary"
+                          type="button"
+                          onClick={() => void findDecisionMakersForSelectedLeads()}
+                          disabled={
+                            enrichingDecisionMakerSelection || enrichingDecisionMakers || enrichingDecisionMakerLeadId !== null ||
+                            enrichingHunterSelection || enrichingHunter || enrichingHunterLeadId !== null || running || !!activeJob ||
+                            health !== "online" || selectedLeadIds.length > 25 ||
+                            !providers.some((provider) => provider.name === "GetProspect People Search" && provider.implemented && provider.configured)
+                          }
+                          title="Search GetProspect for decision-makers at only the selected companies. Cached results are reused."
+                        >
+                          {enrichingDecisionMakerSelection ? <LoaderCircle size={15} className="spin" /> : <Users size={15} />}
+                          {enrichingDecisionMakerSelection ? "Searching selected…" : "Find decision-makers (" + selectedLeadIds.length + ")"}
                         </button>
                         {user.role === "owner" && (
                           <button className="button button-danger" type="button" onClick={() => void deleteSelectedLeads()} disabled={deletingLeads || !!activeJob || enrichingHunterSelection}>
@@ -2797,6 +2879,7 @@ function DashboardWorkspace() {
                 </div>
               )}
               {hunterSelectionMessage && <div className="inline-progress decision-maker-result" role="status" aria-live="polite"><Mail size={15} />{hunterSelectionMessage}</div>}
+              {decisionMakerSelectionMessage && <div className="inline-progress decision-maker-result" role="status" aria-live="polite"><Users size={15} />{decisionMakerSelectionMessage}</div>}
               {deleteMessage && <div className="inline-progress decision-maker-result" role="status"><CheckCircle2 size={15} />{deleteMessage}</div>}
               <div className="table-wrap">
                 <table className={`lead-table ${canSelectLeads ? "lead-table-selectable" : ""}`}>
@@ -2818,12 +2901,14 @@ function DashboardWorkspace() {
                         findingDecisionMakers={enrichingDecisionMakerLeadId === lead.id}
                         onFindEmails={() => void findHunterEmailsForLead(lead)}
                         findingEmails={enrichingHunterLeadId === lead.id}
-                        emailActionDisabled={!providers.some((p) => p.name === "Hunter.io" && p.implemented && p.configured) || enrichingHunter || enrichingHunterLeadId !== null || enrichingDecisionMakers || enrichingDecisionMakerLeadId !== null || running || !!activeJob || health !== "online"}
+                        emailActionDisabled={!providers.some((p) => p.name === "Hunter.io" && p.implemented && p.configured) || enrichingHunter || enrichingHunterLeadId !== null || enrichingHunterSelection || enrichingDecisionMakers || enrichingDecisionMakerLeadId !== null || enrichingDecisionMakerSelection || running || !!activeJob || health !== "online"}
                         emailActionMessage={hunterLeadMessages[lead.id] || ""}
                         decisionMakerActionDisabled={
                           !providers.some((p) => p.name === "GetProspect People Search" && p.implemented && p.configured) ||
                           enrichingDecisionMakers ||
                           enrichingDecisionMakerLeadId !== null ||
+                          enrichingDecisionMakerSelection ||
+                          enrichingHunterSelection ||
                           enrichingHunter ||
                           running ||
                           !!activeJob ||

@@ -1157,6 +1157,7 @@ def enrich_campaign_decision_makers(
     campaign_id: int,
     limit: int = Query(default=100, ge=1, le=500),
     lead_id: int | None = Query(default=None, ge=1),
+    lead_ids: list[int] | None = Query(default=None),
     db: Session = Depends(get_db),
 ):
     """Enrich existing campaign leads with decision-makers only."""
@@ -1172,7 +1173,16 @@ def enrich_campaign_decision_makers(
         raise HTTPException(404, "Campaign not found")
 
     leads_query = select(Lead).where(Lead.campaign_id == campaign_id)
-    if lead_id is not None:
+    if lead_id is not None and lead_ids is not None:
+        raise HTTPException(422, "Use either lead_id or lead_ids, not both.")
+    if lead_ids is not None:
+        selected_ids = list(dict.fromkeys(lead_ids))
+        if not selected_ids or len(selected_ids) > 25 or any(value < 1 for value in selected_ids):
+            raise HTTPException(422, "Select between 1 and 25 valid company IDs.")
+        leads_query = leads_query.where(Lead.id.in_(selected_ids)).order_by(
+            Lead.score.desc(), Lead.company_name.asc()
+        )
+    elif lead_id is not None:
         # Single-company enrichment is always scoped to the requested campaign.
         leads_query = leads_query.where(Lead.id == lead_id)
     else:
@@ -1183,6 +1193,8 @@ def enrich_campaign_decision_makers(
     leads = list(db.scalars(leads_query).all())
     if lead_id is not None and not leads:
         raise HTTPException(404, "Lead not found in this campaign")
+    if lead_ids is not None and {lead.id for lead in leads} != set(selected_ids):
+        raise HTTPException(404, "One or more selected leads are not in this campaign.")
 
     targeting = campaign.targeting or {}
     titles = targeting.get("decision_maker_titles") or None

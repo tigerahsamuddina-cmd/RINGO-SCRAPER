@@ -274,3 +274,177 @@ def test_decision_maker_endpoint_can_target_one_campaign_lead(monkeypatch):
         )
         assert missing.status_code == 404
         assert provider_calls == [["Selected HVAC Company"]]
+
+
+
+def test_decision_maker_endpoint_can_target_only_selected_campaign_leads(monkeypatch):
+    monkeypatch.setattr(campaigns.settings, "getprospect_api_key", "test-key")
+    provider_calls = []
+
+    class FakeGetProspectProvider:
+        def enrich_candidates(self, candidates, **kwargs):
+            provider_calls.append([candidate["company_name"] for candidate in candidates])
+            for candidate in candidates:
+                candidate["decision_makers"] = [{
+                    "name": f"{candidate['company_name']} CEO",
+                    "title": "CEO",
+                    "linkedin_url": "https://www.linkedin.com/in/selected-ceo",
+                    "confidence": 0.92,
+                    "source_name": "GetProspect",
+                }]
+            return {
+                "attempted": len(candidates),
+                "companies_matched": len(candidates),
+                "people_found": len(candidates),
+                "errors": 0,
+                "skipped": 0,
+                "cache_hits": 0,
+                "cache_misses": len(candidates),
+                "api_requests": 1,
+            }
+
+    monkeypatch.setattr(campaigns, "GetProspectProvider", FakeGetProspectProvider)
+
+    with TestClient(app) as client:
+        with SessionLocal() as db:
+            campaign = Campaign(
+                name="Selected Decision Maker Test",
+                industry="HVAC",
+                location="Houston, Texas",
+                targeting={},
+            )
+            db.add(campaign)
+            db.flush()
+            leads = []
+            for index in range(3):
+                lead = Lead(
+                    campaign_id=campaign.id,
+                    dedupe_key=f"selected-decision-maker-{index}",
+                    company_name=f"Selected HVAC Company {index + 1}",
+                    website=f"https://selected-hvac-{index + 1}.example",
+                    domain=f"selected-hvac-{index + 1}.example",
+                    industry="HVAC",
+                    country="United States",
+                    phones=[],
+                    emails=[],
+                    decision_makers=[],
+                    source_names=["test"],
+                    source_urls=[],
+                    validation_notes=[],
+                    industry_match=True,
+                    location_match=True,
+                    score=70 - index,
+                    status="needs_review",
+                )
+                db.add(lead)
+                leads.append(lead)
+            db.commit()
+            campaign_id = campaign.id
+            lead_ids = [lead.id for lead in leads]
+
+        response = client.post(
+            f"/api/campaigns/{campaign_id}/decision-makers",
+            params=[("lead_ids", str(lead_ids[0])), ("lead_ids", str(lead_ids[1]))],
+        )
+
+    assert response.status_code == 200, response.text
+    result = response.json()
+    assert result["companies_considered"] == 2
+    assert result["companies_with_websites"] == 2
+    assert result["decision_makers_found"] == 2
+    assert result["updated_leads"] == 2
+    assert provider_calls == [[
+        "Selected HVAC Company 1",
+        "Selected HVAC Company 2",
+    ]]
+
+    with SessionLocal() as db:
+        selected = [db.get(Lead, lead_ids[index]) for index in (0, 1)]
+        untouched = db.get(Lead, lead_ids[2])
+        assert all(len(lead.decision_makers) == 1 for lead in selected)
+        assert untouched.decision_makers == []
+
+
+def test_decision_maker_selected_search_rejects_cross_campaign_and_oversized_selections(monkeypatch):
+    monkeypatch.setattr(campaigns.settings, "getprospect_api_key", "test-key")
+    provider_calls = []
+
+    class FakeGetProspectProvider:
+        def enrich_candidates(self, candidates, **kwargs):
+            provider_calls.append(len(candidates))
+            return {"attempted": len(candidates), "errors": 0, "skipped": 0}
+
+    monkeypatch.setattr(campaigns, "GetProspectProvider", FakeGetProspectProvider)
+
+    with TestClient(app) as client:
+        with SessionLocal() as db:
+            campaign = Campaign(
+                name="Decision Maker Selection Scope",
+                industry="HVAC",
+                location="Houston, Texas",
+                targeting={},
+            )
+            other_campaign = Campaign(
+                name="Different Decision Maker Campaign",
+                industry="HVAC",
+                location="Houston, Texas",
+                targeting={},
+            )
+            db.add_all([campaign, other_campaign])
+            db.flush()
+            valid = Lead(
+                campaign_id=campaign.id,
+                dedupe_key="dm-selection-valid",
+                company_name="Valid HVAC Company",
+                website="https://valid-hvac.example",
+                domain="valid-hvac.example",
+                industry="HVAC",
+                country="United States",
+                phones=[],
+                emails=[],
+                decision_makers=[],
+                source_names=["test"],
+                source_urls=[],
+                validation_notes=[],
+                industry_match=True,
+                location_match=True,
+                score=70,
+                status="needs_review",
+            )
+            outside = Lead(
+                campaign_id=other_campaign.id,
+                dedupe_key="dm-selection-outside",
+                company_name="Outside HVAC Company",
+                website="https://outside-hvac.example",
+                domain="outside-hvac.example",
+                industry="HVAC",
+                country="United States",
+                phones=[],
+                emails=[],
+                decision_makers=[],
+                source_names=["test"],
+                source_urls=[],
+                validation_notes=[],
+                industry_match=True,
+                location_match=True,
+                score=60,
+                status="needs_review",
+            )
+            db.add_all([valid, outside])
+            db.commit()
+            campaign_id = campaign.id
+            valid_id = valid.id
+            outside_id = outside.id
+
+        cross_campaign = client.post(
+            f"/api/campaigns/{campaign_id}/decision-makers",
+            params=[("lead_ids", str(valid_id)), ("lead_ids", str(outside_id))],
+        )
+        oversized = client.post(
+            f"/api/campaigns/{campaign_id}/decision-makers",
+            params=[("lead_ids", str(value)) for value in range(1, 27)],
+        )
+
+    assert cross_campaign.status_code == 404
+    assert oversized.status_code == 422
+    assert provider_calls == []
