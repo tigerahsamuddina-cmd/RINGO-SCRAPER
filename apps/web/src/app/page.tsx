@@ -2093,6 +2093,8 @@ function DashboardWorkspace() {
                           <option value={4}>4 companies</option>
                           <option value={50}>50 companies</option>
                           <option value={100}>100 companies</option>
+                          <option value={200}>200 companies</option>
+                          <option value={300}>300 companies</option>
                           <option value={500}>500 companies</option>
                           <option value={1000}>1,000 companies</option>
                           <option value="custom">Custom amount</option>
@@ -2115,7 +2117,7 @@ function DashboardWorkspace() {
                         </div>
                       )}
                       <small className="builder-help">
-                        Maximum companies requested. Actual results depend on provider coverage and campaign filters.
+                        Requested maximum: 200, 300, 500 or up to 1,000 companies. Actual results depend on provider coverage, supported categories, locations, filters and deduplication.
                       </small>
                     </label>
                     <label className="discovery-field">
@@ -2360,6 +2362,13 @@ function DashboardWorkspace() {
                       </label>;
                     })}
                   </div>
+                  {discoveryLimit > 200 && (
+                    <div className="builder-help" style={{ marginTop: 12, padding: "10px 12px", border: "1px solid var(--border)", borderRadius: 10 }}>
+                      {selectedDiscoveryProviders.includes("Overture Maps") || selectedDiscoveryProviders.includes("Geoapify")
+                        ? "Large-run mode: a selected provider supports larger or paginated result batches. RINGO will request up to your chosen maximum, but it cannot guarantee that many unique matching businesses exist in the selected locations."
+                        : "For 200–1,000 prospects, select Overture Maps (free) or configured Geoapify. Public OpenStreetMap searches are deliberately limited to 200 results per request and four searches per run, so OpenStreetMap alone may not reach your target."}
+                    </div>
+                  )}
                   <div className="discovery-setup-footer">
                     <span>{selectedDiscoveryProviders.length} platform{selectedDiscoveryProviders.length === 1 ? "" : "s"} selected</span>
                     <div><button type="button" className="button button-secondary" onClick={() => setShowDiscoverySetup(false)}>Cancel</button><button type="button" className="button button-primary" disabled={selectedDiscoveryProviders.length === 0 || running || !!activeJob} onClick={() => void runDiscovery()}><Zap size={15} /> Run selected platforms</button></div>
