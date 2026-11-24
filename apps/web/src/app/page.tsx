@@ -1687,6 +1687,17 @@ function DashboardWorkspace() {
   async function findBusinessEmails() {
     const campaignId = activeId;
     if (!campaignId || !leads.length) return;
+    if (
+      findingHunterPersonKey !== null ||
+      enrichingHunter ||
+      enrichingHunterLeadId !== null ||
+      enrichingHunterSelection ||
+      enrichingDecisionMakers ||
+      enrichingDecisionMakerLeadId !== null ||
+      enrichingDecisionMakerSelection ||
+      running ||
+      activeJob
+    ) return;
     const hunterReady = providers.some((p) => p.name === "Hunter.io" && p.implemented && p.configured);
     if (!hunterReady) {
       setHunterMessage("Hunter is not configured. Add HUNTER_API_KEY to the RINGO backend environment.");
@@ -1738,7 +1749,7 @@ function DashboardWorkspace() {
     }
   }
 
-  async function findHunterEmailForPerson(lead: Lead, person: Person, index: number) {
+  async function findHunterEmailForPerson(lead: Lead, person: Person) {
     const campaignId = activeId;
     const uiKey = `${lead.id}:${(person.linkedin_url || `${person.name || ""}|${person.title || ""}`).toLowerCase()}`;
     if (!campaignId || !person.name || !lead.website) return;
@@ -1813,7 +1824,7 @@ function DashboardWorkspace() {
   async function findHunterEmailsForSelectedLeads() {
     const campaignId = activeId;
     if (!canSelectLeads || campaignId === null || selectedLeadIds.length === 0 || enrichingHunterSelection) return;
-    if (enrichingHunter || enrichingHunterLeadId !== null || enrichingDecisionMakers || enrichingDecisionMakerLeadId !== null || enrichingDecisionMakerSelection || running || activeJob) return;
+    if (findingHunterPersonKey !== null || enrichingHunter || enrichingHunterLeadId !== null || enrichingDecisionMakers || enrichingDecisionMakerLeadId !== null || enrichingDecisionMakerSelection || running || activeJob) return;
 
     const hunterReady = providers.some(
       (provider) => provider.name === "Hunter.io" && provider.implemented && provider.configured
@@ -1880,7 +1891,7 @@ function DashboardWorkspace() {
   async function findDecisionMakersForSelectedLeads(forceRefresh = false) {
     const campaignId = activeId;
     if (!canSelectLeads || campaignId === null || selectedLeadIds.length === 0 || enrichingDecisionMakerSelection) return;
-    if (enrichingDecisionMakers || enrichingDecisionMakerLeadId !== null || enrichingHunter || enrichingHunterLeadId !== null || enrichingHunterSelection || running || activeJob) return;
+    if (findingHunterPersonKey !== null || enrichingDecisionMakers || enrichingDecisionMakerLeadId !== null || enrichingHunter || enrichingHunterLeadId !== null || enrichingHunterSelection || running || activeJob) return;
 
     const getProspectReady = providers.some(
       (provider) => provider.name === "GetProspect People Search" &&
@@ -2933,7 +2944,7 @@ function DashboardWorkspace() {
                           type="button"
                           onClick={() => void findHunterEmailsForSelectedLeads()}
                           disabled={
-                            enrichingHunterSelection || enrichingHunter || enrichingHunterLeadId !== null ||
+                            findingHunterPersonKey !== null || enrichingHunterSelection || enrichingHunter || enrichingHunterLeadId !== null ||
                             enrichingDecisionMakers || enrichingDecisionMakerLeadId !== null || enrichingDecisionMakerSelection || running || !!activeJob ||
                             health !== "online" || selectedLeadIds.length > 25 ||
                             !providers.some((provider) => provider.name === "Hunter.io" && provider.implemented && provider.configured)
@@ -2949,7 +2960,7 @@ function DashboardWorkspace() {
                           onClick={() => void findDecisionMakersForSelectedLeads()}
                           disabled={
                             enrichingDecisionMakerSelection || enrichingDecisionMakers || enrichingDecisionMakerLeadId !== null ||
-                            enrichingHunterSelection || enrichingHunter || enrichingHunterLeadId !== null || running || !!activeJob ||
+                            findingHunterPersonKey !== null || enrichingHunterSelection || enrichingHunter || enrichingHunterLeadId !== null || running || !!activeJob ||
                             health !== "online" || selectedLeadIds.length > 25 ||
                             !providers.some((provider) => provider.name === "GetProspect People Search" && provider.implemented && provider.configured)
                           }
@@ -3007,7 +3018,7 @@ function DashboardWorkspace() {
                         findingDecisionMakers={enrichingDecisionMakerLeadId === lead.id}
                         onFindEmails={() => void findHunterEmailsForLead(lead)}
                         findingEmails={enrichingHunterLeadId === lead.id}
-                        onFindPersonEmail={(person, index) => void findHunterEmailForPerson(lead, person, index)}
+                        onFindPersonEmail={(person) => void findHunterEmailForPerson(lead, person)}
                         findingHunterPersonKey={findingHunterPersonKey}
                         hunterPersonMessages={hunterPersonMessages}
                         emailActionDisabled={!providers.some((p) => p.name === "Hunter.io" && p.implemented && p.configured) || findingHunterPersonKey !== null || enrichingHunter || enrichingHunterLeadId !== null || enrichingHunterSelection || enrichingDecisionMakers || enrichingDecisionMakerLeadId !== null || enrichingDecisionMakerSelection || running || !!activeJob || health !== "online"}
@@ -4474,7 +4485,7 @@ function FragmentLead({
   findingDecisionMakers: boolean;
   onFindEmails: () => void;
   findingEmails: boolean;
-  onFindPersonEmail: (person: Person, index: number) => void;
+  onFindPersonEmail: (person: Person) => void;
   findingHunterPersonKey: string | null;
   hunterPersonMessages: Record<string, string>;
   emailActionDisabled: boolean;
@@ -4578,7 +4589,7 @@ function FragmentLead({
                       <button
                         type="button"
                         className="button button-secondary decision-maker-single-button"
-                        onClick={() => onFindPersonEmail(person, index)}
+                        onClick={() => onFindPersonEmail(person)}
                         disabled={emailActionDisabled || !lead.website}
                         title={!lead.website ? "Add a company domain before searching this person." : emailActionDisabled ? "Wait for other enrichment to finish." : "Find a work email for this decision-maker only."}
                       >
