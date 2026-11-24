@@ -266,3 +266,15 @@ def test_pending_provider_resume_skips_previously_completed_providers(monkeypatc
         "Dropcontact",
     ]
     assert HunterMustNotRun.calls == 0
+
+
+def test_invalid_provider_email_is_rejected_even_when_domain_matches():
+    result = email_finder._candidate(
+        "snov", "Alex Smith", "acme-test.com",
+        person={"full_name": "Alex Smith", "email": "alex.smith@acme-test.com"},
+        email_value="alex.smith@acme-test.com",
+        verification_value="not_valid",
+    )
+
+    assert result["status"] == "rejected"
+    assert "invalid" in result["reason"].casefold()
