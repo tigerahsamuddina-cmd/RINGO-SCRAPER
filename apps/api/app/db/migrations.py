@@ -78,6 +78,25 @@ def run_migrations(engine: Engine) -> None:
                 text("ALTER TABLE leads ADD COLUMN public_data JSON NOT NULL DEFAULT '{}'")
             )
 
+
+    # Website-development qualification is additive; existing prospect rows remain intact.
+    website_columns = {
+        column["name"] for column in inspect(engine).get_columns("leads")
+    } if "leads" in set(inspect(engine).get_table_names()) else set()
+    website_additions = {
+        "website_status": "VARCHAR(32) NOT NULL DEFAULT 'not_checked'",
+        "website_status_reason": "TEXT",
+        "website_checked_at": "TIMESTAMP WITH TIME ZONE",
+        "website_evidence": "JSON NOT NULL DEFAULT '{}'",
+    }
+    if "leads" in set(inspect(engine).get_table_names()):
+        with engine.begin() as connection:
+            for column_name, column_type in website_additions.items():
+                if column_name not in website_columns:
+                    connection.execute(text(
+                        f"ALTER TABLE leads ADD COLUMN {column_name} {column_type}"
+                    ))
+
     from app.models.entities import PublicCompanyDataCache
     PublicCompanyDataCache.__table__.create(bind=engine, checkfirst=True)
 
