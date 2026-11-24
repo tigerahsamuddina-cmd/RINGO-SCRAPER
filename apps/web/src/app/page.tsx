@@ -2735,12 +2735,56 @@ function DashboardWorkspace() {
               {activeJob && (
                 <div className={`discovery-live-banner ${activeJob.status === "cancelling" ? "is-cancelling" : ""}`} role="status" aria-live="polite">
                   <div className="discovery-live-art" aria-hidden="true">
-                    <span className="discovery-live-orbit discovery-live-orbit-outer" />
-                    <span className="discovery-live-orbit discovery-live-orbit-inner" />
-                    <span className="discovery-live-satellite">
-                      <span className="discovery-live-satellite-wing satellite-wing-left" />
-                      <span className="discovery-live-satellite-core" />
-                      <span className="discovery-live-satellite-wing satellite-wing-right" />
+                    <span className="discovery-live-orbit-plane">
+                      <span className="discovery-live-orbit-spinner">
+                        <svg className="discovery-live-satellite" viewBox="0 0 100 56" aria-hidden="true" focusable="false">
+                          <defs>
+                            <linearGradient id="ringo-solar-cell" x1="0" y1="0" x2="1" y2="1">
+                              <stop offset="0" stopColor="#b9d8f7" />
+                              <stop offset=".48" stopColor="#4775aa" />
+                              <stop offset="1" stopColor="#1d3658" />
+                            </linearGradient>
+                            <linearGradient id="ringo-solar-frame" x1="0" y1="0" x2="0" y2="1">
+                              <stop offset="0" stopColor="#e4edf9" />
+                              <stop offset="1" stopColor="#7188a5" />
+                            </linearGradient>
+                            <linearGradient id="ringo-satellite-hull" x1="0" y1="0" x2="1" y2="1">
+                              <stop offset="0" stopColor="#fff4c9" />
+                              <stop offset=".34" stopColor="#d6b66f" />
+                              <stop offset=".72" stopColor="#8f6b35" />
+                              <stop offset="1" stopColor="#f3d68e" />
+                            </linearGradient>
+                            <linearGradient id="ringo-satellite-side" x1="0" y1="0" x2="1" y2="0">
+                              <stop offset="0" stopColor="#6c7788" />
+                              <stop offset="1" stopColor="#c4ccd5" />
+                            </linearGradient>
+                            <radialGradient id="ringo-satellite-dish" cx=".35" cy=".28" r=".8">
+                              <stop offset="0" stopColor="#fffdf2" />
+                              <stop offset=".5" stopColor="#dbe5ef" />
+                              <stop offset="1" stopColor="#758ba4" />
+                            </radialGradient>
+                          </defs>
+                          <g stroke="url(#ringo-solar-frame)" strokeWidth="1.4" strokeLinejoin="round">
+                            <path d="M5 15 30 10 30 44 5 39Z" fill="url(#ringo-solar-cell)" />
+                            <path d="M70 10 95 15 95 39 70 44Z" fill="url(#ringo-solar-cell)" />
+                          </g>
+                          <g fill="none" stroke="#d7e7fa" strokeOpacity=".62" strokeWidth=".8">
+                            <path d="M13 13.4v27.2M21 11.8v30.4M27 10.6v32.8M78 10.6v32.8M86 11.8v30.4M94 13.4v27.2" />
+                            <path d="M5.5 26.5 29.5 26.5M70.5 26.5 94.5 26.5" />
+                          </g>
+                          <path d="M31 25 39 19 65 19 71 25 71 37 64 43 38 43 31 37Z" fill="#263b52" stroke="#d3b36b" strokeWidth="1.4" />
+                          <path d="M37 19 63 19 69 24 43 24Z" fill="#f3dfac" stroke="#fff0c4" strokeWidth=".8" />
+                          <path d="M43 24 69 24 69 38 43 38Z" fill="url(#ringo-satellite-hull)" stroke="#fff0c4" strokeWidth=".8" />
+                          <path d="M31 25 43 24 43 38 31 37Z" fill="url(#ringo-satellite-side)" stroke="#e3eaf2" strokeWidth=".6" />
+                          <rect x="49" y="27" width="10" height="7" rx="1.2" fill="#3b5875" stroke="#fff0c4" strokeWidth=".8" />
+                          <path d="M54 27v7M49 30.5h10" stroke="#9dc2df" strokeWidth=".6" />
+                          <path d="M55 19 55 9" stroke="#e8d29a" strokeWidth="1.5" />
+                          <path d="M51 10Q55 3 59 10Q55 15 51 10Z" fill="url(#ringo-satellite-dish)" stroke="#f7e7bd" strokeWidth=".9" />
+                          <circle cx="55" cy="10" r="1.3" fill="#fff" />
+                          <path d="M39 43 35 49M64 43 68 49" stroke="#d5b56c" strokeWidth="1.6" />
+                          <path d="M35 49h-4M68 49h4" stroke="#e8d29a" strokeWidth="1.2" />
+                        </svg>
+                      </span>
                     </span>
                     <Image src="/ringo-logo.png" alt="" width={62} height={62} />
                   </div>

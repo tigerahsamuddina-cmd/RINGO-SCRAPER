@@ -2868,11 +2868,11 @@ html[data-theme="night"] .decision-maker-dropdown-person{border-color:#292929}
   }
 }
 
-/* Animated RINGO discovery state */
+/* Realistic orbital motion for the RINGO live-discovery indicator */
 .discovery-live-banner {
   position: relative;
   display: grid;
-  grid-template-columns: 84px minmax(0, 1fr) auto;
+  grid-template-columns: 96px minmax(0, 1fr) auto;
   align-items: center;
   gap: 18px;
   margin: 0 0 17px;
@@ -2887,130 +2887,85 @@ html[data-theme="night"] .decision-maker-dropdown-person{border-color:#292929}
   box-shadow: 0 10px 26px rgba(13, 27, 49, .13);
 }
 .discovery-live-art {
-  --orbit-x: 30px;
-  --orbit-y: 10px;
-  --orbit-z: 22px;
   position: relative;
   display: grid;
-  width: 82px;
-  height: 82px;
+  width: 94px;
+  height: 94px;
   place-items: center;
-  isolation: isolate;
-  perspective: 280px;
-  perspective-origin: 50% 48%;
+  perspective: 520px;
+  perspective-origin: 50% 50%;
   transform-style: preserve-3d;
+}
+.discovery-live-art::before {
+  position: absolute;
+  width: 66px;
+  height: 66px;
+  content: "";
+  border-radius: 50%;
+  background: radial-gradient(circle, rgba(222, 183, 103, .17), rgba(72, 126, 183, .08) 52%, transparent 74%);
+  filter: blur(4px);
+  transform: translateZ(-3px);
 }
 .discovery-live-art img {
   position: relative;
-  z-index: 3;
-  width: 62px;
-  height: 62px;
+  width: 60px;
+  height: 60px;
   object-fit: contain;
   border-radius: 50%;
-  transform: translateZ(7px);
-  animation: ringo-discovery-breathe 2.4s ease-in-out infinite;
-  filter: drop-shadow(0 4px 12px rgba(0, 0, 0, .3));
+  transform: translateZ(9px);
+  filter: drop-shadow(0 5px 13px rgba(0, 0, 0, .38));
   backface-visibility: hidden;
 }
-.discovery-live-orbit {
+.discovery-live-orbit-plane {
   position: absolute;
-  z-index: 1;
-  inset: 2px;
-  border: 1px solid rgba(229, 190, 99, .58);
+  inset: 3px;
+  border-radius: 50%;
+  transform: rotateX(67deg) rotateZ(-22deg);
+  transform-style: preserve-3d;
+}
+.discovery-live-orbit-plane::before {
+  position: absolute;
+  inset: 0;
+  content: "";
+  border: 1px solid rgba(222, 190, 123, .62);
+  border-radius: 50%;
+  box-shadow:
+    0 0 8px rgba(225, 190, 113, .16),
+    inset 0 0 8px rgba(225, 190, 113, .08);
+  background: conic-gradient(
+    from 14deg,
+    transparent 0deg,
+    rgba(231, 199, 132, .08) 34deg,
+    rgba(244, 218, 163, .46) 72deg,
+    transparent 112deg,
+    transparent 215deg,
+    rgba(130, 174, 213, .18) 265deg,
+    transparent 315deg
+  );
+  -webkit-mask: radial-gradient(farthest-side, transparent calc(100% - 1px), #000 calc(100% - .5px));
+  mask: radial-gradient(farthest-side, transparent calc(100% - 1px), #000 calc(100% - .5px));
+}
+.discovery-live-orbit-spinner {
+  position: absolute;
+  inset: 0;
   border-radius: 50%;
   transform-style: preserve-3d;
-  backface-visibility: visible;
-}
-.discovery-live-orbit-outer {
-  transform: rotateX(68deg) rotateZ(-16deg) translateZ(-1px);
-  box-shadow: 0 0 12px rgba(229, 190, 99, .08), inset 0 0 8px rgba(229, 190, 99, .05);
-  animation: ringo-discovery-orbit-glide 8s ease-in-out infinite alternate;
-}
-.discovery-live-orbit-inner {
-  inset: 13px;
-  border-style: dashed;
-  border-color: rgba(229, 190, 99, .3);
-  transform: rotateX(75deg) rotateY(23deg) rotateZ(24deg) translateZ(-4px);
-  animation: ringo-discovery-orbit-inner 10s ease-in-out infinite alternate;
+  animation: ringo-satellite-revolution 7.2s linear infinite;
+  will-change: transform;
 }
 .discovery-live-satellite {
   position: absolute;
-  top: 50%;
+  top: -11px;
   left: 50%;
-  z-index: 4;
-  display: flex;
-  width: 27px;
-  height: 15px;
-  align-items: center;
-  justify-content: center;
-  gap: 2px;
-  transform-style: preserve-3d;
+  display: block;
+  width: 39px;
+  height: 23px;
+  overflow: visible;
+  transform: translate(-50%, -50%);
   transform-origin: 50% 50%;
-  animation: ringo-satellite-orbit-3d 5.4s linear infinite;
-  filter: drop-shadow(0 2px 5px rgba(235, 195, 104, .72));
-  will-change: transform, opacity;
-}
-.discovery-live-satellite-wing {
-  position: relative;
-  display: block;
-  width: 8px;
-  height: 12px;
-  flex: 0 0 8px;
-  overflow: hidden;
-  border: 1px solid rgba(221, 233, 249, .92);
-  border-radius: 2px;
-  background:
-    repeating-linear-gradient(90deg, transparent 0 2px, rgba(226, 239, 255, .36) 2px 2.6px),
-    repeating-linear-gradient(0deg, transparent 0 3px, rgba(226, 239, 255, .3) 3px 3.6px),
-    linear-gradient(145deg, #a8c5e9 0%, #5279ae 48%, #29486e 100%);
-  box-shadow: inset 0 0 3px rgba(255, 255, 255, .32), 0 0 3px rgba(8, 20, 39, .35);
-}
-.discovery-live-satellite-wing::after {
-  position: absolute;
-  inset: 0 48%;
-  content: "";
-  background: rgba(239, 221, 171, .7);
-}
-.satellite-wing-left {
-  transform: perspective(38px) rotateY(25deg) rotateZ(-7deg);
-}
-.satellite-wing-right {
-  transform: perspective(38px) rotateY(-25deg) rotateZ(7deg);
-}
-.discovery-live-satellite-core {
-  position: relative;
-  display: block;
-  width: 7px;
-  height: 9px;
-  flex: 0 0 7px;
-  border: 1px solid #fff0bf;
-  border-radius: 2px;
-  background: linear-gradient(135deg, #fff0b7 0%, #e2b95f 48%, #9d7130 100%);
-  box-shadow: 0 0 6px rgba(245, 211, 138, .84), inset 0 0 2px #fff8de;
-  transform: translateZ(3px);
-}
-.discovery-live-satellite-core::before {
-  position: absolute;
-  top: -5px;
-  left: 50%;
-  width: 1px;
-  height: 5px;
-  content: "";
-  background: #fff0bf;
-  transform: translateX(-50%);
-}
-.discovery-live-satellite-core::after {
-  position: absolute;
-  top: -7px;
-  left: 50%;
-  width: 4px;
-  height: 4px;
-  content: "";
-  border: 1px solid #fff0bf;
-  border-radius: 50%;
-  background: #d8b260;
-  box-shadow: 0 0 4px rgba(245, 211, 138, .7);
-  transform: translateX(-50%);
+  filter: drop-shadow(0 3px 5px rgba(0, 0, 0, .42)) drop-shadow(0 0 5px rgba(227, 190, 111, .22));
+  animation: ringo-satellite-depth 7.2s linear infinite;
+  backface-visibility: visible;
 }
 .discovery-live-copy { min-width: 0; }
 .discovery-live-kicker {
@@ -3106,15 +3061,33 @@ html[data-theme="night"] .decision-maker-dropdown-person{border-color:#292929}
 .discovery-live-banner.is-cancelling .discovery-live-dot {
   background: #e6bd68;
 }
-.discovery-live-banner.is-cancelling .discovery-live-orbit,
+.discovery-live-banner.is-cancelling .discovery-live-orbit-spinner,
 .discovery-live-banner.is-cancelling .discovery-live-satellite,
-.discovery-live-banner.is-cancelling .discovery-live-art img,
 .discovery-live-banner.is-cancelling .discovery-live-track span {
   animation-play-state: paused;
 }
-@keyframes ringo-discovery-breathe {
-  0%, 100% { transform: translateZ(7px) scale(.96); }
-  50% { transform: translateZ(7px) scale(1.04); }
+@keyframes ringo-satellite-revolution {
+  from { transform: rotateZ(0deg); }
+  to { transform: rotateZ(360deg); }
+}
+/* The tilted 3D orbit naturally carries the satellite behind and in front of the logo. */
+@keyframes ringo-satellite-depth {
+  0%, 100% {
+    opacity: .58;
+    filter: drop-shadow(0 2px 3px rgba(0, 0, 0, .34));
+  }
+  25% {
+    opacity: .82;
+    filter: drop-shadow(0 3px 4px rgba(0, 0, 0, .38));
+  }
+  50% {
+    opacity: 1;
+    filter: drop-shadow(0 4px 7px rgba(0, 0, 0, .48)) drop-shadow(0 0 6px rgba(239, 204, 135, .34));
+  }
+  75% {
+    opacity: .82;
+    filter: drop-shadow(0 3px 4px rgba(0, 0, 0, .38));
+  }
 }
 @keyframes ringo-discovery-dot {
   0% { box-shadow: 0 0 0 0 rgba(100, 214, 162, .55); }
@@ -3124,55 +3097,24 @@ html[data-theme="night"] .decision-maker-dropdown-person{border-color:#292929}
   0% { transform: translateX(-110%); }
   55%, 100% { transform: translateX(310%); }
 }
-@keyframes ringo-discovery-orbit-glide {
-  from { transform: rotateX(68deg) rotateZ(-16deg) translateZ(-1px); }
-  to { transform: rotateX(68deg) rotateZ(-11deg) translateZ(1px); }
-}
-@keyframes ringo-discovery-orbit-inner {
-  from { transform: rotateX(75deg) rotateY(23deg) rotateZ(24deg) translateZ(-4px); }
-  to { transform: rotateX(75deg) rotateY(23deg) rotateZ(31deg) translateZ(-2px); }
-}
-/* Satellite follows a tilted orbital plane: depth, scale and light change as it passes RINGO. */
-@keyframes ringo-satellite-orbit-3d {
-  0% {
-    transform: translate(-50%, -50%) translate3d(4px, calc(var(--orbit-y) * -1), calc(var(--orbit-z) * -1)) rotateZ(-18deg) scale(.72);
-    opacity: .64;
-  }
-  25% {
-    transform: translate(-50%, -50%) translate3d(var(--orbit-x), -2px, 0) rotateZ(65deg) scale(.88);
-    opacity: .95;
-  }
-  50% {
-    transform: translate(-50%, -50%) translate3d(-4px, var(--orbit-y), var(--orbit-z)) rotateZ(174deg) scale(1.12);
-    opacity: 1;
-  }
-  75% {
-    transform: translate(-50%, -50%) translate3d(calc(var(--orbit-x) * -1), 2px, 0) rotateZ(278deg) scale(.88);
-    opacity: .94;
-  }
-  100% {
-    transform: translate(-50%, -50%) translate3d(4px, calc(var(--orbit-y) * -1), calc(var(--orbit-z) * -1)) rotateZ(342deg) scale(.72);
-    opacity: .64;
-  }
-}
 @media (max-width: 680px) {
   .discovery-live-banner {
-    grid-template-columns: 64px minmax(0, 1fr);
+    grid-template-columns: 72px minmax(0, 1fr);
     gap: 12px;
     padding: 14px;
   }
   .discovery-live-art {
-    --orbit-x: 22px;
-    --orbit-y: 8px;
-    --orbit-z: 16px;
-    width: 62px;
-    height: 62px;
+    width: 70px;
+    height: 70px;
+    perspective: 410px;
   }
-  .discovery-live-art img { width: 48px; height: 48px; }
-  .discovery-live-orbit-inner { inset: 8px; }
-  .discovery-live-satellite { width: 23px; height: 13px; }
-  .discovery-live-satellite-wing { width: 6px; height: 10px; flex-basis: 6px; }
-  .discovery-live-satellite-core { width: 6px; height: 8px; flex-basis: 6px; }
+  .discovery-live-art img { width: 46px; height: 46px; }
+  .discovery-live-orbit-plane { inset: 2px; }
+  .discovery-live-satellite {
+    top: -8px;
+    width: 31px;
+    height: 19px;
+  }
   .discovery-live-count {
     grid-column: 2;
     flex-direction: row;
@@ -3188,17 +3130,14 @@ html[data-theme="night"] .decision-maker-dropdown-person{border-color:#292929}
   .discovery-live-track { width: 100%; }
 }
 @media (prefers-reduced-motion: reduce) {
-  .discovery-live-art img,
-  .discovery-live-orbit,
+  .discovery-live-orbit-spinner,
   .discovery-live-satellite,
   .discovery-live-dot,
   .discovery-live-track span {
     animation: none !important;
   }
-  .discovery-live-satellite {
-    transform: translate(-50%, -50%) translate3d(0, 9px, 10px) scale(1);
-    opacity: 1;
-  }
+  .discovery-live-orbit-spinner { transform: rotateZ(0deg); }
+  .discovery-live-satellite { opacity: 1; }
 }
 
 .discovery-provider-warning {
