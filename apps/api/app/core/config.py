@@ -22,6 +22,17 @@ class Settings(BaseSettings):
     hunter_api_key: str = ""
     hunter_cache_ttl_days: int = 30
     hunter_timeout_seconds: float = 20.0
+    # Person-specific email finder waterfall. Keep secrets in the deployment environment only.
+    prospeo_api_key: str = ""
+    findymail_api_key: str = ""
+    apollo_api_key: str = ""
+    snov_client_id: str = ""
+    snov_client_secret: str = ""
+    dropcontact_api_key: str = ""
+    email_finder_provider_order: str = "hunter,prospeo,findymail,dropcontact,snov,apollo"
+    email_finder_cache_ttl_days: int = 30
+    email_finder_negative_cache_hours: int = 24
+    email_finder_timeout_seconds: float = 20.0
     getprospect_cache_ttl_days: int = 30
 
     osm_user_agent: str = "RINGO-SCRAPER/0.1 (local business discovery; configure contact email)"

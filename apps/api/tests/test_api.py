@@ -72,6 +72,10 @@ def test_provider_catalog_distinguishes_implemented_and_planned_integrations():
     assert by_name["Apify Actors"]["execution_enabled"] is False
     assert by_name["Hunter.io"]["implemented"] is True
     assert by_name["Hunter.io"]["status"] == "needs_credentials"
+    for provider in ("Prospeo", "Findymail", "Dropcontact", "Snov.io", "Apollo"):
+        assert by_name[provider]["implemented"] is True
+        assert by_name[provider]["category"] == "Email discovery"
+        assert by_name[provider]["configured"] is False
     assert by_name["OpenStreetMap / Overpass"]["configured"] is True
     assert all("credential_env" in item for item in catalog)
     assert all("capabilities" in item for item in catalog)
