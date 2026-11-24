@@ -3074,3 +3074,58 @@ html[data-theme="night"] .decision-maker-dropdown-person{border-color:#292929}
   }
 }
 
+/* Tiny satellite makes a full orbit around the RINGO emblem. */
+.discovery-live-orbit-outer::before { content: none; }
+.discovery-live-satellite {
+  position: absolute;
+  top: -7px;
+  left: 50%;
+  z-index: 4;
+  display: flex;
+  width: 19px;
+  height: 12px;
+  align-items: center;
+  justify-content: center;
+  gap: 1px;
+  transform: translateX(-50%) rotate(18deg);
+  filter: drop-shadow(0 0 5px rgba(235, 195, 104, .75));
+}
+.discovery-live-satellite-wing {
+  display: block;
+  width: 6px;
+  height: 10px;
+  border: 1px solid rgba(248, 226, 169, .95);
+  border-radius: 2px;
+  background: linear-gradient(180deg, #d6ad59, #7184a6);
+}
+.discovery-live-satellite-core {
+  display: block;
+  width: 5px;
+  height: 7px;
+  border: 1px solid #fff0bf;
+  border-radius: 2px;
+  background: #f1d28a;
+  box-shadow: 0 0 5px rgba(245, 211, 138, .8);
+}
+.discovery-provider-warning {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  margin-top: 12px;
+  padding: 10px 12px;
+  border: 1px solid rgba(194, 147, 55, .32);
+  border-left: 3px solid #c69a45;
+  border-radius: 9px;
+  background: rgba(198, 154, 69, .08);
+}
+.discovery-provider-warning strong {
+  color: var(--text-primary);
+  font-size: 10px;
+  font-weight: 800;
+}
+.discovery-provider-warning span {
+  color: var(--text-secondary);
+  font-size: 9px;
+  line-height: 1.55;
+}
+
