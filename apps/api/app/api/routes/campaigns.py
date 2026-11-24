@@ -1710,6 +1710,166 @@ def validate_campaign_leads(
 
 
 @router.post("/{campaign_id}/website-opportunities/check")
+def _verify_company_domain_identity(lead: Lead, html: str, final_url: str) -> dict:
+    """Compare public homepage identity signals with the prospect record.
+
+    A domain is only marked verified when the company name is supported by
+    independent on-page evidence plus a second corroborating signal. A live
+    homepage or a domain-name resemblance alone is never sufficient.
+    """
+    import json
+    import re
+    from html import unescape
+    from html.parser import HTMLParser
+    from urllib.parse import urlsplit
+
+    class IdentityParser(HTMLParser):
+        def __init__(self):
+            super().__init__(convert_charrefs=True)
+            self.title_parts = []
+            self.text_parts = []
+            self.jsonld = []
+            self._title = False
+            self._jsonld = False
+            self._buffer = []
+
+        def handle_starttag(self, tag, attrs):
+            attrs = dict(attrs)
+            if tag == "title":
+                self._title = True
+            if tag == "script" and attrs.get("type", "").lower() == "application/ld+json":
+                self._jsonld = True
+                self._buffer = []
+
+        def handle_endtag(self, tag):
+            if tag == "title":
+                self._title = False
+            if tag == "script" and self._jsonld:
+                self.jsonld.append("".join(self._buffer))
+                self._buffer = []
+                self._jsonld = False
+
+        def handle_data(self, data):
+            if self._jsonld:
+                self._buffer.append(data)
+                return
+            value = unescape(data).strip()
+            if value:
+                self.text_parts.append(value)
+                if self._title:
+                    self.title_parts.append(value)
+
+    parser = IdentityParser()
+    try:
+        parser.feed(html[:2_000_000])
+    except Exception:
+        pass
+
+    def normalized(value):
+        value = str(value or "").casefold()
+        value = re.sub(r"[^a-z0-9]+", " ", value)
+        return " ".join(value.split())
+
+    company = normalized(lead.company_name)
+    stop = {"inc", "llc", "ltd", "limited", "company", "co", "corp", "corporation",
+            "services", "service", "the", "and", "of", "group"}
+    company_tokens = [token for token in company.split() if token not in stop and len(token) > 2]
+    if not company_tokens:
+        company_tokens = company.split()
+
+    title = normalized(" ".join(parser.title_parts))
+    body = normalized(" ".join(parser.text_parts[:5000]))
+    organization_names = []
+    organization_phones = []
+    organization_emails = []
+
+    def walk(node):
+        if isinstance(node, list):
+            for item in node:
+                walk(item)
+        elif isinstance(node, dict):
+            node_type = node.get("@type", [])
+            if isinstance(node_type, str):
+                node_type = [node_type]
+            if any(str(item).split("/")[-1].lower() in {
+                "organization", "localbusiness", "homeandconstructionbusiness",
+                "hvacbusiness", "plumber", "electrician", "corporation",
+                "professionalservice",
+            } for item in node_type):
+                if node.get("name"):
+                    organization_names.append(str(node["name"]))
+                if node.get("telephone"):
+                    organization_phones.append(str(node["telephone"]))
+                if node.get("email"):
+                    organization_emails.append(str(node["email"]))
+            for value in node.values():
+                if isinstance(value, (dict, list)):
+                    walk(value)
+
+    for raw in parser.jsonld:
+        try:
+            walk(json.loads(raw))
+        except (ValueError, TypeError):
+            continue
+
+    name_sources = [normalized(value) for value in organization_names]
+    name_sources += [title, body[:12000]]
+    matched_tokens = [
+        token for token in company_tokens
+        if any(re.search(r"(?<![a-z0-9])" + re.escape(token) + r"(?![a-z0-9])", source)
+               for source in name_sources if source)
+    ]
+    name_ratio = len(set(matched_tokens)) / max(1, len(set(company_tokens)))
+    exact_name = any(
+        source == company or company in source or source in company
+        for source in name_sources if source and len(source) >= 5
+    )
+    name_match = exact_name or (len(company_tokens) >= 2 and name_ratio >= 0.75)
+
+    def digits(value):
+        return re.sub(r"\D", "", str(value or ""))
+
+    known_phones = {digits(value)[-10:] for value in (lead.phones or []) if len(digits(value)) >= 10}
+    site_phones = {digits(value)[-10:] for value in organization_phones if len(digits(value)) >= 10}
+    phone_match = bool(known_phones & site_phones)
+    known_email_domains = {
+        str(value).rsplit("@", 1)[-1].casefold()
+        for value in (lead.emails or []) if "@" in str(value)
+    }
+    host = (urlsplit(final_url).hostname or "").lower().removeprefix("www.")
+    email_domain_match = host in known_email_domains or any(
+        value.casefold().endswith("@" + host) for value in organization_emails
+    )
+
+    location_terms = [
+        normalized(value) for value in (lead.city, lead.region, lead.address)
+        if value and len(normalized(value)) >= 3
+    ]
+    location_match = any(term in body for term in location_terms)
+    score = (55 if name_match else round(name_ratio * 35)) + (25 if phone_match else 0) + (15 if email_domain_match else 0) + (10 if location_match else 0)
+    verified = bool(name_match and score >= 65)
+
+    return {
+        "status": "verified" if verified else "unverified",
+        "confidence": min(100, score),
+        "signals": {
+            "company_name_match": bool(name_match),
+            "matched_name_tokens": matched_tokens[:12],
+            "phone_match": phone_match,
+            "email_domain_match": email_domain_match,
+            "location_match": location_match,
+            "schema_org_names": organization_names[:5],
+        },
+        "checked_url": final_url,
+        "method": "homepage_content_schema_org_phone_email_location",
+        "note": (
+            "Company identity matched with at least one corroborating signal."
+            if verified else
+            "Homepage responds, but available public content does not yet provide enough corroboration to verify company ownership."
+        ),
+    }
+
+
 def check_website_opportunities(
     campaign_id: int,
     limit: int = Query(default=100, ge=1, le=500),
@@ -1820,14 +1980,20 @@ def check_website_opportunities(
             and all(status in (404, 410) for status in statuses)
         )
 
+        identity_report = None
         if successful:
+            html, final_url = result
+            identity_report = _verify_company_domain_identity(lead, html, final_url)
+            if identity_report.get("status") == "verified":
+                existing_evidence["official_domain_verification"] = identity_report
+                official_domain_verified = True
             lead.website_status = "has_website"
             lead.website_status_reason = (
-                "The verified official company domain returned valid HTML."
+                "RINGO matched the homepage to this company using its name and corroborating public business signals."
                 if official_domain_verified
                 else (
-                    "The listed URL returned valid HTML. RINGO has not yet independently "
-                    "verified that this domain belongs to the company."
+                    "The listed URL returned valid HTML, but company ownership is not yet verified. "
+                    "RINGO needs stronger matching evidence before treating it as the official company domain."
                 )
             )
             counts["has_website"] += 1
@@ -1864,6 +2030,7 @@ def check_website_opportunities(
             "confirmed": successful or (confirmed_not_found and official_domain_verified),
             "listed_url_unavailable": confirmed_not_found and not official_domain_verified,
             "official_domain_verified": official_domain_verified,
+            **({"official_domain_verification": identity_report} if identity_report else {}),
         }
         lead.website_checked_at = now
 
