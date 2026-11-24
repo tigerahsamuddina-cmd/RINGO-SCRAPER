@@ -2374,30 +2374,22 @@ function DashboardWorkspace() {
               {websiteCheckMessage && <div className="inline-progress decision-maker-result" role="status"><CheckCircle2 size={15} />{websiteCheckMessage}</div>}
               {websiteQualityMessage && <div className="inline-progress decision-maker-result" role="status"><CheckCircle2 size={15} />{websiteQualityMessage}</div>}
               <details style={{ margin: "12px 0 16px", padding: "12px 14px", border: "1px solid var(--border)", borderRadius: 12, background: "var(--surface)" }}>
-                <summary style={{ cursor: "pointer", fontWeight: 650 }}>Free external website tools and verifiers</summary>
+                <summary style={{ cursor: "pointer", fontWeight: 650 }}>Website checks running inside RINGO</summary>
                 <div style={{ display: "grid", gridTemplateColumns: "repeat(auto-fit, minmax(220px, 1fr))", gap: 14, marginTop: 14 }}>
                   <div>
-                    <strong>Find businesses without websites</strong>
-                    <p style={{ margin: "6px 0" }}><a href="https://hygo.ai/tools/businesses-without-websites" target="_blank" rel="noopener noreferrer">Hygo <ExternalLink size={11} /></a></p>
-                    <p style={{ margin: "6px 0" }}><a href="https://gmapscrawl.com/tools/businesses-without-websites" target="_blank" rel="noopener noreferrer">G Maps Crawl <ExternalLink size={11} /></a></p>
-                    <p style={{ margin: "6px 0" }}><a href="https://www.margoleads.io/tools" target="_blank" rel="noopener noreferrer">Margo Leads <ExternalLink size={11} /></a></p>
-                    <small>Use these to find directory listings with no website linked. Confirm the official domain independently before labeling a company as having no website.</small>
+                    <strong>Website availability</strong>
+                    <p style={{ margin: "6px 0" }}>RINGO checks the listed URL directly, follows safe redirects, and retries transient failures. A 403, bot challenge, or unverified dead listing URL is never treated as proof that the company's official website is broken.</p>
                   </div>
                   <div>
-                    <strong>Check uptime, HTTP, SSL and DNS</strong>
-                    <p style={{ margin: "6px 0" }}><a href="https://quickstatus.dev/tools/" target="_blank" rel="noopener noreferrer">QuickStatus <ExternalLink size={11} /></a></p>
-                    <p style={{ margin: "6px 0" }}><a href="https://upcheck.so/tools/http-status-checker" target="_blank" rel="noopener noreferrer">Upcheck <ExternalLink size={11} /></a></p>
-                    <p style={{ margin: "6px 0" }}><a href="https://monitor.siops.app/" target="_blank" rel="noopener noreferrer">SIOPS <ExternalLink size={11} /></a></p>
-                    <small>These free public checkers provide additional manual cross-checks. A 403 or bot challenge is not proof that a site is broken.</small>
+                    <strong>Independent status check</strong>
+                    <p style={{ margin: "6px 0" }}>Domainee is called automatically during site-quality analysis. Its reachability result and HTTP status are shown on each prospect.</p>
                   </div>
                   <div>
-                    <strong>Check mobile site quality</strong>
-                    <p style={{ margin: "6px 0" }}><a href="https://pagespeed.web.dev/" target="_blank" rel="noopener noreferrer">Google PageSpeed Insights <ExternalLink size={11} /></a></p>
-                    <p style={{ margin: "6px 0" }}><a href="https://domainee.dev/free-apis/website-status-checker" target="_blank" rel="noopener noreferrer">Domainee status API <ExternalLink size={11} /></a> <Badge tone="success">Integrated</Badge></p>
-                    <small>RINGO also runs PageSpeed mobile analysis and a Domainee independent status check from the Analyze site quality button.</small>
+                    <strong>Mobile website quality</strong>
+                    <p style={{ margin: "6px 0" }}>Google PageSpeed Insights runs automatically alongside Domainee. RINGO shows mobile Lighthouse scores, key performance metrics, and improvement opportunities when the provider returns a complete report.</p>
                   </div>
                 </div>
-                <small style={{ display: "block", marginTop: 12, opacity: 0.78 }}>The other providers are opened as external tools because their public free pages do not expose an anonymous bulk-verification API suitable for RINGO. No paid API keys or subscriptions are required for RINGO&apos;s built-in checks.</small>
+                <small style={{ display: "block", marginTop: 12, opacity: 0.78 }}>No manual external checks are required. Providers that cannot be integrated reliably through a supported public API are intentionally not listed here. Provider failures appear in each prospect&apos;s External checks report; they are not silently counted as successful audits.</small>
               </details>
               {user.role === "owner" && (
                 <div className="lead-selection-toolbar">
