@@ -3,8 +3,6 @@ from __future__ import annotations
 from collections import defaultdict
 from datetime import datetime, timezone
 from difflib import SequenceMatcher
-from urllib.parse import urlparse
-
 import httpx
 
 from app.core.config import settings
@@ -38,9 +36,18 @@ def _lead_location(lead, fallback_location: str | None = None) -> str | None:
     city = str(getattr(lead, "city", None) or "").strip()
     region = str(getattr(lead, "region", None) or "").strip()
     country = str(getattr(lead, "country", None) or "").strip()
-    if not city:
-        return None
-    return ", ".join(part for part in (city, region, country) if part)
+    if city:
+        return ", ".join(part for part in (city, region, country) if part)
+
+    fallback = str(fallback_location or "").strip()
+    parts = [part.strip() for part in fallback.split(",") if part.strip()]
+    broad_locations = {
+        "us", "usa", "united states", "united states of america",
+        "north america", "worldwide",
+    }
+    if len(parts) >= 2 and parts[0].casefold() not in broad_locations:
+        return fallback
+    return None
 
 
 def _candidate_matches_lead(lead, candidate: dict) -> bool:
@@ -72,30 +79,6 @@ def _append_unique(values: list, value: str | None) -> list:
         str(item).casefold() for item in result if item
     }:
         result.append(value)
-    return result
-
-
-def _fetch_candidate_page(url: str) -> tuple[str, str] | None:
-    normalized = website_enrichment._normalize_website(url)
-    if not normalized or not website_enrichment._is_public_url(normalized):
-        return None
-
-    headers = {
-        "User-Agent": settings.website_enrichment_user_agent,
-        "Accept": "text/html,application/xhtml+xml",
-    }
-    timeout = httpx.Timeout(settings.website_enrichment_timeout_seconds)
-    diagnostics = {}
-    with httpx.Client(
-        timeout=timeout,
-        headers=headers,
-        follow_redirects=False,
-    ) as client:
-        result = website_enrichment._fetch_html_with_final_url(
-            client,
-            normalized,
-            diagnostics=diagnostics,
-        )
     return result
 
 
@@ -185,34 +168,26 @@ def discover_official_domains(
                 "error_type": type(exc).__name__,
             })
 
-        # OSM is the independent fallback for business listings not indexed
-        # in Overture. One bounded query covers every name in this locality.
-        names_without_overture = [
-            lead.company_name
-            for lead in group_leads
-            if not any(
-                _candidate_matches_lead(lead, candidate)
-                for candidate in candidates
+        # Query OSM as a second, independent public listing source even
+        # when Overture produced a candidate. It may contain a better local
+        # company website or an alternate domain for the same business.
+        try:
+            osm_results = osm.lookup_company_domains(
+                names,
+                location,
+                limit=min(200, max(20, len(names) * 4)),
             )
-        ]
-        if names_without_overture:
-            try:
-                osm_results = osm.lookup_company_domains(
-                    names_without_overture,
-                    location,
-                    limit=min(200, max(20, len(names_without_overture) * 4)),
+            candidates.extend(osm_results or [])
+            if osm_results:
+                report["providers_used"] = _append_unique(
+                    report["providers_used"], osm.name
                 )
-                candidates.extend(osm_results or [])
-                if osm_results:
-                    report["providers_used"] = _append_unique(
-                        report["providers_used"], osm.name
-                    )
-            except Exception as exc:
-                report["provider_errors"].append({
-                    "provider": osm.name,
-                    "location": location,
-                    "error_type": type(exc).__name__,
-                })
+        except Exception as exc:
+            report["provider_errors"].append({
+                "provider": osm.name,
+                "location": location,
+                "error_type": type(exc).__name__,
+            })
 
         for lead in group_leads:
             matching = [
@@ -254,7 +229,7 @@ def discover_official_domains(
             verified_candidate = False
             tried = set()
 
-            for candidate in matching[:3]:
+            for candidate in matching[:5]:
                 candidate_url = website_enrichment._normalize_website(
                     str(candidate.get("website") or "")
                 )
