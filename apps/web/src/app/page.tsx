@@ -2380,6 +2380,57 @@ function DashboardWorkspace() {
                     <div><span className="eyebrow">CONTROL YOUR DATA SOURCES</span><h3 id="discovery-setup-title">Choose platforms for this run</h3><p>Only the platforms you select below will be called. RINGO will not run every provider automatically.</p></div>
                     <button type="button" className="icon-button" aria-label="Close setup" onClick={() => setShowDiscoverySetup(false)}><X size={18} /></button>
                   </div>
+                  <div className="discovery-fields" style={{ margin: "14px 0" }}>
+                    <label className="discovery-field">
+                      <span className="field-label">HOW MANY COMPANIES SHOULD RINGO FIND?</span>
+                      <div className="input-with-icon">
+                        <Layers3 size={16} />
+                        <select
+                          aria-label="Company discovery limit"
+                          value={customDiscoveryLimit ? "custom" : String(discoveryLimit)}
+                          disabled={running}
+                          onChange={(event) => {
+                            const selected = event.target.value;
+                            if (selected === "custom") {
+                              setCustomDiscoveryLimit(true);
+                            } else {
+                              setCustomDiscoveryLimit(false);
+                              setDiscoveryLimit(Number(selected));
+                            }
+                          }}
+                        >
+                          <option value={4}>4 companies</option>
+                          <option value={50}>50 companies</option>
+                          <option value={100}>100 companies</option>
+                          <option value={200}>200 companies</option>
+                          <option value={300}>300 companies</option>
+                          <option value={500}>500 companies</option>
+                          <option value={1000}>1,000 companies</option>
+                          <option value="custom">Custom amount</option>
+                        </select>
+                        <ChevronDown size={14} />
+                      </div>
+                      {customDiscoveryLimit && (
+                        <div className="input-with-icon custom-limit-input">
+                          <Layers3 size={16} />
+                          <input
+                            aria-label="Custom company limit"
+                            type="number"
+                            min={1}
+                            max={1000}
+                            step={1}
+                            value={discoveryLimit}
+                            disabled={running}
+                            onChange={(event) => setDiscoveryLimit(Number(event.target.value))}
+                            placeholder="Enter 1–1,000"
+                          />
+                        </div>
+                      )}
+                      <small className="builder-help">
+                        This is the maximum number of unique companies RINGO will try to collect. Actual results depend on provider coverage, matching categories, locations and duplicate removal.
+                      </small>
+                    </label>
+                  </div>
                   <div className="discovery-provider-options">
                     {([
                       {name:"Geoapify",detail:"Places and business discovery",requires:"Requires GEOAPIFY_API_KEY"},
