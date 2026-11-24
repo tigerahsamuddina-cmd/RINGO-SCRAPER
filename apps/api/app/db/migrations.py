@@ -43,6 +43,10 @@ def run_migrations(engine: Engine) -> None:
         checkfirst=True,
     )
 
+    from app.models.entities import EmailFinderLookup
+
+    EmailFinderLookup.__table__.create(bind=engine, checkfirst=True)
+
     # Add optional firmographic fields without disturbing existing prospect data.
     existing_tables = set(inspect(engine).get_table_names())
     lead_columns = (

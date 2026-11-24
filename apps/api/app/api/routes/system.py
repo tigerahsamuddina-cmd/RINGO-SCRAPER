@@ -1,9 +1,15 @@
+from datetime import datetime, timedelta, timezone
+
 from fastapi import APIRouter, Depends, HTTPException, Query
+from sqlalchemy import case, func, select
+from sqlalchemy.orm import Session
+from app.db.session import get_db
+from app.models import EmailFinderLookup
 from importlib.util import find_spec
 from app.core.config import settings
 from app.services.auth import get_current_user
 from app.services.providers.apify import ApifyProvider, ApifyProviderError
-from app.services.email_finder import configured_email_provider_names
+from app.services.email_finder import PROVIDER_LABELS, configured_email_provider_names, configured_provider_slugs
 
 router = APIRouter(tags=["system"])
 
@@ -157,7 +163,7 @@ def _provider_catalog():
         {
             "name": "Hunter.io",
             "category": "Email discovery",
-            "description": "Person-specific Email Finder and bounded domain search. Part of RINGO's automatic provider waterfall.",
+            "description": "Person-specific Email Finder and bounded domain search. Available as an individually selected provider.",
             "configured": bool(settings.hunter_api_key),
             "implemented": True,
             "status": "ready" if settings.hunter_api_key else "needs_credentials",
@@ -268,6 +274,98 @@ def providers():
         "note": "Free public-company enrichment uses Wikidata, SEC EDGAR, GLEIF and USAspending.gov. These sources are complementary and do not cover every private business. Provider usage policies are respected and results are cached; values are never fabricated. Configured means credentials or local dependencies are available. Planned integrations are catalog entries only; they cannot run until a reviewed adapter is implemented. RINGO never exposes credential values to the frontend.",
     }
 
+
+
+@router.get("/provider-activity", dependencies=[Depends(get_current_user)])
+def provider_activity(
+    days: int = Query(default=30, ge=1, le=365),
+    db: Session = Depends(get_db),
+):
+    """Return privacy-minimised usage observations from user-initiated email lookups."""
+    since = datetime.now(timezone.utc) - timedelta(days=days)
+    rows = db.execute(
+        select(
+            EmailFinderLookup.provider.label("provider"),
+            func.count(EmailFinderLookup.id).label("lookups"),
+            func.sum(case((EmailFinderLookup.cached.is_(True), 1), else_=0)).label("cache_hits"),
+            func.sum(case((EmailFinderLookup.cached.is_(False), 1), else_=0)).label("api_calls"),
+            func.sum(case((EmailFinderLookup.outcome == "found", 1), else_=0)).label("found"),
+            func.sum(case((
+                EmailFinderLookup.outcome.in_(("not_found", "rejected", "exhausted")),
+                1,
+            ), else_=0)).label("no_match"),
+            func.sum(case((EmailFinderLookup.outcome == "pending", 1), else_=0)).label("pending"),
+            func.sum(case((EmailFinderLookup.outcome == "error", 1), else_=0)).label("errors"),
+            func.sum(EmailFinderLookup.estimated_credits).label("estimated_credits"),
+            func.sum(EmailFinderLookup.estimated_credits_max).label("estimated_credits_max"),
+            func.max(EmailFinderLookup.created_at).label("last_used_at"),
+        )
+        .where(EmailFinderLookup.created_at >= since)
+        .group_by(EmailFinderLookup.provider)
+    ).all()
+
+    aggregates = {str(row.provider): row for row in rows}
+    configured = set(configured_provider_slugs())
+    providers = []
+    for slug, label in PROVIDER_LABELS.items():
+        row = aggregates.get(slug)
+        providers.append({
+            "slug": slug,
+            "name": label,
+            "configured": slug in configured,
+            "connection_status": "credentials_present" if slug in configured else "not_configured",
+            "lookups": int(row.lookups or 0) if row else 0,
+            "api_calls": int(row.api_calls or 0) if row else 0,
+            "found": int(row.found or 0) if row else 0,
+            "no_match": int(row.no_match or 0) if row else 0,
+            "pending": int(row.pending or 0) if row else 0,
+            "errors": int(row.errors or 0) if row else 0,
+            "cache_hits": int(row.cache_hits or 0) if row else 0,
+            "estimated_credits": int(row.estimated_credits or 0) if row else 0,
+            "estimated_credits_max": int(row.estimated_credits_max or 0) if row else 0,
+            "last_used_at": row.last_used_at.isoformat() if row and hasattr(row.last_used_at, "isoformat") else (
+                row.last_used_at if row else None
+            ),
+        })
+
+    recent_rows = db.scalars(
+        select(EmailFinderLookup)
+        .where(EmailFinderLookup.created_at >= since)
+        .order_by(EmailFinderLookup.created_at.desc(), EmailFinderLookup.id.desc())
+        .limit(25)
+    ).all()
+    recent = [{
+        "provider": item.provider,
+        "provider_name": PROVIDER_LABELS.get(item.provider, item.provider),
+        "domain": item.domain,
+        "outcome": item.outcome,
+        "cached": bool(item.cached),
+        "estimated_credits": int(item.estimated_credits or 0),
+        "estimated_credits_max": int(item.estimated_credits_max or 0),
+        "duration_ms": int(item.duration_ms or 0),
+        "created_at": item.created_at.isoformat() if item.created_at else None,
+    } for item in recent_rows]
+
+    totals = {
+        key: sum(item[key] for item in providers)
+        for key in (
+            "lookups", "api_calls", "found", "no_match", "pending",
+            "errors", "cache_hits", "estimated_credits", "estimated_credits_max",
+        )
+    }
+    return {
+        "period_days": days,
+        "since": since.isoformat(),
+        "totals": totals,
+        "providers": providers,
+        "recent": recent,
+        "note": (
+            "RINGO records only lookups initiated from this workspace. Credit figures are adapter estimates, "
+            "not vendor billing statements or live balances. Cached results are separated from provider API calls. "
+            "Check each provider's own dashboard for authoritative usage and remaining credits. Credentials present "
+            "means the required variables exist; it does not prove that a live API request has succeeded."
+        ),
+    }
 
 
 @router.post("/integrations/apify/connection", dependencies=[Depends(get_current_user)])

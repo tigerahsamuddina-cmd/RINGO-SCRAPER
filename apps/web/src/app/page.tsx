@@ -415,6 +415,52 @@ type Provider = {
   required?: boolean;
 };
 
+type ProviderActivityItem = {
+  slug: string;
+  name: string;
+  configured: boolean;
+  connection_status: string;
+  lookups: number;
+  api_calls: number;
+  found: number;
+  no_match: number;
+  pending: number;
+  errors: number;
+  cache_hits: number;
+  estimated_credits: number;
+  estimated_credits_max: number;
+  last_used_at: string | null;
+};
+
+type ProviderActivity = {
+  period_days: number;
+  since: string;
+  totals: {
+    lookups: number;
+    api_calls: number;
+    found: number;
+    no_match: number;
+    pending: number;
+    errors: number;
+    cache_hits: number;
+    estimated_credits: number;
+    estimated_credits_max: number;
+  };
+  providers: ProviderActivityItem[];
+  recent: Array<{
+    provider: string;
+    provider_name: string;
+    domain: string;
+    outcome: string;
+    cached: boolean;
+    estimated_credits: number;
+    estimated_credits_max: number;
+    duration_ms: number;
+    created_at: string | null;
+  }>;
+  note: string;
+};
+
 async function api<T>(path: string, init?: RequestInit): Promise<T> {
   return ringoApi<T>(path, init);
 }
@@ -538,6 +584,7 @@ function DashboardWorkspace() {
   const [leads, setLeads] = useState<Lead[]>([]);
   const [jobs, setJobs] = useState<Job[]>([]);
   const [providers, setProviders] = useState<Provider[]>([]);
+  const [providerActivity, setProviderActivity] = useState<ProviderActivity | null>(null);
   const [actors, setActors] = useState<ApifyActor[]>([]);
   const [actorSearch, setActorSearch] = useState("");
   const [actorSort, setActorSort] = useState("popularity");
@@ -773,17 +820,19 @@ function DashboardWorkspace() {
 
   const refreshOverview = useCallback(async () => {
     try {
-      const [healthData, campaignData, summaryData, providerData] = await Promise.all([
+      const [healthData, campaignData, summaryData, providerData, providerActivityData] = await Promise.all([
         api<{ status: string }>("/health"),
         api<Campaign[]>("/campaigns"),
         api<Summary>("/dashboard/summary"),
         api<{ providers: Provider[] }>("/providers"),
+        api<ProviderActivity>("/provider-activity?days=30"),
       ]);
 
       setHealth(healthData.status === "ok" ? "online" : "offline");
       setCampaigns(campaignData);
       setSummary(summaryData);
       setProviders(providerData.providers || []);
+      setProviderActivity(providerActivityData);
       setError("");
 
       setActiveId((current) => current ?? campaignData[0]?.id ?? null);
@@ -3903,14 +3952,77 @@ function DashboardWorkspace() {
                 <div><strong>{providers.filter((provider) => !provider.implemented).length}</strong><span>Available to evaluate</span></div>
                 <div><strong>{providers.filter((provider) => provider.implemented && !provider.configured).length}</strong><span>Need credentials</span></div>
               </div>
+
+              <section className="provider-activity-panel">
+                <div className="provider-activity-heading">
+                  <div>
+                    <div className="section-kicker">EMAIL PROVIDER OPERATIONS</div>
+                    <h3>Usage & lookup activity</h3>
+                    <p>Observed during the last {providerActivity?.period_days || 30} days. RINGO does not make extra test calls or spend credits to populate this report.</p>
+                  </div>
+                  <button type="button" className="button button-secondary" onClick={() => void refreshOverview()} disabled={health === "offline"}>
+                    <RefreshCw size={14} /> Refresh
+                  </button>
+                </div>
+                <div className="provider-activity-metrics">
+                  <div><span>Provider API calls</span><strong>{providerActivity?.totals.api_calls ?? "—"}</strong><small>{providerActivity?.totals.cache_hits ?? 0} cached lookups excluded</small></div>
+                  <div><span>Work emails found</span><strong>{providerActivity?.totals.found ?? "—"}</strong><small>From user-selected providers</small></div>
+                  <div><span>Estimated credits</span><strong>{providerActivity ? providerActivity.totals.estimated_credits + (providerActivity.totals.estimated_credits_max > providerActivity.totals.estimated_credits ? "–" + providerActivity.totals.estimated_credits_max : "") : "—"}</strong><small>Provider estimates, not invoices</small></div>
+                  <div><span>No match / rejected</span><strong>{providerActivity?.totals.no_match ?? "—"}</strong><small>Does not mean the person has no email</small></div>
+                </div>
+                <div className="provider-activity-provider-list">
+                  {providerActivity?.providers.map((item) => (
+                    <article className="provider-activity-provider" key={item.slug}>
+                      <div className="provider-activity-provider-head">
+                        <strong>{item.name}</strong>
+                        <Badge tone={item.configured ? "blue" : "neutral"}>{item.configured ? "Credentials detected" : "Not configured"}</Badge>
+                      </div>
+                      <div className="provider-activity-provider-stats">
+                        <span><b>{item.api_calls}</b> API calls</span>
+                        <span><b>{item.found}</b> found</span>
+                        <span><b>{item.no_match}</b> no match</span>
+                        <span><b>{item.pending}</b> pending</span>
+                        <span><b>{item.errors}</b> errors</span>
+                      </div>
+                      <div className="provider-activity-provider-foot">
+                        <span>Estimated credits: {item.estimated_credits}{item.estimated_credits_max > item.estimated_credits ? "–" + item.estimated_credits_max : ""}</span>
+                        <span>Last used: {item.last_used_at ? formatDate(item.last_used_at) : "No recorded use"}</span>
+                      </div>
+                    </article>
+                  )) || <div className="provider-activity-empty">Loading provider activity…</div>}
+                </div>
+                {providerActivity?.recent.length ? (
+                  <div className="provider-activity-recent">
+                    <div className="provider-activity-recent-heading"><strong>Recent lookups</strong><span>Latest 25 · domains only, no contact details</span></div>
+                    <div className="provider-activity-table-wrap">
+                      <table className="provider-activity-table">
+                        <thead><tr><th>Provider</th><th>Company domain</th><th>Outcome</th><th>Est. credits</th><th>When</th></tr></thead>
+                        <tbody>{providerActivity.recent.map((item, index) => (
+                          <tr key={item.provider + "-" + item.created_at + "-" + index}>
+                            <td>{item.provider_name}</td>
+                            <td><code>{item.domain}</code></td>
+                            <td><Badge tone={item.outcome === "found" ? "green" : item.outcome === "error" ? "red" : item.outcome === "pending" ? "blue" : "amber"}>{item.cached ? item.outcome + " · cached" : item.outcome.replaceAll("_", " ")}</Badge></td>
+                            <td>{item.estimated_credits}{item.estimated_credits_max > item.estimated_credits ? "–" + item.estimated_credits_max : ""}</td>
+                            <td>{item.created_at ? formatDate(item.created_at) : "—"}</td>
+                          </tr>
+                        ))}</tbody>
+                      </table>
+                    </div>
+                  </div>
+                ) : (
+                  <div className="provider-activity-empty">No email-provider lookups recorded in this period yet.</div>
+                )}
+                <p className="provider-activity-note"><ShieldCheck size={14} /> {providerActivity?.note || "Activity tracking is being loaded."}</p>
+              </section>
               {Array.from(new Set(providers.map((provider) => provider.category || "Other"))).map((category) => (
                 <section className="provider-category" key={category}>
                   <div className="provider-category-heading"><h3>{category}</h3><span>{providers.filter((provider) => (provider.category || "Other") === category).length} integrations</span></div>
                   <div className="provider-card-grid">
                     {providers.filter((provider) => (provider.category || "Other") === category).map((provider, index) => {
                       const Icon = category.includes("Decision") ? Users : category.includes("Email") ? Mail : category.includes("Actor") ? Layers3 : category.includes("Website") ? Globe2 : category.includes("Company") ? Building2 : Database;
-                      const badgeTone = provider.status === "ready" ? "green" : provider.status === "planned_review" ? "amber" : provider.status === "public_catalog_only" ? "blue" : "neutral";
-                      const badgeLabel = provider.status === "ready" ? "Ready" : provider.status === "public_catalog_only" ? "Public catalog" : provider.status === "needs_credentials" ? "Needs API key" : provider.status === "dependency_missing" ? "Dependency missing" : provider.status === "disabled" ? "Disabled" : provider.status === "planned_review" ? "Review required" : "Planned";
+                      const isEmailProvider = category === "Email discovery";
+                      const badgeTone = isEmailProvider ? (provider.configured ? "blue" : "neutral") : provider.status === "ready" ? "green" : provider.status === "planned_review" ? "amber" : provider.status === "public_catalog_only" ? "blue" : "neutral";
+                      const badgeLabel = isEmailProvider ? (provider.configured ? "Credentials added" : "Not configured") : provider.status === "ready" ? "Ready" : provider.status === "public_catalog_only" ? "Public catalog" : provider.status === "needs_credentials" ? "Needs API key" : provider.status === "dependency_missing" ? "Dependency missing" : provider.status === "disabled" ? "Disabled" : provider.status === "planned_review" ? "Review required" : "Planned";
                       return (
                         <article className={`provider-card ${provider.implemented ? "provider-live" : "provider-planned"}`} key={provider.name}>
                           <div className="provider-card-head"><div className={`provider-logo provider-${index}`}><Icon size={22} /></div><Badge tone={badgeTone}>{badgeLabel}</Badge></div>
@@ -3919,7 +4031,7 @@ function DashboardWorkspace() {
                           <div className="provider-capabilities">{(provider.capabilities || []).map((capability) => <span key={capability}>{capability}</span>)}</div>
                           <div className="provider-pricing">{provider.pricing}</div>
                           <div className="provider-card-bottom">
-                            <span><span className={`provider-dot ${provider.configured && provider.implemented ? "on" : ""}`} />{provider.implemented ? (provider.configured ? "Available in discovery" : "Adapter installed") : "Not runnable yet"}</span>
+                            <span><span className={`provider-dot ${provider.configured && provider.implemented ? "on" : ""}`} />{provider.implemented ? (provider.configured ? (isEmailProvider ? "Credentials detected · live API not yet verified" : "Available in discovery") : "Adapter installed") : "Not runnable yet"}</span>
                             {provider.setup_url && <a href={provider.setup_url} target="_blank" rel="noreferrer">Official site <ExternalLink size={12} /></a>}
                           </div>
                           {provider.credential_env && <div className="provider-env-hint">Server variable: <code>{provider.credential_env}</code></div>}

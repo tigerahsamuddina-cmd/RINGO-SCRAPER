@@ -6,6 +6,7 @@ import json
 import re
 from html.parser import HTMLParser
 from urllib.parse import urlparse
+from time import perf_counter
 from datetime import datetime, timedelta, timezone
 
 from fastapi import APIRouter, BackgroundTasks, Depends, HTTPException, Query, Response
@@ -15,7 +16,7 @@ from sqlalchemy.orm import Session
 
 from app.core.config import settings
 from app.db.session import get_db, SessionLocal
-from app.models import Campaign, CampaignApifyActor, CampaignApifyExecutionPolicy, CampaignApifyRunRequest, CampaignApifySpendLedger, DiscoveryJob, Lead, User, WebsiteEnrichmentCache
+from app.models import Campaign, CampaignApifyActor, CampaignApifyExecutionPolicy, CampaignApifyRunRequest, CampaignApifySpendLedger, DiscoveryJob, Lead, User, WebsiteEnrichmentCache, EmailFinderLookup
 from app.schemas.entities import (
     ApifyActorInputConfigRead, ApifyActorInputConfigUpdate, ApifyActorInputSchemaRead,
     ApifyActorSelectionCreate, ApifyActorSelectionRead, ApifyExecutionPolicyRead,
@@ -1164,6 +1165,51 @@ def enrich_campaign_hunter_emails(
     return report
 
 
+def _record_email_finder_lookup(
+    db: Session,
+    *,
+    provider_slug: str,
+    campaign_id: int,
+    lead_id: int,
+    domain: str,
+    result: dict,
+    cached: bool,
+    started_at: float,
+) -> None:
+    if result.get("email"):
+        outcome = "found"
+    elif str(result.get("status") or "").casefold() == "pending":
+        outcome = "pending"
+    else:
+        attempts = result.get("provider_attempts") or []
+        attempt_status = (
+            str(attempts[-1].get("status") or "").casefold()
+            if attempts and isinstance(attempts[-1], dict)
+            else ""
+        )
+        if attempt_status in {"error", "unavailable", "rate_limited", "unauthorized"}:
+            outcome = "error"
+        elif attempt_status in {"rejected", "exhausted"}:
+            outcome = attempt_status
+        else:
+            outcome = "not_found"
+
+    db.add(EmailFinderLookup(
+        provider=provider_slug,
+        campaign_id=campaign_id,
+        lead_id=lead_id,
+        domain=domain,
+        outcome=outcome,
+        cached=bool(cached),
+        estimated_credits=0 if cached else max(0, int(result.get("estimated_credits") or 0)),
+        estimated_credits_max=0 if cached else max(
+            0,
+            int(result.get("estimated_credits_max") or result.get("estimated_credits") or 0),
+        ),
+        duration_ms=max(0, int((perf_counter() - started_at) * 1000)),
+    ))
+
+
 @router.post("/{campaign_id}/hunter-email-finder")
 def find_hunter_email_for_decision_maker(
     campaign_id: int,
@@ -1274,6 +1320,7 @@ def find_hunter_email_for_decision_maker(
         + (expected_linkedin.casefold()[:100] if expected_linkedin else "no-linkedin")
     )
     now = datetime.now(timezone.utc)
+    lookup_started_at = perf_counter()
     try:
         ttl_days = max(0, int(settings.email_finder_cache_ttl_days))
     except (TypeError, ValueError):
@@ -1353,6 +1400,16 @@ def find_hunter_email_for_decision_maker(
     provider = str(result.get("provider") or "").strip() or None
     provider_attempts = list(result.get("provider_attempts") or [])
     if not email:
+        _record_email_finder_lookup(
+            db,
+            provider_slug=selected_provider,
+            campaign_id=campaign_id,
+            lead_id=lead_id,
+            domain=domain,
+            result=result,
+            cached=cache_hit,
+            started_at=lookup_started_at,
+        )
         db.commit()
         pending = str(result.get("status") or "") == "pending"
         return {
@@ -1453,6 +1510,16 @@ def find_hunter_email_for_decision_maker(
     )
     lead.score, lead.status = score, status
     lead.validation_notes = (lead.validation_notes or [])[-90:] + score_notes[-10:]
+    _record_email_finder_lookup(
+        db,
+        provider_slug=selected_provider,
+        campaign_id=campaign_id,
+        lead_id=lead_id,
+        domain=domain,
+        result=result,
+        cached=cache_hit,
+        started_at=lookup_started_at,
+    )
     db.commit()
 
     return {

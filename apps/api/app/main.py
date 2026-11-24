@@ -12,7 +12,7 @@ from app.models import (  # noqa: F401 - registers database models
     GetProspectSearchCache, WebsiteEnrichmentCache, CampaignApifyActor,
     CampaignApifyExecutionPolicy, CampaignApifyRunRequest,
     CampaignApifySpendLedger, CampaignApifyDatasetItem, ApifyWorkerHeartbeat,
-    PublicCompanyDataCache,
+    PublicCompanyDataCache, EmailFinderLookup,
 )
 from sqlalchemy import select
 from datetime import datetime, timezone

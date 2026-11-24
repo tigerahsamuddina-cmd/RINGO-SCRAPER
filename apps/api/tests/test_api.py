@@ -157,3 +157,81 @@ def test_campaign_update_returns_404_for_unknown_campaign():
             "location": "United States",
         })
     assert response.status_code == 404
+
+
+def test_provider_activity_tracks_api_calls_cache_hits_and_estimates():
+    from datetime import datetime, timedelta, timezone
+    from app.db.session import SessionLocal
+    from app.models import Campaign, EmailFinderLookup, Lead
+
+    with TestClient(app) as client:
+        with SessionLocal() as db:
+            campaign = Campaign(
+                name="Provider activity test",
+                industry="Software",
+                location="United States",
+            )
+            db.add(campaign)
+            db.flush()
+            lead = Lead(
+                campaign_id=campaign.id,
+                dedupe_key="domain:provider-activity.example",
+                company_name="Provider Activity Test",
+                website="https://provider-activity.example",
+                domain="provider-activity.example",
+                phones=[],
+                emails=[],
+                source_names=["test"],
+                source_urls=[],
+                decision_makers=[],
+                validation_notes=[],
+                industry_match=True,
+                location_match=True,
+                score=50,
+                status="needs_review",
+            )
+            db.add(lead)
+            db.flush()
+            now = datetime.now(timezone.utc)
+            db.add_all([
+                EmailFinderLookup(
+                    provider="hunter",
+                    campaign_id=campaign.id,
+                    lead_id=lead.id,
+                    domain="provider-activity.example",
+                    outcome="found",
+                    cached=False,
+                    estimated_credits=1,
+                    estimated_credits_max=1,
+                    duration_ms=420,
+                    created_at=now,
+                ),
+                EmailFinderLookup(
+                    provider="prospeo",
+                    campaign_id=campaign.id,
+                    lead_id=lead.id,
+                    domain="provider-activity.example",
+                    outcome="not_found",
+                    cached=True,
+                    estimated_credits=0,
+                    estimated_credits_max=0,
+                    duration_ms=2,
+                    created_at=now - timedelta(minutes=1),
+                ),
+            ])
+            db.commit()
+
+        response = client.get("/api/provider-activity?days=30")
+
+    assert response.status_code == 200
+    payload = response.json()
+    assert payload["totals"]["lookups"] == 2
+    assert payload["totals"]["api_calls"] == 1
+    assert payload["totals"]["cache_hits"] == 1
+    assert payload["totals"]["found"] == 1
+    assert payload["totals"]["no_match"] == 1
+    assert payload["totals"]["estimated_credits"] == 1
+    hunter = next(item for item in payload["providers"] if item["slug"] == "hunter")
+    assert hunter["found"] == 1
+    assert hunter["api_calls"] == 1
+    assert all("email" not in item and "person_name" not in item for item in payload["recent"])

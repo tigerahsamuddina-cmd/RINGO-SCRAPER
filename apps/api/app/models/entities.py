@@ -194,6 +194,34 @@ class WebsiteEnrichmentCache(Base):
     )
 
 
+class EmailFinderLookup(Base):
+    """Privacy-minimised operational record for a user-selected email lookup."""
+
+    __tablename__ = "email_finder_lookups"
+    __table_args__ = (
+        Index("ix_email_finder_lookups_created_at", "created_at"),
+        Index("ix_email_finder_lookups_provider_created", "provider", "created_at"),
+    )
+
+    id: Mapped[int] = mapped_column(Integer, primary_key=True)
+    provider: Mapped[str] = mapped_column(String(40), nullable=False)
+    campaign_id: Mapped[int] = mapped_column(
+        ForeignKey("campaigns.id", ondelete="CASCADE"), nullable=False
+    )
+    lead_id: Mapped[int] = mapped_column(
+        ForeignKey("leads.id", ondelete="CASCADE"), nullable=False
+    )
+    domain: Mapped[str] = mapped_column(String(255), nullable=False)
+    outcome: Mapped[str] = mapped_column(String(24), nullable=False)
+    cached: Mapped[bool] = mapped_column(Boolean, default=False, nullable=False)
+    estimated_credits: Mapped[int] = mapped_column(Integer, default=0, nullable=False)
+    estimated_credits_max: Mapped[int] = mapped_column(Integer, default=0, nullable=False)
+    duration_ms: Mapped[int] = mapped_column(Integer, default=0, nullable=False)
+    created_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), default=utcnow, nullable=False
+    )
+
+
 class User(Base):
     __tablename__ = "users"
 
