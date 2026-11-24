@@ -39,7 +39,6 @@ from app.services.providers.hunter import HunterProvider, HunterProviderError, n
 from app.services.email_finder import (
     EmailFinderOptOut,
     configured_email_provider_names,
-    configured_provider_slugs,
     find_person_work_email,
 )
 from app.services.scoring import score_lead

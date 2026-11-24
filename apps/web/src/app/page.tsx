@@ -1821,7 +1821,7 @@ function DashboardWorkspace() {
     } catch (err) {
       setHunterPersonMessages((current) => ({
         ...current,
-        [uiKey]: err instanceof Error ? err.message : "Hunter Email Finder failed.",
+        [uiKey]: err instanceof Error ? err.message : "Email finder failed.",
       }));
     } finally {
       setFindingHunterPersonKey(null);
