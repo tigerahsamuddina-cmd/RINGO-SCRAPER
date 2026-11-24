@@ -54,8 +54,8 @@ def test_waterfall_skips_exhausted_prospeo_and_uses_findymail(monkeypatch):
                 json={
                     "contact": {
                         "name": "Alex Smith",
-                        "domain": "acme.example",
-                        "email": "alex.smith@acme.example",
+                        "domain": "acme-test.com",
+                        "email": "alex.smith@acme-test.com",
                     }
                 },
                 request=request,
@@ -71,12 +71,12 @@ def test_waterfall_skips_exhausted_prospeo_and_uses_findymail(monkeypatch):
     monkeypatch.setattr(email_finder.httpx, "Client", mock_client)
 
     result = email_finder.find_person_work_email(
-        "https://www.acme.example/about",
+        "https://www.acme-test.com/about",
         "Alex Smith",
         hunter_provider_cls=EmptyHunter,
     )
 
-    assert result["email"] == "alex.smith@acme.example"
+    assert result["email"] == "alex.smith@acme-test.com"
     assert result["provider"] == "Findymail"
     assert [item["provider"] for item in result["provider_attempts"]] == [
         "Hunter.io",
@@ -119,7 +119,7 @@ def test_waterfall_resumes_dropcontact_task_without_submitting_duplicate(monkeyp
                     "first_name": "Alex",
                     "last_name": "Smith",
                     "email": [{
-                        "email": "alex.smith@acme.example",
+                        "email": "alex.smith@acme-test.com",
                         "qualification": "nominative@pro",
                     }],
                 }],
@@ -136,12 +136,12 @@ def test_waterfall_resumes_dropcontact_task_without_submitting_duplicate(monkeyp
     monkeypatch.setattr(email_finder.httpx, "Client", mock_client)
 
     result = email_finder.find_person_work_email(
-        "acme.example",
+        "acme-test.com",
         "Alex Smith",
         pending_tasks=[{"provider": "dropcontact", "request_id": "request-123"}],
     )
 
-    assert result["email"] == "alex.smith@acme.example"
+    assert result["email"] == "alex.smith@acme-test.com"
     assert result["provider"] == "Dropcontact"
     assert result["verification_status"] == "valid"
     assert len(calls) == 1
@@ -165,11 +165,11 @@ def test_person_email_validation_rejects_foreign_domain_and_wrong_name(monkeypat
                 "person": {
                     "full_name": "Alex Other",
                     "email": {
-                        "email": "alex@outside.example",
+                        "email": "alex@outside-test.com",
                         "status": "VERIFIED",
                     },
                 },
-                "company": {"domain": "acme.example"},
+                "company": {"domain": "acme-test.com"},
             },
             request=request,
         )
@@ -181,7 +181,7 @@ def test_person_email_validation_rejects_foreign_domain_and_wrong_name(monkeypat
         return real_client(*args, **kwargs)
 
     monkeypatch.setattr(email_finder.httpx, "Client", mock_client)
-    result = email_finder.find_person_work_email("acme.example", "Alex Smith")
+    result = email_finder.find_person_work_email("acme-test.com", "Alex Smith")
 
     assert result["email"] is None
     assert result["status"] == "not_found"
@@ -231,7 +231,7 @@ def test_pending_provider_resume_skips_previously_completed_providers(monkeypatc
                 "data": [{
                     "full_name": "Alex Smith",
                     "email": [{
-                        "email": "alex.smith@acme.example",
+                        "email": "alex.smith@acme-test.com",
                         "qualification": "nominative@pro",
                     }],
                 }],
@@ -247,7 +247,7 @@ def test_pending_provider_resume_skips_previously_completed_providers(monkeypatc
 
     monkeypatch.setattr(email_finder.httpx, "Client", mock_client)
     result = email_finder.find_person_work_email(
-        "acme.example",
+        "acme-test.com",
         "Alex Smith",
         pending_tasks=[{"provider": "dropcontact", "request_id": "request-123"}],
         prior_attempts=[{
@@ -260,7 +260,7 @@ def test_pending_provider_resume_skips_previously_completed_providers(monkeypatc
         hunter_provider_cls=HunterMustNotRun,
     )
 
-    assert result["email"] == "alex.smith@acme.example"
+    assert result["email"] == "alex.smith@acme-test.com"
     assert [attempt["provider"] for attempt in result["provider_attempts"]] == [
         "Hunter.io",
         "Dropcontact",
