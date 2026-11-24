@@ -97,6 +97,7 @@ def test_hunter_email_finder_attaches_email_to_only_the_matching_person(monkeypa
 
     monkeypatch.setattr(settings, "hunter_api_key", "unit-test-key")
     monkeypatch.setattr(settings, "hunter_cache_ttl_days", 0)
+    monkeypatch.setattr(settings, "email_finder_cache_ttl_days", 0)
     FakeHunterPersonEmailProvider.calls = []
     monkeypatch.setattr(campaigns, "HunterProvider", FakeHunterPersonEmailProvider)
 
@@ -156,6 +157,7 @@ def test_hunter_person_email_finder_caches_empty_results(monkeypatch):
 
     monkeypatch.setattr(settings, "hunter_api_key", "unit-test-key")
     monkeypatch.setattr(settings, "hunter_cache_ttl_days", 14)
+    monkeypatch.setattr(settings, "email_finder_cache_ttl_days", 14)
     FakeHunterNoEmailProvider.calls = 0
     monkeypatch.setattr(campaigns, "HunterProvider", FakeHunterNoEmailProvider)
 
