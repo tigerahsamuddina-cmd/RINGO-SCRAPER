@@ -127,6 +127,11 @@ def test_geoapify_caps_pagination_when_no_matching_places_exist(monkeypatch):
 
 def test_geoapify_only_claims_supported_industries():
     assert GeoapifyProvider.supports_industry("Electrical")
+    assert GeoapifyProvider.supports_industry("Electrical Contractor")
+    assert GeoapifyProvider.supports_industry("Electrical Contractors")
+    assert GeoapifyProvider.supports_industry("service.electrician")
+    assert GeoapifyProvider.industry_search_key("Electrical Contractors") == "service.electrician"
+    assert GeoapifyProvider.industry_search_key("service.electrician") == "service.electrician"
     assert GeoapifyProvider.supports_industry("IT Services")
     assert not GeoapifyProvider.supports_industry("HVAC")
     assert not GeoapifyProvider.supports_industry("Roofing")
