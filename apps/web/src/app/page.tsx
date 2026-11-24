@@ -1460,7 +1460,7 @@ function DashboardWorkspace() {
       }>(`/campaigns/${activeId}/website-opportunities/discover-domains`, { method: "POST" });
       const counts = result.counts || {};
       setDomainDiscoveryMessage(
-        `Searched ${result.checked} prospects: ${counts.discovered || 0} official domains verified, ${counts.candidate_needs_review || 0} candidates need review, ${counts.no_match || 0} no public-listing match, ${counts.provider_unavailable || 0} lookups unavailable, ${counts.skipped_verified || 0} already verified.`
+        `Searched ${result.checked} prospects: ${counts.discovered || 0} official domains verified, ${counts.candidate_needs_review || 0} candidates need review, ${counts.candidate_unavailable || 0} candidates could not be verified, ${counts.no_match || 0} no public-listing match, ${counts.provider_unavailable || 0} lookups unavailable, ${counts.skipped_verified || 0} already verified.`
       );
       await refreshCampaign(activeId);
     } catch (err) {
