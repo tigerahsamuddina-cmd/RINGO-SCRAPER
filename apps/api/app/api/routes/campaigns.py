@@ -1715,11 +1715,12 @@ def check_website_opportunities(
     limit: int = Query(default=100, ge=1, le=500),
     db: Session = Depends(get_db),
 ):
-    """Check prospect homepages and store evidence for website-development review.
+    """Check listed homepages without confusing URL failure with company status.
 
-    Missing website fields remain verification_pending: absence from a directory
-    is not proof that a business has no website. 404/410 is only classified as
-    broken after two independent homepage checks return the same result.
+    Missing listings remain verification_pending. Repeated 404/410 responses are
+    recorded as listed_url_unavailable until the URL is confirmed as the company's
+    official domain. A dead or redirected listing is not proof that a company has
+    no website.
     """
     campaign = db.get(Campaign, campaign_id)
     if campaign is None:
@@ -1734,7 +1735,8 @@ def check_website_opportunities(
 
     checked = 0
     counts = {
-        "broken_website": 0,
+        "broken_website": 0,  # Retained for API compatibility; never inferred from HTTP 404/410 alone.
+        "listed_url_unavailable": 0,
         "has_website": 0,
         "verification_pending": 0,
         "not_checked": 0,
@@ -1814,15 +1816,19 @@ def check_website_opportunities(
 
         if successful:
             lead.website_status = "has_website"
-            lead.website_status_reason = "Homepage returned valid HTML during verification."
+            lead.website_status_reason = (
+                "The listed URL returned valid HTML. RINGO has not yet independently "
+                "verified that this domain belongs to the company."
+            )
             counts["has_website"] += 1
         elif confirmed_not_found:
-            lead.website_status = "broken_website"
+            lead.website_status = "listed_url_unavailable"
             lead.website_status_reason = (
-                "Two independent homepage checks returned HTTP 404/410. "
-                "Verify that this is still the company's official domain before outreach."
+                "Two homepage checks returned HTTP 404/410 for this listed URL. "
+                "The company's official domain has not been independently verified, "
+                "so this is not classified as a broken company website."
             )
-            counts["broken_website"] += 1
+            counts["listed_url_unavailable"] += 1
         else:
             lead.website_status = "verification_pending"
             categories_seen = ", ".join(sorted({str(value) for value in categories if value}))
@@ -1837,7 +1843,9 @@ def check_website_opportunities(
         lead.website_evidence = {
             "checked_url": normalized,
             "checks": diagnostics,
-            "confirmed": successful or confirmed_not_found,
+            "confirmed": successful,
+            "listed_url_unavailable": confirmed_not_found,
+            "official_domain_verified": False,
         }
         lead.website_checked_at = now
 
@@ -1948,8 +1956,9 @@ def analyze_website_opportunities(
         evidence["external_verification"] = report
         lead.website_evidence = evidence
 
-        # Never let a performance scan overwrite a confirmed broken-site result.
-        if lead.website_status == "broken_website":
+        # Do not score a URL that was just confirmed unavailable. Domain identity
+        # still needs a separate search/verification step before qualification.
+        if lead.website_status in {"broken_website", "listed_url_unavailable"}:
             counts["pending"] += 1
             continue
 
@@ -1985,14 +1994,41 @@ def analyze_website_opportunities(
             counts["pending"] += 1
 
     db.commit()
+    details = []
+    for lead in selected:
+        report = outcomes.get(lead.id, {})
+        providers = report.get("providers", {}) if isinstance(report, dict) else {}
+        details.append({
+            "company_name": lead.company_name,
+            "website": lead.website,
+            "quality_status": report.get("quality_status", "not_analyzed") if isinstance(report, dict) else "not_analyzed",
+            "domainee": providers.get("domainee", {}) if isinstance(providers, dict) else {},
+            "pagespeed": providers.get("pagespeed", {}) if isinstance(providers, dict) else {},
+            "scores": (
+                providers.get("pagespeed", {}).get("scores", {})
+                if isinstance(providers, dict) and isinstance(providers.get("pagespeed"), dict)
+                else {}
+            ),
+        })
+    provider_failures = {
+        "domainee_unavailable": sum(
+            1 for item in details if item["domainee"].get("status") in {"unavailable", "skipped"}
+        ),
+        "pagespeed_unavailable": sum(
+            1 for item in details if item["pagespeed"].get("status") in {"unavailable", "skipped"}
+        ),
+    }
     return {
         "campaign_id": campaign_id,
         "checked": len(selected),
         "counts": counts,
+        "provider_failures": provider_failures,
+        "details": details,
         "note": (
-            "RINGO used Domainee as an independent uptime/HTTP signal and Google PageSpeed "
-            "Insights for mobile performance, accessibility, best-practices and SEO. "
-            "Third-party checker websites without a suitable public bulk API are available as external links in the UI."
+            "Domainee provides an independent HTTP/uptime signal. Google PageSpeed "
+            "provides mobile Lighthouse metrics. Provider status, HTTP errors and scores "
+            "are returned per company. These checks measure the listed URL; they do not "
+            "independently prove that the domain belongs to the business."
         ),
     }
 

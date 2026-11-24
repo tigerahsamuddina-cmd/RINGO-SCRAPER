@@ -46,3 +46,22 @@ def test_low_lighthouse_category_score_is_an_objective_improvement_signal():
         "best-practices": 91,
         "seo": 84,
     }) == "no_major_issue_detected"
+
+
+
+def test_partial_lighthouse_scores_are_not_reported_as_no_major_issue():
+    assert quality_status_from_scores({
+        "performance": 88,
+        "accessibility": 94,
+        "best-practices": None,
+        "seo": None,
+    }) == "not_analyzed"
+
+
+def test_partial_lighthouse_scan_still_flags_an_observed_low_score():
+    assert quality_status_from_scores({
+        "performance": 42,
+        "accessibility": None,
+        "best-practices": None,
+        "seo": None,
+    }) == "needs_improvement"

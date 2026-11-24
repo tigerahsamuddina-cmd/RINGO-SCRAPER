@@ -52,6 +52,46 @@ type Person = {
   confidence?: number;
 };
 
+function websiteExternalVerificationSummary(evidence: Record<string, unknown>): string | null {
+  const rawReport = evidence.external_verification;
+  if (!rawReport || typeof rawReport !== "object") return null;
+  const report = rawReport as Record<string, unknown>;
+  const rawProviders = report.providers;
+  if (!rawProviders || typeof rawProviders !== "object") return null;
+  const providers = rawProviders as Record<string, unknown>;
+
+  const describe = (key: "domainee" | "pagespeed", label: string) => {
+    const raw = providers[key];
+    if (!raw || typeof raw !== "object") return `${label}: no result`;
+    const provider = raw as Record<string, unknown>;
+    const status = String(provider.status || "unknown");
+    if (status === "success") {
+      if (key === "domainee") {
+        const reachability = provider.up === true ? "reachable" : provider.up === false ? "down" : "responded";
+        const code = typeof provider.http_status === "number" ? ` (HTTP ${provider.http_status})` : "";
+        return `${label}: ${reachability}${code}`;
+      }
+      const rawScores = provider.scores;
+      if (rawScores && typeof rawScores === "object") {
+        const scores = Object.entries(rawScores as Record<string, unknown>)
+          .filter(([, value]) => typeof value === "number")
+          .map(([name, value]) => `${name.replaceAll("-", " ")} ${value}/100`);
+        if (scores.length) return `${label}: ${scores.join(", ")}`;
+      }
+      return `${label}: no Lighthouse category scores`;
+    }
+    const reason = typeof provider.http_status === "number"
+      ? `HTTP ${provider.http_status}`
+      : String(provider.error || provider.reason || status);
+    return `${label}: unavailable (${reason})`;
+  };
+
+  return [
+    describe("domainee", "Domainee"),
+    describe("pagespeed", "PageSpeed"),
+  ].join(" · ");
+}
+
 type Lead = {
   id: number;
   campaign_id: number;
@@ -1360,7 +1400,7 @@ function DashboardWorkspace() {
         `/campaigns/${activeId}/website-opportunities/check`, { method: "POST" }
       );
       setWebsiteCheckMessage(
-        `Checked ${result.checked} prospects: ${result.counts.broken_website || 0} confirmed broken, ${result.counts.has_website || 0} working, ${result.counts.verification_pending || 0} pending verification. Missing website listings are not confirmed no-website leads.`
+        `Checked ${result.checked} prospects: ${result.counts.has_website || 0} listed URLs responding, ${result.counts.listed_url_unavailable || 0} listed URLs unavailable (official domain unverified), ${result.counts.verification_pending || 0} pending. RINGO does not label a company website broken from a dead listing URL alone.`
       );
       await refreshCampaign(activeId);
     } catch (err) {
@@ -2324,7 +2364,7 @@ function DashboardWorkspace() {
                 <div className="search-box"><Search size={16} /><input placeholder="Search companies, people or job titles..." value={search} onChange={(event) => setSearch(event.target.value)} /></div>
                 <div className="toolbar-controls">
                   <div className="filter-box"><SlidersHorizontal size={15} /><select value={statusFilter} onChange={(event) => setStatusFilter(event.target.value)}><option value="active">Active prospects</option><option value="all">All statuses</option><option value="qualified">Qualified</option><option value="needs_review">Needs review</option><option value="company_only">Company only</option></select><ChevronDown size={14} /></div>
-                  <div className="filter-box"><Globe2 size={15} /><select aria-label="Website development filter" value={websiteFilter} onChange={(event) => setWebsiteFilter(event.target.value)}><option value="all">All website statuses</option><option value="broken_website">Confirmed broken website</option><option value="verification_pending">Verification pending</option><option value="no_website_listed">No website listed (verify)</option><option value="has_website">Working website</option><option value="needs_improvement">Needs improvement</option></select><ChevronDown size={14} /></div>
+                  <div className="filter-box"><Globe2 size={15} /><select aria-label="Website development filter" value={websiteFilter} onChange={(event) => setWebsiteFilter(event.target.value)}><option value="all">All website statuses</option><option value="broken_website">Confirmed broken website (legacy)</option><option value="listed_url_unavailable">Listed URL unavailable (verify official domain)</option><option value="verification_pending">Verification pending</option><option value="no_website_listed">No website listed (verify)</option><option value="has_website">Working website</option><option value="needs_improvement">Needs improvement</option></select><ChevronDown size={14} /></div>
                   <button className="button button-secondary" type="button" onClick={() => void runWebsiteOpportunityCheck()} disabled={checkingWebsites || !!activeJob}>{checkingWebsites ? <LoaderCircle size={15} className="spin" /> : <Globe2 size={15} />}{checkingWebsites ? "Checking…" : "Check websites"}</button>
                   <button className="button button-secondary" type="button" onClick={() => void runWebsiteQualityAnalysis()} disabled={analyzingWebsiteQuality || !!activeJob}>{analyzingWebsiteQuality ? <LoaderCircle size={15} className="spin" /> : <Gauge size={15} />}{analyzingWebsiteQuality ? "Analyzing…" : "Analyze site quality"}</button>
                   <span className="result-count">{filteredLeads.length} results</span>
@@ -3778,6 +3818,7 @@ function FragmentLead({
               {website ? <a href={website} target="_blank" rel="noreferrer">{website.replace(/^https?:\/\//, "").replace(/^www\./, "")} <ExternalLink size={11} /></a> : <span>Website not listed</span>}
               <small className={`website-opportunity-status ${lead.website_status}`}>{lead.website_status.replaceAll("_", " ")}</small>
               {lead.website_status_reason && <small title={lead.website_status_reason}>{lead.website_status_reason}</small>}
+              {websiteExternalVerificationSummary(lead.website_evidence) && <small title="These provider results apply to the listed URL and do not independently verify company-domain ownership.">External checks: {websiteExternalVerificationSummary(lead.website_evidence)}</small>}
             </div>
           </div>
         </td>

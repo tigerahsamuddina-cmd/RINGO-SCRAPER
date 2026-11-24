@@ -41,12 +41,37 @@ def extract_pagespeed_scores(payload: dict) -> dict[str, int | None]:
 
 
 def quality_status_from_scores(scores: dict[str, int | None]) -> str:
-    """Use conservative, explicit Lighthouse thresholds for opportunity tagging."""
+    """Use conservative Lighthouse thresholds and require a complete scan for a green result."""
     available = [score for score in scores.values() if isinstance(score, int)]
     if not available:
         return "not_analyzed"
-    # A score below 60 in any Lighthouse category is a concrete improvement signal.
-    return "needs_improvement" if any(score < 60 for score in available) else "no_major_issue_detected"
+    # One low category is already an objective improvement signal, even in a partial scan.
+    if any(score < 60 for score in available):
+        return "needs_improvement"
+    # Missing category scores must not be presented as a clean/green audit.
+    if len(available) < len(PAGESPEED_CATEGORIES):
+        return "not_analyzed"
+    return "no_major_issue_detected"
+
+
+def _http_failure_details(response: httpx.Response) -> dict:
+    """Return concise, safe provider diagnostics without storing raw response bodies."""
+    details = {"http_status": response.status_code}
+    retry_after = response.headers.get("Retry-After")
+    if retry_after:
+        details["retry_after"] = retry_after[:40]
+    try:
+        payload = response.json()
+    except ValueError:
+        payload = {}
+    error = payload.get("error") if isinstance(payload, dict) else None
+    if isinstance(error, dict):
+        message = error.get("status") or error.get("code") or error.get("message")
+        if message:
+            details["error"] = str(message)[:160]
+    elif isinstance(error, str):
+        details["error"] = error[:160]
+    return details
 
 
 def _domainee_check(url: str, timeout_seconds: float) -> dict:
@@ -66,6 +91,7 @@ def _domainee_check(url: str, timeout_seconds: float) -> dict:
                 "provider": "Domainee",
                 "status": "unavailable",
                 "error": str(error.get("code") or "provider_response_invalid")[:100],
+                "message": str(error.get("message") or "")[:160],
             }
         return {
             "provider": "Domainee",
@@ -80,13 +106,13 @@ def _domainee_check(url: str, timeout_seconds: float) -> dict:
         return {
             "provider": "Domainee",
             "status": "unavailable",
-            "http_status": exc.response.status_code,
+            **_http_failure_details(exc.response),
         }
-    except (httpx.HTTPError, ValueError, TypeError):
+    except (httpx.HTTPError, ValueError, TypeError) as exc:
         return {
             "provider": "Domainee",
             "status": "unavailable",
-            "error": "request_failed",
+            "error": type(exc).__name__,
         }
 
 
@@ -151,13 +177,13 @@ def _pagespeed_check(
         return {
             "provider": "Google PageSpeed Insights",
             "status": "unavailable",
-            "http_status": exc.response.status_code,
+            **_http_failure_details(exc.response),
         }
-    except (httpx.HTTPError, ValueError, TypeError):
+    except (httpx.HTTPError, ValueError, TypeError) as exc:
         return {
             "provider": "Google PageSpeed Insights",
             "status": "unavailable",
-            "error": "request_failed",
+            "error": type(exc).__name__,
         }
 
 
