@@ -1851,7 +1851,8 @@ def check_website_opportunities(
         ),
     }
 
-\n@router.get("/{campaign_id}/leads", response_model=list[LeadRead])
+
+@router.get("/{campaign_id}/leads", response_model=list[LeadRead])
 def list_leads(
     campaign_id: int,
     search: str | None = None,
