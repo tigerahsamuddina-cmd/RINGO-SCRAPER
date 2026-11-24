@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 from threading import Lock
+import re
 from typing import Any
 
 import httpx
@@ -8,6 +9,7 @@ import httpx
 from app.core.config import settings
 from app.services.providers.base import DiscoveryResult
 from app.services.providers.osm import OpenStreetMapProvider
+from app.services.normalization import normalize_company
 
 
 class OvertureProvider:
@@ -150,6 +152,158 @@ class OvertureProvider:
 
             self._connection = connection
             return connection
+
+    def lookup_company_domains(
+        self,
+        company_names: list[str],
+        location: str,
+        limit: int = 200,
+    ) -> list[dict]:
+        """Find exact-name business POIs and their published official websites.
+
+        The query is constrained to a geocoded city and exact normalized names,
+        so it does not return broad category matches or guess a domain.
+        """
+        lookup_terms = set()
+        for company_name in company_names or []:
+            raw = re.sub(r"[^a-z0-9]+", "", str(company_name or "").casefold())
+            core = normalize_company(company_name)
+            if raw:
+                lookup_terms.add(raw)
+            if core:
+                lookup_terms.add(core)
+        if not lookup_terms:
+            return []
+
+        try:
+            headers = {
+                "User-Agent": settings.osm_user_agent,
+                "Accept": "application/json",
+            }
+            timeout = httpx.Timeout(min(settings.provider_timeout_seconds, 12.0))
+            with httpx.Client(
+                headers=headers,
+                timeout=timeout,
+                follow_redirects=False,
+            ) as client:
+                place = self._osm._geocode(client, location)
+
+            bounding_box = place.get("boundingbox")
+            if not bounding_box or len(bounding_box) != 4:
+                return []
+            south, north, west, east = map(float, bounding_box)
+            if south >= north or west >= east:
+                return []
+            bbox_area = (north - south) * (east - west)
+            if bbox_area > self.MAX_BBOX_AREA_DEGREES:
+                return []
+
+            connection = self._get_connection()
+            terms = sorted(lookup_terms)
+            placeholders = ", ".join("?" for _ in terms)
+            raw_name_expr = "regexp_replace(lower(names.primary), '[^a-z0-9]+', '', 'g')"
+            core_name_expr = (
+                "regexp_replace("
+                "regexp_replace(lower(names.primary), "
+                "'\\b(incorporated|inc|llc|ltd|limited|corp|corporation|company|co)\\b', "
+                "'', 'g'), '[^a-z0-9]+', '', 'g')"
+            )
+            query = f"""
+                SELECT
+                    id,
+                    names.primary,
+                    confidence,
+                    websites,
+                    emails,
+                    phones,
+                    addresses,
+                    operating_status
+                FROM overture.place
+                WHERE
+                    bbox.xmax >= ?
+                    AND bbox.xmin <= ?
+                    AND bbox.ymax >= ?
+                    AND bbox.ymin <= ?
+                    AND confidence >= ?
+                    AND (
+                        {raw_name_expr} IN ({placeholders})
+                        OR {core_name_expr} IN ({placeholders})
+                    )
+                    AND (
+                        operating_status IS NULL
+                        OR lower(operating_status)
+                            NOT IN ('closed', 'permanently_closed')
+                    )
+                ORDER BY confidence DESC
+                LIMIT ?
+            """
+            parameters = [
+                west,
+                east,
+                south,
+                north,
+                self.MIN_CONFIDENCE,
+                *terms,
+                *terms,
+                min(max(int(limit), 1), 500),
+            ]
+            with self._connection_lock:
+                rows = connection.execute(query, parameters).fetchall()
+        except Exception:
+            # Callers can fall back to another free public business source.
+            raise
+
+        results = []
+        for row in rows:
+            (
+                overture_id,
+                company_name,
+                confidence,
+                websites,
+                emails,
+                phones,
+                addresses,
+                operating_status,
+            ) = row
+            if not company_name:
+                continue
+
+            address_data = (
+                addresses[0]
+                if isinstance(addresses, (list, tuple)) and addresses
+                else {}
+            )
+            if not isinstance(address_data, dict):
+                address_data = {}
+
+            website = self._first(websites)
+            if not website:
+                continue
+
+            results.append({
+                "company_name": str(company_name).strip(),
+                "website": website,
+                "city": address_data.get("locality") or place.get("name"),
+                "region": address_data.get("region") or place.get("address", {}).get("state"),
+                "country": address_data.get("country") or place.get("address", {}).get("country"),
+                "address": address_data.get("freeform"),
+                "phones": [
+                    value.strip()
+                    for value in (phones or [])
+                    if isinstance(value, str) and value.strip()
+                ],
+                "emails": [
+                    value.strip()
+                    for value in (emails or [])
+                    if isinstance(value, str) and value.strip()
+                ],
+                "source_name": self.name,
+                "source_url": None,
+                "confidence": float(confidence or 0),
+                "overture_id": overture_id,
+                "operating_status": operating_status,
+            })
+        return results
 
     def search(
         self,
