@@ -36,6 +36,12 @@ from app.services.discovery import run_discovery_job
 from app.services.getprospect import GetProspectProvider
 from app.services.providers.apify import ApifyProvider, ApifyProviderError
 from app.services.providers.hunter import HunterProvider, HunterProviderError, normalize_domain as hunter_normalize_domain
+from app.services.email_finder import (
+    EmailFinderOptOut,
+    configured_email_provider_names,
+    configured_provider_slugs,
+    find_person_work_email,
+)
 from app.services.scoring import score_lead
 from app.services.lead_quality import review_lead_quality
 from app.services.enrichment import is_valid_business_email, enrich_candidates
@@ -1166,11 +1172,16 @@ def find_hunter_email_for_decision_maker(
     linkedin_url: str | None = Query(default=None, max_length=500),
     db: Session = Depends(get_db),
 ):
-    """Find one named decision-maker's work email; never run a company-wide search."""
-    if not settings.hunter_api_key:
+    """Find one named decision-maker's work email using the configured provider waterfall."""
+    provider_names = configured_email_provider_names()
+    if not provider_names:
         raise HTTPException(
             status_code=503,
-            detail="Hunter API key is not configured on the RINGO backend.",
+            detail=(
+                "No email finder provider is configured. Add at least one of "
+                "HUNTER_API_KEY, PROSPEO_API_KEY, FINDYMAIL_API_KEY, "
+                "DROPCONTACT_API_KEY, SNOV_CLIENT_ID/SNOV_CLIENT_SECRET, or APOLLO_API_KEY."
+            ),
         )
 
     campaign = db.get(Campaign, campaign_id)
@@ -1235,95 +1246,121 @@ def find_hunter_email_for_decision_maker(
             "verification_status": person.get("email_verification_status") or "unknown",
             "provenance": person.get("email_provenance") or "unknown",
             "confidence": person.get("email_confidence") or 0,
+            "provider": person.get("email_provider") or "Previously saved",
+            "provider_attempts": [],
             "cached": True,
             "already_saved": True,
             "estimated_credits": 0,
+            "estimated_credits_max": 0,
         }
 
-    ttl = max(0, int(settings.hunter_cache_ttl_days))
+    provider_signature = ",".join(
+        name.casefold().replace(".", "").replace(" ", "_")
+        for name in provider_names
+    )
     cache_key = (
-        "hunter-email-finder:v1:"
-        + expected_name[:200]
+        "email-finder-person:v2:"
+        + provider_signature[:120]
         + ":"
-        + expected_title[:120]
+        + expected_name[:160]
+        + ":"
+        + expected_title[:100]
     )
     now = datetime.now(timezone.utc)
+    try:
+        ttl_days = max(0, int(settings.email_finder_cache_ttl_days))
+    except (TypeError, ValueError):
+        ttl_days = 30
+    try:
+        negative_ttl_hours = max(1, min(168, int(settings.email_finder_negative_cache_hours)))
+    except (TypeError, ValueError):
+        negative_ttl_hours = 24
+
     cache = db.scalar(
         select(WebsiteEnrichmentCache).where(
             WebsiteEnrichmentCache.domain == domain,
             WebsiteEnrichmentCache.company_key == cache_key,
         )
-    ) if ttl > 0 else None
+    ) if ttl_days > 0 else None
 
     cache_valid = False
+    cached_result = None
     if cache is not None:
         expiry = cache.expires_at
         if expiry.tzinfo is None:
             expiry = expiry.replace(tzinfo=timezone.utc)
         cache_valid = expiry > now
-
-    try:
         if cache_valid:
-            cached_results = list(cache.emails or [])
-            result = cached_results[0] if cached_results and isinstance(cached_results[0], dict) else {
-                "email": None,
-                "verification_status": "not_found",
-                "provenance": None,
-                "confidence": 0,
-                "source_urls": [],
-            }
-        else:
-            result = HunterProvider().email_finder(
+            stored = list(cache.emails or [])
+            cached_result = stored[0] if stored and isinstance(stored[0], dict) else None
+
+    pending_tasks = (
+        list(cached_result.get("pending_tasks") or [])
+        if isinstance(cached_result, dict) else []
+    )
+    cache_hit = cache_valid and not pending_tasks and isinstance(cached_result, dict)
+
+    if cache_hit:
+        result = cached_result
+    else:
+        try:
+            result = find_person_work_email(
                 domain,
                 str(person.get("name") or person_name),
                 person.get("linkedin_url") or linkedin_url,
+                pending_tasks=pending_tasks,
+                hunter_provider_cls=HunterProvider,
             )
-            if ttl > 0:
-                expires = now + timedelta(days=ttl)
-                values = [result] if result.get("email") else []
-                if cache is None:
-                    cache = WebsiteEnrichmentCache(
-                        domain=domain,
-                        company_key=cache_key,
-                        emails=values,
-                        phones=[],
-                        decision_makers=[],
-                        description=None,
-                        fetched_at=now,
-                        expires_at=expires,
-                    )
-                    db.add(cache)
-                else:
-                    cache.emails = values
-                    cache.fetched_at = now
-                    cache.expires_at = expires
-    except HunterProviderError as exc:
-        status_code = (
-            429 if exc.status_code == 429
-            else 422 if exc.status_code == 451
-            else 502
-        )
-        raise HTTPException(
-            status_code=status_code,
-            detail=str(exc),
-        ) from exc
+        except EmailFinderOptOut as exc:
+            raise HTTPException(status_code=422, detail=str(exc)) from exc
+
+        if ttl_days > 0:
+            if result.get("email"):
+                expires = now + timedelta(days=ttl_days)
+            else:
+                expires = now + timedelta(hours=negative_ttl_hours)
+            values = [result]
+            if cache is None:
+                cache = WebsiteEnrichmentCache(
+                    domain=domain,
+                    company_key=cache_key,
+                    emails=values,
+                    phones=[],
+                    decision_makers=[],
+                    description=None,
+                    fetched_at=now,
+                    expires_at=expires,
+                )
+                db.add(cache)
+            else:
+                cache.emails = values
+                cache.fetched_at = now
+                cache.expires_at = expires
 
     email = str(result.get("email") or "").strip().lower()
+    provider = str(result.get("provider") or "").strip() or None
+    provider_attempts = list(result.get("provider_attempts") or [])
     if not email:
         db.commit()
+        pending = str(result.get("status") or "") == "pending"
         return {
             "campaign_id": campaign_id,
             "lead_id": lead_id,
             "person_name": person.get("name"),
             "email_found": False,
             "email": None,
-            "verification_status": result.get("verification_status") or "not_found",
+            "status": "pending" if pending else "not_found",
+            "pending": pending,
+            "verification_status": result.get("verification_status") or ("pending" if pending else "not_found"),
             "provenance": result.get("provenance"),
             "confidence": result.get("confidence") or 0,
+            "provider": provider,
+            "provider_attempts": provider_attempts,
             "rejection_reason": result.get("rejection_reason"),
-            "cached": cache_valid,
+            "cached": cache_hit,
             "already_saved": False,
-            "estimated_credits": 0,
+            "estimated_credits": 0 if cache_hit else int(result.get("estimated_credits") or 0),
+            "estimated_credits_max": 0 if cache_hit else int(result.get("estimated_credits_max") or 0),
         }
 
     email_domain = email.rsplit("@", 1)[-1]
@@ -1331,7 +1368,7 @@ def find_hunter_email_for_decision_maker(
         not is_valid_business_email(email)
         or (email_domain != domain and not email_domain.endswith("." + domain))
     ):
-        raise HTTPException(422, "Hunter returned an email that did not pass RINGO's business-domain checks.")
+        raise HTTPException(422, "The email finder result did not pass RINGO's business-domain checks.")
 
     verification_status = str(result.get("verification_status") or "unknown").casefold()
     provenance = str(result.get("provenance") or "unknown").casefold()
@@ -1343,7 +1380,7 @@ def find_hunter_email_for_decision_maker(
         "email_provenance": provenance,
         "email_confidence": max(0, min(int(result.get("confidence") or 0), 100)),
         "email_source_urls": source_urls,
-        "email_provider": "Hunter.io",
+        "email_provider": provider or "Unknown",
         "email_found_at": now.isoformat(),
     })
     people[person_index] = person
@@ -1358,22 +1395,24 @@ def find_hunter_email_for_decision_maker(
         lead.emails = current_emails + [email]
 
     public_data = dict(lead.public_data or {})
-    person_email_results = dict(public_data.get("hunter_person_email_results") or {})
+    person_email_results = dict(public_data.get("email_finder_person_email_results") or {})
     person_email_results[cache_key] = {
         "email": email,
         "verification_status": verification_status,
         "provenance": provenance,
         "confidence": person["email_confidence"],
         "source_urls": source_urls,
-        "provider": "Hunter.io",
+        "provider": provider,
+        "provider_attempts": provider_attempts,
         "checked_at": now.isoformat(),
     }
-    public_data["hunter_person_email_results"] = person_email_results
+    public_data["email_finder_person_email_results"] = person_email_results
     lead.public_data = public_data
-    lead.source_names = list(dict.fromkeys(list(lead.source_names or []) + ["Hunter.io"]))
+    if provider:
+        lead.source_names = list(dict.fromkeys(list(lead.source_names or []) + [provider]))
     lead.source_urls = list(dict.fromkeys(list(lead.source_urls or []) + source_urls))
     lead.validation_notes = list(lead.validation_notes or []) + [
-        f"Hunter.io Email Finder matched {person.get('name')}: {email} "
+        f"{provider or 'Email finder'} matched {person.get('name')}: {email} "
         f"(verification: {verification_status}; provenance: {provenance}; "
         f"confidence: {person['email_confidence']}/100)."
     ]
@@ -1410,13 +1449,18 @@ def find_hunter_email_for_decision_maker(
         "person_name": person.get("name"),
         "email_found": True,
         "email": email,
+        "status": "found",
+        "pending": False,
         "verification_status": verification_status,
         "provenance": provenance,
         "confidence": person["email_confidence"],
+        "provider": provider,
+        "provider_attempts": provider_attempts,
         "source_urls": source_urls,
-        "cached": cache_valid,
+        "cached": cache_hit,
         "already_saved": False,
-        "estimated_credits": 0 if cache_valid else 1,
+        "estimated_credits": 0 if cache_hit else int(result.get("estimated_credits") or 1),
+        "estimated_credits_max": 0 if cache_hit else int(result.get("estimated_credits_max") or result.get("estimated_credits") or 1),
     }
 
 
