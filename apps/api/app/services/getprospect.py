@@ -282,6 +282,10 @@ class GetProspectProvider:
             "api_people_returned": 0,
             "people_accepted_from_api": 0,
             "people_rejected_company_mismatch": 0,
+            "people_rejected_company_domain_missing": 0,
+            "people_rejected_company_domain_mismatch": 0,
+            "people_rejected_company_name_mismatch": 0,
+            "people_rejected_ambiguous_company_match": 0,
             "people_rejected_missing_name": 0,
             "people_rejected_missing_title": 0,
             "people_rejected_invalid_record": 0,
@@ -489,18 +493,40 @@ class GetProspectProvider:
                     )
                     person_company_key = _company_key(company.get("name"))
 
+                    # Classify company-identity failures separately. This keeps
+                    # the strict domain + employer-name guard while showing
+                    # exactly which part of the returned company did not match.
+                    if not person_domain:
+                        report["people_rejected_company_mismatch"] += 1
+                        report["people_rejected_company_domain_missing"] += 1
+                        continue
+
+                    domain_accounts = [
+                        key for key in batch_keys if key[0] == person_domain
+                    ]
+
+                    if not domain_accounts:
+                        report["people_rejected_company_mismatch"] += 1
+                        report["people_rejected_company_domain_mismatch"] += 1
+                        continue
+
                     matching_accounts = [
                         key
-                        for key in batch_keys
-                        if key[0] == person_domain
-                        and _company_keys_match(
+                        for key in domain_accounts
+                        if _company_keys_match(
                             key[1],
                             person_company_key,
                         )
                     ]
 
-                    if len(matching_accounts) != 1:
+                    if not matching_accounts:
                         report["people_rejected_company_mismatch"] += 1
+                        report["people_rejected_company_name_mismatch"] += 1
+                        continue
+
+                    if len(matching_accounts) > 1:
+                        report["people_rejected_company_mismatch"] += 1
+                        report["people_rejected_ambiguous_company_match"] += 1
                         continue
 
                     account_key = matching_accounts[0]

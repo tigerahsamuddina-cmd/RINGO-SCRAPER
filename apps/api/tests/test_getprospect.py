@@ -254,6 +254,58 @@ def test_unrelated_employer_on_same_domain_is_rejected(monkeypatch):
 
     assert report["people_found"] == 0
     assert report["companies_matched"] == 0
+    assert report["people_rejected_company_mismatch"] == 1
+    assert report["people_rejected_company_name_mismatch"] == 1
+    assert report["people_rejected_company_domain_mismatch"] == 0
+    assert candidates[0]["decision_makers"] == []
+
+
+def test_getprospect_classifies_company_domain_mismatch(monkeypatch):
+    monkeypatch.setattr(
+        getprospect.settings,
+        "getprospect_api_key",
+        "test-key",
+    )
+
+    def handler(request):
+        return httpx.Response(
+            200,
+            json={
+                "success": True,
+                "data": [{
+                    "full_name": "Example Person",
+                    "linkedin_url": "https://linkedin.com/in/example-person",
+                    "primary_position": {
+                        "job_title": "Owner",
+                        "company": {
+                            "name": "Acme",
+                            "domain": "unrelated.example",
+                        },
+                    },
+                }],
+            },
+            request=request,
+        )
+
+    real_client = httpx.Client
+
+    def mock_client(*args, **kwargs):
+        kwargs["transport"] = httpx.MockTransport(handler)
+        return real_client(*args, **kwargs)
+
+    monkeypatch.setattr(getprospect.httpx, "Client", mock_client)
+
+    candidates = [{
+        "company_name": "Acme",
+        "website": "https://acme.example",
+        "decision_makers": [],
+    }]
+
+    report = getprospect.GetProspectProvider().enrich_candidates(candidates)
+
+    assert report["people_rejected_company_mismatch"] == 1
+    assert report["people_rejected_company_domain_mismatch"] == 1
+    assert report["people_rejected_company_name_mismatch"] == 0
     assert candidates[0]["decision_makers"] == []
 
 

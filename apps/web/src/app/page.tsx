@@ -1853,13 +1853,17 @@ function DashboardWorkspace() {
           api_people_returned?: number;
           people_accepted_from_api?: number;
           people_rejected_company_mismatch?: number;
+          people_rejected_company_domain_missing?: number;
+          people_rejected_company_domain_mismatch?: number;
+          people_rejected_company_name_mismatch?: number;
+          people_rejected_ambiguous_company_match?: number;
         };
       }>(`/campaigns/${campaignId}/decision-makers?${leadQuery}&force_refresh=${forceRefresh}`, { method: "POST" });
 
       await Promise.all([refreshCampaign(campaignId), refreshOverview()]);
       const report = result.provider_report || {};
       setDecisionMakerSelectionMessage(
-        `${forceRefresh ? "Fresh GetProspect search" : "GetProspect"} processed ${result.companies_considered} selected companies (${result.companies_with_websites} with websites): found ${result.decision_makers_found} decision-maker(s) and updated ${result.updated_leads} lead record(s). Cached: ${report.cache_hits ?? 0}; API requests: ${report.api_requests ?? 0}; API profiles returned: ${report.api_people_returned ?? 0}; accepted: ${report.people_accepted_from_api ?? 0}; company mismatches: ${report.people_rejected_company_mismatch ?? 0}; skipped: ${report.skipped ?? 0}; errors: ${report.errors ?? 0}.`
+        `${forceRefresh ? "Fresh GetProspect search" : "GetProspect"} processed ${result.companies_considered} selected companies (${result.companies_with_websites} with websites): found ${result.decision_makers_found} decision-maker(s) and updated ${result.updated_leads} lead record(s). Cached: ${report.cache_hits ?? 0}; API requests: ${report.api_requests ?? 0}; API profiles returned: ${report.api_people_returned ?? 0}; accepted: ${report.people_accepted_from_api ?? 0}; company mismatches: ${report.people_rejected_company_mismatch ?? 0} (domain missing: ${report.people_rejected_company_domain_missing ?? 0}, domain mismatch: ${report.people_rejected_company_domain_mismatch ?? 0}, name mismatch: ${report.people_rejected_company_name_mismatch ?? 0}, ambiguous: ${report.people_rejected_ambiguous_company_match ?? 0}); skipped: ${report.skipped ?? 0}; errors: ${report.errors ?? 0}.`
       );
     } catch (err) {
       setDecisionMakerSelectionMessage(err instanceof Error ? err.message : "GetProspect could not search the selected companies.");
