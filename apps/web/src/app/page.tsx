@@ -7,8 +7,8 @@ import type { FormEvent } from "react";
 import type { LucideIcon } from "lucide-react";
 import {
   Activity, ArrowDownToLine, ArrowRight, ArrowUpRight, BarChart3,
-  Bell, Building2, CheckCircle2, ChevronDown, ChevronRight,
-  CircleHelp, Clock3, Database, Gauge, Globe2, LayoutDashboard,
+  Building2, CheckCircle2, ChevronDown, ChevronRight,
+  Clock3, Database, Gauge, Globe2, LayoutDashboard,
   LoaderCircle, Mail, MapPin, Menu, Plus, RadioTower, RefreshCw,
   Search, ShieldCheck, Sparkles, Target, Users,
   X, XCircle, Zap, Phone, TrendingUp, ExternalLink, BriefcaseBusiness, Copy,
@@ -2487,8 +2487,6 @@ function DashboardWorkspace() {
             <button className="top-icon-button" onClick={() => void refreshAll()} aria-label="Refresh data">
               <RefreshCw size={17} className={refreshing ? "spin" : ""} />
             </button>
-            <button className="top-icon-button" aria-label="Help"><CircleHelp size={18} /></button>
-            <button className="top-icon-button notification-button" aria-label="Notifications"><Bell size={18} /><i /></button>
             <div className="top-avatar">{initials(user.display_name)}</div>
           </div>
         </header>
@@ -2811,7 +2809,6 @@ function DashboardWorkspace() {
             <section className="view-section">
               <div className="view-toolbar">
                 <div><span className="result-caption">{campaigns.length} CAMPAIGNS IN WORKSPACE</span><h2>All campaigns</h2></div>
-                <button className="button button-primary" onClick={openCreateCampaign}><Plus size={16} /> Create campaign</button>
               </div>
               {campaigns.length === 0 ? (
                 <div className="large-empty"><div className="empty-visual"><Target size={25} /></div><h3>Your pipeline starts here</h3><p>Create your first campaign to begin finding companies.</p><button className="button button-primary" onClick={openCreateCampaign}><Plus size={16} /> New campaign</button></div>
@@ -2825,7 +2822,7 @@ function DashboardWorkspace() {
                         <p>{campaign.description || "Company discovery and prospect intelligence campaign."}</p>
                         <div className="campaign-card-meta"><span><BriefcaseBusiness size={14} /> {campaign.industry}</span><span><MapPin size={14} /> {campaign.location}</span></div>
                         <div className="campaign-card-bottom">
-                          <span>{campaign.id === activeId ? leads.length : "—"} prospects in selected view</span>
+                          <span>{campaign.id === activeId ? `${leads.length} prospect${leads.length === 1 ? "" : "s"} loaded` : "Open to view prospects"}</span>
                           <div className="campaign-card-actions">
                             <button
                               type="button"
@@ -2874,6 +2871,10 @@ function DashboardWorkspace() {
                     {enrichingHunter ? "Finding emails…" : "Find business emails"}
                   </button>
                   {user.role === "owner" && <button className="button button-secondary" disabled={!activeId || leads.length === 0 || validatingLeads || !!activeJob} onClick={() => void validateLeadData()}>{validatingLeads ? <LoaderCircle size={16} className="spin" /> : <ShieldCheck size={16} />}{validatingLeads ? "Reviewing" : "Validate data"}</button>}
+                  <button className="button button-secondary" disabled={!activeId || leads.length === 0 || analyzingAI || !!activeJob} onClick={() => void runAIAnalysis()} title="Free AI check: verifies industry fit, summarises each company and writes a cold-email opening line.">
+                    {analyzingAI ? <LoaderCircle size={16} className="spin" /> : <Bot size={16} />}
+                    {analyzingAI ? "AI analyzing…" : "AI Analyze"}
+                  </button>
                   <button className="button button-secondary" disabled={!activeId || leads.length === 0 || exporting} onClick={() => void exportLeads()}>{exporting ? <LoaderCircle size={16} className="spin" /> : <ArrowDownToLine size={16} />} {exporting ? "Exporting" : "Export CSV"}</button>
                   <button className="button button-primary" disabled={!activeId || running || !!activeJob || health !== "online"} onClick={() => setShowDiscoverySetup(true)}>{running || activeJob ? <LoaderCircle size={16} className="spin" /> : <Zap size={16} />}{activeJob ? "Running" : "Configure & discover"}</button>
                 </div>
@@ -2980,6 +2981,7 @@ function DashboardWorkspace() {
               )}
 
               {decisionMakerMessage && <div className="inline-progress decision-maker-result" role="status"><CheckCircle2 size={15} />{decisionMakerMessage}</div>}
+              {aiMessage && <div className="inline-progress decision-maker-result" role="status"><Bot size={15} />{aiMessage}</div>}
               {firmographicsMessage && <div className="inline-progress decision-maker-result" role="status"><CheckCircle2 size={15} />{firmographicsMessage}</div>}
               {firmographicsWebsiteChecks.some((check) => !check.firmographic_data_detected) && (
                 <details className="website-check-details">
@@ -3047,9 +3049,9 @@ function DashboardWorkspace() {
               {websiteCheckMessage && <div className="inline-progress decision-maker-result" role="status"><CheckCircle2 size={15} />{websiteCheckMessage}</div>}
               {domainDiscoveryMessage && <div className="inline-progress decision-maker-result" role="status"><CheckCircle2 size={15} />{domainDiscoveryMessage}</div>}
               {websiteQualityMessage && <div className="inline-progress decision-maker-result" role="status"><CheckCircle2 size={15} />{websiteQualityMessage}</div>}
-              <details style={{ margin: "12px 0 16px", padding: "12px 14px", border: "1px solid var(--border)", borderRadius: 12, background: "var(--surface)" }}>
-                <summary style={{ cursor: "pointer", fontWeight: 650 }}>Website checks running inside RINGO</summary>
-                <div style={{ display: "grid", gridTemplateColumns: "repeat(auto-fit, minmax(220px, 1fr))", gap: 14, marginTop: 14 }}>
+              <details className="info-disclosure">
+                <summary><Globe2 size={15} /> How RINGO checks websites <ChevronDown size={15} className="info-disclosure-chevron" /></summary>
+                <div className="info-disclosure-grid">
                   <div>
                     <strong>Website availability</strong>
                     <p style={{ margin: "6px 0" }}>RINGO checks the listed URL directly, follows safe redirects, and retries transient failures. A 403, bot challenge, or unverified dead listing URL is never treated as proof that the company&apos;s official website is broken.</p>
@@ -3431,6 +3433,8 @@ function DashboardWorkspace() {
                                   ? log.message
                                   : log.provider === "Campaign Target Filters"
                                     ? `Missing website: ${log.missing_website ?? 0} · Included phrase misses kept: ${log.keyword_mismatch ?? 0} · Excluded: ${log.excluded_keyword ?? 0}`
+                                    : log.provider === "AI Lead Analysis" && log.enriched !== undefined
+                                      ? `${log.enriched} lead${log.enriched === 1 ? "" : "s"} analyzed${log.skipped ? ` · ${log.skipped} unchanged (skipped)` : ""}${log.message ? ` · ${log.message}` : ""}`
                                     : log.people_found !== undefined
                                       ? `${log.people_found} people found`
                                       : log.found !== undefined
@@ -4760,7 +4764,7 @@ function FragmentLead({
                 </span>
               )}
               {website ? <a href={website} target="_blank" rel="noreferrer">{website.replace(/^https?:\/\//, "").replace(/^www\./, "")} <ExternalLink size={11} /></a> : <span>Website not listed</span>}
-              <small className={`website-opportunity-status ${lead.website_status}`}>{lead.website_status.replaceAll("_", " ")}</small>
+              {lead.website_status && lead.website_status !== "not_checked" && <small className={`website-opportunity-status ${lead.website_status}`}>{lead.website_status.replaceAll("_", " ")}</small>}
               {lead.website_status_reason && <small title={lead.website_status_reason}>{lead.website_status_reason}</small>}
               {websiteDomainIdentitySummary(lead.website_evidence) && <small title="A verified label requires company-identity evidence. Public-listing candidates remain unverified until the live site is checked.">{websiteDomainIdentitySummary(lead.website_evidence)}</small>}
               {websiteExternalVerificationSummary(lead.website_evidence) && <small title="Independent uptime and mobile quality provider results for this listed URL.">External checks: {websiteExternalVerificationSummary(lead.website_evidence)}</small>}
