@@ -195,6 +195,10 @@ class LeadRead(BaseModel):
     campaign_id: int
     company_name: str
     website: str | None
+    website_status: str = "not_checked"
+    website_status_reason: str | None = None
+    website_checked_at: datetime | None = None
+    website_evidence: dict = Field(default_factory=dict)
     industry: str | None
     address: str | None
     city: str | None
