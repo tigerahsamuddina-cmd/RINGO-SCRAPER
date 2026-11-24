@@ -2961,7 +2961,7 @@ html[data-theme="night"] .decision-maker-dropdown-person{border-color:#292929}
 }
 .discovery-live-orbit-star svg { display:block; width:100%; height:100%; overflow:visible; }
 .discovery-live-orbit-star path {
-  fill:url(#ringo-star-gold); stroke:#fff0c7; stroke-width:.7; stroke-linejoin:round;
+  fill:#e8c477; stroke:#fff0c7; stroke-width:.7; stroke-linejoin:round;
 }
 .discovery-live-orbit-star--large { width:18px; height:18px; top:-9px; }
 .discovery-live-orbit-star--medium { width:14px; height:14px; top:-7px; animation-delay:-1.1s; }
