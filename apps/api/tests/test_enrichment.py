@@ -817,7 +817,7 @@ def test_website_fetch_reports_permanent_http_failure_details(monkeypatch):
         )
 
     assert result is None
-    assert diagnostics["category"] == "http_error"
+    assert diagnostics["category"] == "website_not_found"
     assert diagnostics["http_status"] == 404
     assert diagnostics["attempts"] == 1
     assert diagnostics["retries_exhausted"] is False
