@@ -1343,7 +1343,7 @@ function DashboardWorkspace() {
   const activeCampaign = campaigns.find((item) => item.id === activeId) || null;
 
   const activeJob = jobs.find(
-    (job) => job.status === "running" || job.status === "queued"
+    (job) => job.status === "running" || job.status === "queued" || job.status === "cancelling"
   ) || null;
 
   useEffect(() => {
@@ -2702,6 +2702,46 @@ function DashboardWorkspace() {
 
           {activeView === "activity" && (
             <section className="surface-panel activity-page">
+              {activeJob && (
+                <div className={`discovery-live-banner ${activeJob.status === "cancelling" ? "is-cancelling" : ""}`} role="status" aria-live="polite">
+                  <div className="discovery-live-art" aria-hidden="true">
+                    <span className="discovery-live-orbit discovery-live-orbit-outer" />
+                    <span className="discovery-live-orbit discovery-live-orbit-inner" />
+                    <Image src="/ringo-logo.png" alt="" width={62} height={62} />
+                  </div>
+                  <div className="discovery-live-copy">
+                    <span className="discovery-live-kicker">
+                      <i className="discovery-live-dot" />
+                      {activeJob.status === "cancelling" ? "STOPPING DISCOVERY" : activeJob.status === "queued" ? "PREPARING DISCOVERY" : "LIVE DISCOVERY"}
+                    </span>
+                    <h3>
+                      {activeJob.status === "cancelling"
+                        ? "RINGO is safely stopping this run"
+                        : activeJob.status === "queued"
+                          ? "RINGO is getting ready to find companies"
+                          : "RINGO is finding your next customers"}
+                    </h3>
+                    <p>
+                      {activeJob.status === "cancelling"
+                        ? "The current provider request will finish safely. Companies already saved will remain in your campaign."
+                        : activeJob.status === "queued"
+                          ? "Your selected data sources are being prepared. Results will appear here automatically."
+                          : "Searching your selected data sources for matching businesses. New results appear here automatically."}
+                    </p>
+                    {activeJob.providers_used?.length > 0 && (
+                      <div className="discovery-live-sources">
+                        {activeJob.providers_used.map((provider) => <span key={provider}>{provider}</span>)}
+                      </div>
+                    )}
+                    <div className="discovery-live-track" aria-hidden="true"><span /></div>
+                  </div>
+                  <div className="discovery-live-count">
+                    <strong>{activeJob.discovered_count.toLocaleString()}</strong>
+                    <span>companies found</span>
+                    <small>Target: {activeJob.requested_limit ?? "—"}</small>
+                  </div>
+                </div>
+              )}
               <div className="view-toolbar">
                 <div><span className="result-caption">JOB HISTORY</span><h2>Discovery runs</h2><p>Review provider results and enrichment details for your campaigns.</p></div>
                 <Badge tone="blue">{jobs.length} runs in selected campaign</Badge>
