@@ -403,7 +403,7 @@ class OvertureProvider:
             north,
             self.MIN_CONFIDENCE,
             *category_list,
-            min(max(int(limit), 1), 200),
+            min(max(int(limit), 1), 1000),
         ]
 
         with self._connection_lock:
