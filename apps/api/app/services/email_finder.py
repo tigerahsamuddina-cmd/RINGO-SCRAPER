@@ -339,7 +339,14 @@ def _apollo_find(domain: str, full_name: str) -> dict:
     person = payload.get("person")
     if not isinstance(person, dict):
         return {"status": "not_found", "reason": "Apollo did not match this person."}
-    return _candidate(
+    if not person.get("email"):
+        return {
+            "status": "not_found",
+            "reason": "Apollo matched the person but did not return a work email.",
+            "estimated_credits": 1,
+            "estimated_credits_max": 1,
+        }
+    result = _candidate(
         "apollo", full_name, domain,
         person=person,
         company=person.get("organization") if isinstance(person.get("organization"), dict) else {},
@@ -347,7 +354,11 @@ def _apollo_find(domain: str, full_name: str) -> dict:
         verification_value=person.get("email_status"),
         source_values=person.get("sources"),
         confidence_value=person.get("match_confidence_score"),
-    ) if person.get("email") else {"status": "not_found", "reason": "Apollo matched no work email."}
+    )
+    if result.get("status") != "found":
+        result["estimated_credits"] = 1
+        result["estimated_credits_max"] = 9
+    return result
 
 
 def _snov_token() -> tuple[str | None, dict | None]:
@@ -530,6 +541,8 @@ def find_person_work_email(
         if isinstance(item, dict) and item.get("provider")
     }
     attempts: list[dict] = []
+    estimated_credits = 0
+    estimated_credits_max = 0
     for slug in configured_provider_slugs():
         label = PROVIDER_LABELS[slug]
         pending_task = pending_by_provider.get(slug)
@@ -554,14 +567,22 @@ def find_person_work_email(
             outcome = _dropcontact_start(normalized_domain, normalized_name, linkedin_url)
 
         status = str(outcome.get("status") or "error")
+        attempt_credits = int(outcome.get("estimated_credits") or 0)
+        attempt_credits_max = int(outcome.get("estimated_credits_max") or attempt_credits)
+        estimated_credits += attempt_credits
+        estimated_credits_max += attempt_credits_max
         attempts.append({
             "provider": label,
             "status": status,
             "message": str(outcome.get("reason") or ""),
+            "estimated_credits": attempt_credits,
+            "estimated_credits_max": attempt_credits_max,
         })
         if status == "found":
             outcome["provider_attempts"] = attempts
             outcome["pending_tasks"] = []
+            outcome["estimated_credits"] = estimated_credits
+            outcome["estimated_credits_max"] = estimated_credits_max
             return outcome
         if status == "pending":
             task = outcome.get("task") or pending_task
@@ -575,8 +596,8 @@ def find_person_work_email(
                 "source_urls": [],
                 "provider_attempts": attempts,
                 "pending_tasks": [task] if task else [],
-                "estimated_credits": 0,
-                "estimated_credits_max": 0,
+                "estimated_credits": estimated_credits,
+                "estimated_credits_max": estimated_credits_max,
                 "rejection_reason": outcome.get("reason"),
             }
 
@@ -590,7 +611,7 @@ def find_person_work_email(
         "source_urls": [],
         "provider_attempts": attempts,
         "pending_tasks": [],
-        "estimated_credits": 0,
-        "estimated_credits_max": 0,
+        "estimated_credits": estimated_credits,
+        "estimated_credits_max": estimated_credits_max,
         "rejection_reason": "No configured email provider returned a matching company-domain email.",
     }
