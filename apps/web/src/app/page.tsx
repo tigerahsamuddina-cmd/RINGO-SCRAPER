@@ -2357,7 +2357,7 @@ function DashboardWorkspace() {
                     <small>RINGO also runs PageSpeed mobile analysis and a Domainee independent status check from the Analyze site quality button.</small>
                   </div>
                 </div>
-                <small style={{ display: "block", marginTop: 12, opacity: 0.78 }}>The other providers are opened as external tools because their public free pages do not expose an anonymous bulk-verification API suitable for RINGO. No paid API keys or subscriptions are required for RINGO's built-in checks.</small>
+                <small style={{ display: "block", marginTop: 12, opacity: 0.78 }}>The other providers are opened as external tools because their public free pages do not expose an anonymous bulk-verification API suitable for RINGO. No paid API keys or subscriptions are required for RINGO&apos;s built-in checks.</small>
               </details>
               {user.role === "owner" && (
                 <div className="lead-selection-toolbar">
