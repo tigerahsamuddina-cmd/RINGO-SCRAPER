@@ -79,8 +79,14 @@ class GeoapifyProvider:
                 if attempt < 2:
                     time.sleep(min(2 ** attempt, 4))
                     continue
+                if isinstance(exc, httpx.TimeoutException):
+                    reason = "timed out"
+                elif isinstance(exc, httpx.NetworkError):
+                    reason = "connection failed"
+                else:
+                    reason = "request failed"
                 raise RuntimeError(
-                    f"Geoapify request failed at {endpoint_path} after retries ({type(exc).__name__})."
+                    f"Geoapify request {reason} at {endpoint_path} after retries ({type(exc).__name__})."
                 ) from None
         raise RuntimeError(
             f"Geoapify request failed at {endpoint_path}: {type(last_error).__name__ if last_error else 'unknown error'}"

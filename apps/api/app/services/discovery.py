@@ -652,7 +652,7 @@ def run_discovery_job(
                 )
             provider_limits[provider_instance.name] = (
                 max(
-                    10,
+                    min(10, job.requested_limit),
                     (job.requested_limit + eligible_combinations - 1)
                     // eligible_combinations,
                 )
@@ -1282,7 +1282,8 @@ def run_discovery_job(
         # even when it returns zero matching businesses.
         # Failed fallback providers remain visible in provider_logs.
         any_provider_succeeded = any(
-            log.get("status") == "success" for log in logs
+            log.get("status") in {"success", "no_data"}
+            for log in logs
         )
         job.status = "completed" if any_provider_succeeded else "failed"
 
