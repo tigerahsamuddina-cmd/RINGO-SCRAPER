@@ -38,7 +38,9 @@ from app.services.providers.apify import ApifyProvider, ApifyProviderError
 from app.services.providers.hunter import HunterProvider, HunterProviderError, normalize_domain as hunter_normalize_domain
 from app.services.email_finder import (
     EmailFinderOptOut,
+    PROVIDER_LABELS,
     configured_email_provider_names,
+    configured_provider_slugs,
     find_person_work_email,
 )
 from app.services.scoring import score_lead
@@ -1169,9 +1171,10 @@ def find_hunter_email_for_decision_maker(
     person_name: str = Query(min_length=2, max_length=160),
     person_title: str = Query(default="", max_length=160),
     linkedin_url: str | None = Query(default=None, max_length=500),
+    provider: str = Query(min_length=1, max_length=40),
     db: Session = Depends(get_db),
 ):
-    """Find one named decision-maker's work email using the configured provider waterfall."""
+    """Find one named decision-maker's work email using only the provider selected by the user."""
     provider_names = configured_email_provider_names()
     if not provider_names:
         raise HTTPException(
@@ -1182,6 +1185,12 @@ def find_hunter_email_for_decision_maker(
                 "DROPCONTACT_API_KEY, SNOV_CLIENT_ID/SNOV_CLIENT_SECRET, or APOLLO_API_KEY."
             ),
         )
+
+    selected_provider = provider.strip().casefold()
+    if selected_provider not in PROVIDER_LABELS:
+        raise HTTPException(422, "Choose a supported email finder provider.")
+    if selected_provider not in configured_provider_slugs():
+        raise HTTPException(409, f"{PROVIDER_LABELS[selected_provider]} is not configured on the RINGO backend.")
 
     campaign = db.get(Campaign, campaign_id)
     if campaign is None:
@@ -1253,12 +1262,9 @@ def find_hunter_email_for_decision_maker(
             "estimated_credits_max": 0,
         }
 
-    provider_signature = ",".join(
-        name.casefold().replace(".", "").replace(" ", "_")
-        for name in provider_names
-    )
+    provider_signature = selected_provider
     cache_key = (
-        "email-finder-person:v2:"
+        "email-finder-person:v3:"
         + provider_signature[:120]
         + ":"
         + expected_name[:160]
@@ -1314,6 +1320,7 @@ def find_hunter_email_for_decision_maker(
                     list(cached_result.get("provider_attempts") or [])
                     if isinstance(cached_result, dict) else []
                 ),
+                provider_slugs=[selected_provider],
                 hunter_provider_cls=HunterProvider,
             )
         except EmailFinderOptOut as exc:
