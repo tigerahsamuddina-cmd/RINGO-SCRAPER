@@ -1,3 +1,4 @@
+from types import SimpleNamespace
 import pytest
 from sqlalchemy import create_engine, select
 from sqlalchemy.orm import sessionmaker
@@ -7,6 +8,8 @@ from app.models.entities import WebsiteEnrichmentCache
 import app.services.enrichment as website_enrichment
 from app.models import Campaign, DiscoveryJob, Lead
 from app.services.providers.base import DiscoveryResult
+from app.services.providers.foursquare import FoursquareAuthenticationError
+from app.services.providers.overture import OvertureProvider
 import app.services.discovery as discovery
 
 
@@ -19,6 +22,28 @@ class FakeProvider:
         if self.error:
             raise RuntimeError(self.error)
         return self.results[:limit]
+
+
+@pytest.fixture(autouse=True)
+def disable_external_public_data_calls(monkeypatch):
+    # Discovery tests cover orchestration and persistence, not remote APIs.
+    # The public-data adapters are tested independently with mocked responses.
+    monkeypatch.setattr(
+        discovery,
+        "enrich_public_company_data",
+        lambda candidates, db=None: {
+            "companies_checked": 0,
+            "companies_with_public_data": 0,
+            "companies_with_firmographics": 0,
+            "employee_counts_found": 0,
+            "revenues_found": 0,
+            "cache_hits": 0,
+            "cache_misses": 0,
+            "cache_saved": 0,
+            "provider_errors": 0,
+            "sources_matched": {},
+        },
+    )
 
 
 @pytest.fixture(autouse=True)
@@ -57,7 +82,7 @@ def test_cross_provider_duplicates_merge_and_phones_dedupe(monkeypatch):
         job = DiscoveryJob(campaign_id=campaign.id, requested_limit=10)
         db.add(job); db.commit(); job_id = job.id
 
-    discovery.run_discovery_job(job_id, SessionLocal)
+    discovery.run_discovery_job(job_id, SessionLocal, selected_providers=["Geoapify", "Foursquare Places", "OpenStreetMap / Overpass"])
 
     with SessionLocal() as db:
         job = db.get(DiscoveryJob, job_id)
@@ -91,7 +116,7 @@ def test_provider_failure_does_not_cancel_run(monkeypatch):
         job = DiscoveryJob(campaign_id=campaign.id, requested_limit=5)
         db.add(job); db.commit(); job_id = job.id
 
-    discovery.run_discovery_job(job_id, SessionLocal)
+    discovery.run_discovery_job(job_id, SessionLocal, selected_providers=["Geoapify", "Foursquare Places", "OpenStreetMap / Overpass"])
 
     with SessionLocal() as db:
         job = db.get(DiscoveryJob, job_id)
@@ -176,7 +201,7 @@ def test_all_providers_run_after_limit_and_enrich_existing_lead(monkeypatch):
         db.commit()
         job_id = job.id
 
-    discovery.run_discovery_job(job_id, SessionLocal)
+    discovery.run_discovery_job(job_id, SessionLocal, selected_providers=["Geoapify", "Foursquare Places", "OpenStreetMap / Overpass", "Overture Maps"])
 
     with SessionLocal() as db:
         job = db.get(DiscoveryJob, job_id)
@@ -237,6 +262,7 @@ def test_discovery_searches_multiple_locations(monkeypatch):
         job_id,
         SessionLocal,
         ["Houston, TX, USA", "Dallas, TX, USA"],
+        selected_providers=["OpenStreetMap / Overpass"],
     )
 
     with SessionLocal() as db:
@@ -255,6 +281,76 @@ def test_discovery_searches_multiple_locations(monkeypatch):
         assert {lead.city for lead in leads} == {"Houston", "Dallas"}
         assert all(
             log["location"] in MultiLocationProvider.calls
+            for log in job.provider_logs
+            if log.get("location")
+        )
+
+
+
+def test_foursquare_auth_failure_stops_remaining_campaign_searches(monkeypatch):
+    calls = []
+
+    class UnauthorizedFoursquare(FakeProvider):
+        name = "Foursquare Places"
+
+        @classmethod
+        def supports_industry(cls, industry):
+            return True
+
+        @classmethod
+        def industry_search_key(cls, industry):
+            return industry.casefold().strip()
+
+        def search(self, industry, location, limit):
+            calls.append((industry, location))
+            raise FoursquareAuthenticationError(
+                "Foursquare Places rejected FOURSQUARE_API_KEY (HTTP 401)."
+            )
+
+    monkeypatch.setattr(discovery.settings, "geoapify_api_key", "")
+    monkeypatch.setattr(discovery.settings, "foursquare_api_key", "configured-but-invalid")
+    monkeypatch.setattr(discovery, "FoursquareProvider", UnauthorizedFoursquare)
+
+    with SessionLocal() as db:
+        campaign = Campaign(
+            name="Foursquare credential circuit breaker",
+            industry="Home Services",
+            location="Houston, Texas",
+            targeting={
+                "industries": [
+                    "HVAC Contractors", "Heating Contractors",
+                    "Roofing Contractors", "Plumbing Contractors",
+                ],
+                "cities": ["Houston", "Dallas", "Austin"],
+                "states": ["Texas"],
+                "country": "United States",
+            },
+        )
+        db.add(campaign)
+        db.flush()
+        job = DiscoveryJob(campaign_id=campaign.id, requested_limit=50)
+        db.add(job)
+        db.commit()
+        job_id = job.id
+
+    discovery.run_discovery_job(
+        job_id,
+        SessionLocal,
+        selected_providers=["Foursquare Places"],
+    )
+
+    with SessionLocal() as db:
+        job = db.get(DiscoveryJob, job_id)
+        assert len(calls) == 1
+        assert job.status == "failed"
+        assert any(
+            log.get("status") == "error"
+            and "HTTP 401" in log.get("message", "")
+            for log in job.provider_logs
+        )
+        assert any(
+            log.get("status") == "skipped"
+            and "Replace FOURSQUARE_API_KEY" in log.get("message", "")
             for log in job.provider_logs
         )
 
@@ -290,14 +386,14 @@ def test_successful_empty_provider_completes_run_despite_fallback_errors(monkeyp
         db.commit()
         job_id = job.id
 
-    discovery.run_discovery_job(job_id, SessionLocal)
+    discovery.run_discovery_job(job_id, SessionLocal, selected_providers=["Geoapify", "Foursquare Places", "OpenStreetMap / Overpass"])
 
     with SessionLocal() as db:
         job = db.get(DiscoveryJob, job_id)
         assert job.status == "completed"
         assert job.discovered_count == 0
         assert job.error_message is None
-        assert any(log["status"] == "success" for log in job.provider_logs)
+        assert any(log["status"] in {"success", "no_data"} for log in job.provider_logs)
         assert any(log["status"] == "error" for log in job.provider_logs)
 
 
@@ -398,7 +494,7 @@ def test_saved_targeting_drives_discovery(monkeypatch):
         db.commit()
         job_id = job.id
 
-    discovery.run_discovery_job(job_id, SessionLocal)
+    discovery.run_discovery_job(job_id, SessionLocal, selected_providers=["Geoapify", "OpenStreetMap / Overpass"])
 
     with SessionLocal() as db:
         job = db.get(DiscoveryJob, job_id)
@@ -430,6 +526,73 @@ def test_saved_targeting_drives_discovery(monkeypatch):
         )
         assert filter_log["missing_website"] == 6
         assert filter_log["excluded_keyword"] == 6
+
+
+def test_included_keywords_are_soft_when_provider_category_matches(monkeypatch):
+    candidate = DiscoveryResult(
+        company_name="Northside Climate Systems",
+        website="https://northside-climate.example",
+        industry="hvac_service",
+        city="Austin",
+        description="Residential and commercial heating, ventilation and cooling",
+        source_name="Category provider",
+        industry_match=True,
+        location_match=True,
+    )
+
+    class CategoryProvider(FakeProvider):
+        name = "Category provider"
+        results = [candidate]
+        error = None
+        @classmethod
+        def supports_industry(cls, industry):
+            return True
+        @classmethod
+        def industry_search_key(cls, industry):
+            return industry.casefold().strip()
+
+    monkeypatch.setattr(discovery.settings, "geoapify_api_key", "test-key")
+    monkeypatch.setattr(discovery.settings, "foursquare_api_key", "")
+    monkeypatch.setattr(discovery.settings, "getprospect_api_key", "")
+    monkeypatch.setattr(discovery, "GeoapifyProvider", CategoryProvider)
+    monkeypatch.setattr(
+        discovery,
+        "enrich_candidates",
+        lambda candidates, **kwargs: {"attempted": 0, "enriched": 0, "errors": 0, "skipped": 0},
+    )
+
+    with SessionLocal() as db:
+        campaign = Campaign(
+            name="HVAC keyword fallback",
+            industry="HVAC",
+            location="Austin, Texas",
+            targeting={
+                "industries": ["HVAC"],
+                "keywords": ["air conditioning contractor", "furnace repair"],
+                "excluded_keywords": ["supplier"],
+            },
+        )
+        db.add(campaign)
+        db.flush()
+        job = DiscoveryJob(campaign_id=campaign.id, requested_limit=10)
+        db.add(job)
+        db.commit()
+        job_id = job.id
+
+    discovery.run_discovery_job(job_id, SessionLocal, selected_providers=["Geoapify"])
+
+    with SessionLocal() as db:
+        job = db.get(DiscoveryJob, job_id)
+        leads = db.query(Lead).filter(Lead.campaign_id == job.campaign_id).all()
+        assert job.status == "completed"
+        assert len(leads) == 1
+        assert leads[0].company_name == "Northside Climate Systems"
+        filter_log = next(
+            log for log in job.provider_logs
+            if log.get("provider") == "Campaign Target Filters"
+        )
+        assert filter_log["keyword_mismatch"] == 1
+
 
 def test_later_provider_stronger_candidate_wins_campaign_limit(monkeypatch):
     weak = DiscoveryResult(
@@ -554,7 +717,7 @@ def test_later_provider_stronger_candidate_wins_campaign_limit(monkeypatch):
         job_id = job.id
         campaign_id = campaign.id
 
-    discovery.run_discovery_job(job_id, SessionLocal)
+    discovery.run_discovery_job(job_id, SessionLocal, selected_providers=["Geoapify", "Foursquare Places", "OpenStreetMap / Overpass", "Overture Maps"])
 
     with SessionLocal() as db:
         job = db.get(DiscoveryJob, job_id)
@@ -681,6 +844,7 @@ def test_website_cache_persists_across_discovery_campaigns(monkeypatch):
     discovery.run_discovery_job(
         first_job_id,
         test_session_factory,
+        selected_providers=["OpenStreetMap / Overpass"],
     )
 
     with test_session_factory() as db:
@@ -709,6 +873,7 @@ def test_website_cache_persists_across_discovery_campaigns(monkeypatch):
     discovery.run_discovery_job(
         second_job_id,
         test_session_factory,
+        selected_providers=["OpenStreetMap / Overpass"],
     )
 
     with test_session_factory() as db:
@@ -788,7 +953,7 @@ def _run_identity_matching_campaign(monkeypatch, results_a, results_b, results_c
         campaign_id = campaign.id
         job_id = job.id
 
-    discovery.run_discovery_job(job_id, SessionLocal)
+    discovery.run_discovery_job(job_id, SessionLocal, selected_providers=["Geoapify", "Foursquare Places", "OpenStreetMap / Overpass"])
 
     with SessionLocal() as db:
         job = db.get(DiscoveryJob, job_id)
@@ -1000,7 +1165,7 @@ def test_existing_lead_without_website_is_updated_by_later_discovery(monkeypatch
         campaign_id = campaign.id
         first_job_id = first_job.id
 
-    discovery.run_discovery_job(first_job_id, SessionLocal)
+    discovery.run_discovery_job(first_job_id, SessionLocal, selected_providers=["Geoapify", "OpenStreetMap / Overpass"])
 
     second = DiscoveryResult(
         company_name="North Austin Heating",
@@ -1023,7 +1188,7 @@ def test_existing_lead_without_website_is_updated_by_later_discovery(monkeypatch
         db.commit()
         second_job_id = second_job.id
 
-    discovery.run_discovery_job(second_job_id, SessionLocal)
+    discovery.run_discovery_job(second_job_id, SessionLocal, selected_providers=["Geoapify", "OpenStreetMap / Overpass"])
 
     with SessionLocal() as db:
         second_job = db.get(DiscoveryJob, second_job_id)
@@ -1112,7 +1277,7 @@ def test_leads_are_persisted_before_next_provider_runs(monkeypatch):
         db.commit()
         job_id = job.id
 
-    discovery.run_discovery_job(job_id, SessionLocal)
+    discovery.run_discovery_job(job_id, SessionLocal, selected_providers=["Geoapify", "Foursquare Places", "OpenStreetMap / Overpass"])
 
     with SessionLocal() as db:
         job = db.get(DiscoveryJob, job_id)
@@ -1205,7 +1370,7 @@ def test_supplier_industry_match_is_recalculated_and_persisted(monkeypatch):
         campaign_id_holder["id"] = campaign_id
 
     try:
-        discovery.run_discovery_job(job_id, SessionLocal)
+        discovery.run_discovery_job(job_id, SessionLocal, selected_providers=["Geoapify", "Foursquare Places", "OpenStreetMap / Overpass"])
 
         with SessionLocal() as db:
             job = db.get(DiscoveryJob, job_id)
@@ -1225,3 +1390,226 @@ def test_supplier_industry_match_is_recalculated_and_persisted(monkeypatch):
             if campaign is not None:
                 db.delete(campaign)
                 db.commit()
+
+
+
+def test_openstreetmap_stops_after_transient_upstream_failure(monkeypatch):
+    class TransientOSM:
+        name = "OpenStreetMap / Overpass"
+        calls = []
+
+        def search(self, industry, location, limit):
+            self.calls.append((industry, location))
+            raise discovery.OpenStreetMapTransientError("HTTP 504 Gateway Timeout")
+
+    TransientOSM.calls = []
+    monkeypatch.setattr(discovery, "OpenStreetMapProvider", TransientOSM)
+    monkeypatch.setattr(discovery.settings, "getprospect_api_key", "")
+
+    locations = [
+        "Austin, Texas, USA",
+        "Dallas, Texas, USA",
+        "Houston, Texas, USA",
+        "San Antonio, Texas, USA",
+        "El Paso, Texas, USA",
+    ]
+
+    with SessionLocal() as db:
+        campaign = Campaign(
+            name="OSM transient failure",
+            industry="HVAC",
+            location="United States",
+        )
+        db.add(campaign)
+        db.flush()
+        job = DiscoveryJob(campaign_id=campaign.id, requested_limit=50)
+        db.add(job)
+        db.commit()
+        job_id = job.id
+
+    discovery.run_discovery_job(
+        job_id,
+        SessionLocal,
+        search_locations=locations,
+        selected_providers=["OpenStreetMap / Overpass"],
+    )
+
+    with SessionLocal() as db:
+        job = db.get(DiscoveryJob, job_id)
+        assert len(TransientOSM.calls) == 1
+        assert any(
+            entry.get("status") == "error"
+            and "HTTP 504" in entry.get("message", "")
+            for entry in job.provider_logs
+        )
+        assert any(
+            entry.get("status") == "skipped"
+            and "upstream timeout or rate limit" in entry.get("message", "")
+            for entry in job.provider_logs
+        )
+
+
+def test_openstreetmap_caps_broad_campaign_at_six_searches(monkeypatch):
+    class RecordingOSM:
+        name = "OpenStreetMap / Overpass"
+        calls = []
+
+        def search(self, industry, location, limit):
+            self.calls.append((industry, location))
+            return []
+
+    RecordingOSM.calls = []
+    monkeypatch.setattr(discovery, "OpenStreetMapProvider", RecordingOSM)
+    monkeypatch.setattr(discovery.settings, "getprospect_api_key", "")
+
+    locations = [
+        "Austin, Texas, USA",
+        "Dallas, Texas, USA",
+        "Houston, Texas, USA",
+        "San Antonio, Texas, USA",
+        "El Paso, Texas, USA",
+        "Fort Worth, Texas, USA",
+        "Arlington, Texas, USA",
+    ]
+
+    with SessionLocal() as db:
+        campaign = Campaign(
+            name="OSM broad campaign cap",
+            industry="HVAC",
+            location="United States",
+        )
+        db.add(campaign)
+        db.flush()
+        job = DiscoveryJob(campaign_id=campaign.id, requested_limit=50)
+        db.add(job)
+        db.commit()
+        job_id = job.id
+
+    discovery.run_discovery_job(
+        job_id,
+        SessionLocal,
+        search_locations=locations,
+        selected_providers=["OpenStreetMap / Overpass"],
+    )
+
+    with SessionLocal() as db:
+        job = db.get(DiscoveryJob, job_id)
+        assert len(RecordingOSM.calls) == 6
+        assert any(
+            entry.get("status") == "skipped"
+            and "Stopped after 6 searches" in entry.get("message", "")
+            for entry in job.provider_logs
+        )
+
+
+def test_other_primary_industry_does_not_become_a_search_category():
+    campaign = SimpleNamespace(
+        industry="Other",
+        targeting={
+            "industries": ["Roofing", "HVAC", "Plumbing", "Electrical"],
+            "sub_industries": ["Residential Roofing", "Air Conditioning"],
+        },
+    )
+
+    assert discovery._campaign_search_industries(campaign) == [
+        "Roofing",
+        "HVAC",
+        "Plumbing",
+        "Electrical",
+        "Residential Roofing",
+        "Air Conditioning",
+    ]
+
+
+def test_overture_provider_budget_counts_unique_category_mappings():
+    industries = [
+        "Roofing", "Residential Roofing", "Commercial Roofing",
+        "HVAC", "HVAC Contractors", "Air Conditioning", "Heating",
+        "Plumbing", "Residential Plumbing", "Commercial Plumbing",
+        "Electrical", "Electrical Contractors", "Home Services",
+    ]
+
+    keys = discovery._provider_industry_search_keys(
+        OvertureProvider,
+        industries,
+    )
+
+    # Roofing, HVAC, plumbing, electrical, and the broad home-services union.
+    assert len(keys) == 5
+
+
+def test_overture_category_deduplication_is_scoped_to_each_city():
+    houston_roofing = discovery._provider_search_identity(
+        OvertureProvider,
+        "Roofing",
+        "Houston, Texas, United States",
+    )
+    houston_residential_roofing = discovery._provider_search_identity(
+        OvertureProvider,
+        "Residential Roofing",
+        "Houston, Texas, United States",
+    )
+    dallas_roofing = discovery._provider_search_identity(
+        OvertureProvider,
+        "Roofing",
+        "Dallas, Texas, United States",
+    )
+
+    # Aliases deduplicate in the same city, but Houston and Dallas both run.
+    assert houston_roofing == houston_residential_roofing
+    assert houston_roofing != dallas_roofing
+
+
+def test_provider_search_identity_falls_back_to_industry_and_location():
+    class GenericProvider:
+        pass
+
+    assert discovery._provider_search_identity(
+        GenericProvider(),
+        "HVAC",
+        " Houston, Texas ",
+    ) == ("hvac", "houston, texas")
+
+def test_api_restart_finishes_cancelled_jobs_and_fails_unfinished_jobs():
+    from app.main import recover_interrupted_discovery_jobs
+
+    with SessionLocal() as db:
+        campaign = Campaign(
+            name="Restart cancellation recovery",
+            industry="Electrical",
+            location="Houston, TX",
+        )
+        db.add(campaign)
+        db.flush()
+        cancelled = DiscoveryJob(
+            campaign_id=campaign.id,
+            requested_limit=4,
+            status="cancelling",
+        )
+        running = DiscoveryJob(
+            campaign_id=campaign.id,
+            requested_limit=50,
+            status="running",
+        )
+        queued = DiscoveryJob(
+            campaign_id=campaign.id,
+            requested_limit=10,
+            status="queued",
+        )
+        db.add_all([cancelled, running, queued])
+        db.commit()
+        cancelled_id, running_id, queued_id = (
+            cancelled.id,
+            running.id,
+            queued.id,
+        )
+
+        recover_interrupted_discovery_jobs(db)
+
+        db.expire_all()
+        assert db.get(DiscoveryJob, cancelled_id).status == "cancelled"
+        assert db.get(DiscoveryJob, cancelled_id).error_message is None
+        assert db.get(DiscoveryJob, running_id).status == "failed"
+        assert db.get(DiscoveryJob, queued_id).status == "failed"
+        assert db.get(DiscoveryJob, cancelled_id).finished_at is not None
+

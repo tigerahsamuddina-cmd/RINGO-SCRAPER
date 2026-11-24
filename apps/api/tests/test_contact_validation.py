@@ -66,6 +66,17 @@ def test_email_validator_rejects_malformed_reserved_and_system_addresses():
     assert not is_valid_business_email("sales@acme.test")
     assert not is_valid_business_email("noreply@example.com")
     assert not is_valid_business_email("user@example.com")
+    assert not is_valid_business_email("your@email.com")
+    assert not is_valid_business_email("name@company.com")
+
+
+def test_personal_mailboxes_are_valid_but_not_business_domain_addresses():
+    from app.services.enrichment import classify_email_address
+
+    assert is_valid_business_email("john@gmail.com")
+    assert classify_email_address("john@gmail.com") == "personal"
+    assert classify_email_address("info@company.com") == "business"
+    assert classify_email_address("your@email.com") == "invalid"
 
 
 def test_invalid_contacts_do_not_earn_lead_completeness_points():

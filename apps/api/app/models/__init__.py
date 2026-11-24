@@ -7,6 +7,14 @@ from app.models.entities import (
     UserSession,
     GetProspectSearchCache,
     WebsiteEnrichmentCache,
+    EmailFinderLookup,
+    CampaignApifyActor,
+    CampaignApifyExecutionPolicy,
+    CampaignApifyRunRequest,
+    CampaignApifySpendLedger,
+    CampaignApifyDatasetItem,
+    ApifyWorkerHeartbeat,
+    PublicCompanyDataCache,
 )
 
 __all__ = [
@@ -18,4 +26,12 @@ __all__ = [
     "Invitation",
     "GetProspectSearchCache",
     "WebsiteEnrichmentCache",
+    "EmailFinderLookup",
+    "CampaignApifyActor",
+    "CampaignApifyExecutionPolicy",
+    "CampaignApifyRunRequest",
+    "CampaignApifySpendLedger",
+    "CampaignApifyDatasetItem",
+    "ApifyWorkerHeartbeat",
+    "PublicCompanyDataCache",
 ]

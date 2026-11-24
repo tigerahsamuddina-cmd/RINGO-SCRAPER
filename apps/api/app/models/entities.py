@@ -1,7 +1,7 @@
 from __future__ import annotations
 
 from datetime import datetime, timezone
-from sqlalchemy import Boolean, DateTime, ForeignKey, Index, Integer, String, Text, UniqueConstraint, text
+from sqlalchemy import Boolean, DateTime, Float, ForeignKey, Index, Integer, Numeric, String, Text, UniqueConstraint, text
 from sqlalchemy.orm import Mapped, mapped_column, relationship
 from sqlalchemy.types import JSON
 from app.db.session import Base
@@ -42,6 +42,10 @@ class Lead(Base):
     dedupe_key: Mapped[str] = mapped_column(String(300), nullable=False)
     company_name: Mapped[str] = mapped_column(String(240), nullable=False)
     website: Mapped[str | None] = mapped_column(String(500), nullable=True)
+    website_status: Mapped[str] = mapped_column(String(32), default="not_checked", server_default=text("'not_checked'"), nullable=False)
+    website_status_reason: Mapped[str | None] = mapped_column(Text, nullable=True)
+    website_checked_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+    website_evidence: Mapped[dict] = mapped_column(JSON, default=dict, server_default=text("'{}'"), nullable=False)
     domain: Mapped[str | None] = mapped_column(String(255), nullable=True)
     industry: Mapped[str | None] = mapped_column(String(120), nullable=True)
     address: Mapped[str | None] = mapped_column(String(500), nullable=True)
@@ -52,6 +56,17 @@ class Lead(Base):
     emails: Mapped[list] = mapped_column(JSON, default=list, nullable=False)
     linkedin_url: Mapped[str | None] = mapped_column(String(500), nullable=True)
     decision_makers: Mapped[list] = mapped_column(JSON, default=list, nullable=False)
+    employee_count: Mapped[int | None] = mapped_column(Integer, nullable=True)
+    employee_range: Mapped[str | None] = mapped_column(String(80), nullable=True)
+    annual_revenue: Mapped[str | None] = mapped_column(String(120), nullable=True)
+    founded_year: Mapped[int | None] = mapped_column(Integer, nullable=True)
+    company_type: Mapped[str | None] = mapped_column(String(120), nullable=True)
+    headquarters: Mapped[str | None] = mapped_column(String(500), nullable=True)
+    firmographic_source: Mapped[str | None] = mapped_column(String(120), nullable=True)
+    firmographic_confidence: Mapped[float | None] = mapped_column(Float, nullable=True)
+    public_data: Mapped[dict] = mapped_column(
+        JSON, default=dict, server_default=text("'{}'"), nullable=False
+    )
     industry_match: Mapped[bool] = mapped_column(Boolean, default=False, nullable=False)
     location_match: Mapped[bool] = mapped_column(Boolean, default=False, nullable=False)
     description: Mapped[str | None] = mapped_column(Text, nullable=True)
@@ -60,6 +75,15 @@ class Lead(Base):
     score: Mapped[int] = mapped_column(Integer, default=0, nullable=False)
     status: Mapped[str] = mapped_column(String(32), default="needs_review", nullable=False)
     validation_notes: Mapped[list] = mapped_column(JSON, default=list, nullable=False)
+    # AI analysis (optional; empty until AI runs for this lead).
+    ai_industry_match: Mapped[bool | None] = mapped_column(Boolean, nullable=True)
+    ai_confidence: Mapped[float | None] = mapped_column(Float, nullable=True)
+    ai_summary: Mapped[str | None] = mapped_column(Text, nullable=True)
+    ai_fit_reason: Mapped[str | None] = mapped_column(Text, nullable=True)
+    ai_icebreaker: Mapped[str | None] = mapped_column(Text, nullable=True)
+    ai_model: Mapped[str | None] = mapped_column(String(120), nullable=True)
+    ai_input_hash: Mapped[str | None] = mapped_column(String(64), nullable=True)
+    ai_analyzed_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow, nullable=False)
     updated_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow, onupdate=utcnow, nullable=False)
 
@@ -156,6 +180,14 @@ class WebsiteEnrichmentCache(Base):
         JSON, default=list, server_default=text("'[]'"), nullable=False
     )
     description: Mapped[str | None] = mapped_column(Text, nullable=True)
+    employee_count: Mapped[int | None] = mapped_column(Integer, nullable=True)
+    employee_range: Mapped[str | None] = mapped_column(String(80), nullable=True)
+    annual_revenue: Mapped[str | None] = mapped_column(String(120), nullable=True)
+    founded_year: Mapped[int | None] = mapped_column(Integer, nullable=True)
+    company_type: Mapped[str | None] = mapped_column(String(120), nullable=True)
+    headquarters: Mapped[str | None] = mapped_column(String(500), nullable=True)
+    firmographic_source: Mapped[str | None] = mapped_column(String(120), nullable=True)
+    firmographic_confidence: Mapped[float | None] = mapped_column(Float, nullable=True)
     fetched_at: Mapped[datetime] = mapped_column(
         DateTime(timezone=True), nullable=False
     )
@@ -168,6 +200,34 @@ class WebsiteEnrichmentCache(Base):
     updated_at: Mapped[datetime] = mapped_column(
         DateTime(timezone=True), default=utcnow,
         onupdate=utcnow, nullable=False
+    )
+
+
+class EmailFinderLookup(Base):
+    """Privacy-minimised operational record for a user-selected email lookup."""
+
+    __tablename__ = "email_finder_lookups"
+    __table_args__ = (
+        Index("ix_email_finder_lookups_created_at", "created_at"),
+        Index("ix_email_finder_lookups_provider_created", "provider", "created_at"),
+    )
+
+    id: Mapped[int] = mapped_column(Integer, primary_key=True)
+    provider: Mapped[str] = mapped_column(String(40), nullable=False)
+    campaign_id: Mapped[int] = mapped_column(
+        ForeignKey("campaigns.id", ondelete="CASCADE"), nullable=False
+    )
+    lead_id: Mapped[int] = mapped_column(
+        ForeignKey("leads.id", ondelete="CASCADE"), nullable=False
+    )
+    domain: Mapped[str] = mapped_column(String(255), nullable=False)
+    outcome: Mapped[str] = mapped_column(String(24), nullable=False)
+    cached: Mapped[bool] = mapped_column(Boolean, default=False, nullable=False)
+    estimated_credits: Mapped[int] = mapped_column(Integer, default=0, nullable=False)
+    estimated_credits_max: Mapped[int] = mapped_column(Integer, default=0, nullable=False)
+    duration_ms: Mapped[int] = mapped_column(Integer, default=0, nullable=False)
+    created_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), default=utcnow, nullable=False
     )
 
 
@@ -216,3 +276,231 @@ class Invitation(Base):
     accepted_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
     created_by_user_id: Mapped[int | None] = mapped_column(ForeignKey("users.id", ondelete="SET NULL"), nullable=True)
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow, nullable=False)
+
+
+
+class CampaignApifyActor(Base):
+    """An Actor shortlisted for a campaign. This record never authorizes execution."""
+
+    __tablename__ = "campaign_apify_actors"
+    __table_args__ = (
+        UniqueConstraint("campaign_id", "actor_id", name="uq_campaign_apify_actor"),
+        Index("ix_campaign_apify_actors_campaign_created", "campaign_id", "created_at"),
+    )
+
+    id: Mapped[int] = mapped_column(Integer, primary_key=True)
+    campaign_id: Mapped[int] = mapped_column(
+        ForeignKey("campaigns.id", ondelete="CASCADE"), nullable=False
+    )
+    actor_id: Mapped[str] = mapped_column(String(180), nullable=False)
+    title: Mapped[str] = mapped_column(String(180), nullable=False)
+    name: Mapped[str] = mapped_column(String(120), default="", nullable=False)
+    username: Mapped[str] = mapped_column(String(120), default="", nullable=False)
+    actor_url: Mapped[str] = mapped_column(String(500), nullable=False)
+    description: Mapped[str | None] = mapped_column(Text, nullable=True)
+    categories: Mapped[list] = mapped_column(
+        JSON, default=list, server_default=text("'[]'"), nullable=False
+    )
+    pricing_model: Mapped[str] = mapped_column(String(40), default="UNKNOWN", nullable=False)
+    total_runs: Mapped[int] = mapped_column(Integer, default=0, nullable=False)
+    total_users: Mapped[int] = mapped_column(Integer, default=0, nullable=False)
+    modified_at: Mapped[str] = mapped_column(String(40), default="", nullable=False)
+    input_schema: Mapped[dict | None] = mapped_column(JSON, nullable=True)
+    input_config: Mapped[dict] = mapped_column(
+        JSON, default=dict, server_default=text("'{}'"), nullable=False
+    )
+    input_schema_fetched_at: Mapped[str | None] = mapped_column(String(40), nullable=True)
+    rating: Mapped[float | None] = mapped_column(Float, nullable=True)
+    review_count: Mapped[int] = mapped_column(Integer, default=0, nullable=False)
+    selected_by_email: Mapped[str | None] = mapped_column(String(320), nullable=True)
+    created_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), default=utcnow, nullable=False
+    )
+    updated_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), default=utcnow, onupdate=utcnow, nullable=False
+    )
+
+
+class CampaignApifyExecutionPolicy(Base):
+    """Owner-managed cost and resource policy. This record never starts an Actor."""
+
+    __tablename__ = "campaign_apify_execution_policies"
+    __table_args__ = (
+        UniqueConstraint("campaign_id", name="uq_campaign_apify_execution_policy"),
+        Index("ix_campaign_apify_execution_policy_campaign", "campaign_id"),
+    )
+
+    id: Mapped[int] = mapped_column(Integer, primary_key=True)
+    campaign_id: Mapped[int] = mapped_column(
+        ForeignKey("campaigns.id", ondelete="CASCADE"), nullable=False
+    )
+    free_only: Mapped[bool] = mapped_column(Boolean, default=True, server_default=text("true"), nullable=False)
+    max_cost_usd: Mapped[float] = mapped_column(Float, default=0.0, server_default=text("0"), nullable=False)
+    campaign_budget_usd: Mapped[float] = mapped_column(Float, default=0.0, server_default=text("0"), nullable=False)
+    spent_to_date_usd: Mapped[float] = mapped_column(Float, default=0.0, server_default=text("0"), nullable=False)
+    reserved_spend_usd: Mapped[float] = mapped_column(Float, default=0.0, server_default=text("0"), nullable=False)
+    reserved_run_count: Mapped[int] = mapped_column(Integer, default=0, server_default=text("0"), nullable=False)
+    max_concurrent_runs: Mapped[int] = mapped_column(Integer, default=1, server_default=text("1"), nullable=False)
+    max_runtime_seconds: Mapped[int] = mapped_column(Integer, default=300, server_default=text("300"), nullable=False)
+    max_memory_mb: Mapped[int] = mapped_column(Integer, default=1024, server_default=text("1024"), nullable=False)
+    max_result_items: Mapped[int] = mapped_column(Integer, default=1000, server_default=text("1000"), nullable=False)
+    allowed_actor_ids: Mapped[list] = mapped_column(
+        JSON, default=list, server_default=text("'[]'"), nullable=False
+    )
+    allowed_pricing_models: Mapped[list] = mapped_column(
+        JSON, default=lambda: ["FREE"], server_default=text("'[\"FREE\"]'"), nullable=False
+    )
+    # This latch is deliberately not editable through the policy API.
+    execution_enabled: Mapped[bool] = mapped_column(Boolean, default=False, server_default=text("false"), nullable=False)
+    updated_by_email: Mapped[str | None] = mapped_column(String(320), nullable=True)
+    created_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), default=utcnow, nullable=False
+    )
+    updated_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), default=utcnow, onupdate=utcnow, nullable=False
+    )
+
+
+
+class CampaignApifyRunRequest(Base):
+    """An owner-reviewed Actor run intent. APPROVED_STAGED is not executable."""
+
+    __tablename__ = "campaign_apify_run_requests"
+    __table_args__ = (
+        UniqueConstraint("campaign_id", "idempotency_key", name="uq_campaign_apify_request_idempotency"),
+        Index("ix_campaign_apify_requests_campaign_status", "campaign_id", "status"),
+        Index("ix_campaign_apify_requests_created", "campaign_id", "created_at"),
+    )
+
+    id: Mapped[int] = mapped_column(Integer, primary_key=True)
+    campaign_id: Mapped[int] = mapped_column(
+        ForeignKey("campaigns.id", ondelete="CASCADE"), nullable=False
+    )
+    actor_id: Mapped[str] = mapped_column(String(180), nullable=False)
+    actor_title: Mapped[str] = mapped_column(String(180), nullable=False)
+    pricing_model: Mapped[str] = mapped_column(String(40), nullable=False)
+    input_config: Mapped[dict] = mapped_column(
+        JSON, default=dict, server_default=text("'{}'"), nullable=False
+    )
+    request_note: Mapped[str | None] = mapped_column(String(500), nullable=True)
+    idempotency_key: Mapped[str] = mapped_column(String(100), nullable=False)
+    status: Mapped[str] = mapped_column(String(32), default="PENDING_APPROVAL", nullable=False)
+    requested_cost_cap_usd: Mapped[float] = mapped_column(Numeric(14, 6), default=0, nullable=False)
+    reserved_cost_usd: Mapped[float] = mapped_column(Numeric(14, 6), default=0, nullable=False)
+    actual_cost_usd: Mapped[float | None] = mapped_column(Numeric(14, 6), nullable=True)
+    budget_overrun: Mapped[bool] = mapped_column(Boolean, default=False, server_default=text("false"), nullable=False)
+    requested_by_email: Mapped[str] = mapped_column(String(320), nullable=False)
+    approved_by_email: Mapped[str | None] = mapped_column(String(320), nullable=True)
+    reviewed_by_email: Mapped[str | None] = mapped_column(String(320), nullable=True)
+    approval_note: Mapped[str | None] = mapped_column(String(500), nullable=True)
+    apify_run_id: Mapped[str | None] = mapped_column(String(120), unique=True, nullable=True)
+    created_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), default=utcnow, nullable=False
+    )
+    approved_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+    started_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+    finished_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+    updated_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), default=utcnow, onupdate=utcnow, nullable=False
+    )
+
+
+class CampaignApifySpendLedger(Base):
+    """Append-only Apify reservation and actual-cost accounting events."""
+
+    __tablename__ = "campaign_apify_spend_ledger"
+    __table_args__ = (
+        UniqueConstraint("idempotency_key", name="uq_apify_spend_ledger_idempotency"),
+        Index("ix_apify_spend_ledger_campaign_created", "campaign_id", "created_at"),
+        Index("ix_apify_spend_ledger_request", "run_request_id", "created_at"),
+    )
+
+    id: Mapped[int] = mapped_column(Integer, primary_key=True)
+    campaign_id: Mapped[int] = mapped_column(
+        ForeignKey("campaigns.id", ondelete="CASCADE"), nullable=False
+    )
+    run_request_id: Mapped[int] = mapped_column(
+        ForeignKey("campaign_apify_run_requests.id", ondelete="CASCADE"), nullable=False
+    )
+    actor_id: Mapped[str] = mapped_column(String(180), nullable=False)
+    entry_type: Mapped[str] = mapped_column(String(24), nullable=False)
+    amount_usd: Mapped[float] = mapped_column(Numeric(14, 6), nullable=False)
+    currency: Mapped[str] = mapped_column(String(3), default="USD", server_default=text("'USD'"), nullable=False)
+    idempotency_key: Mapped[str] = mapped_column(String(180), nullable=False)
+    apify_run_id: Mapped[str | None] = mapped_column(String(120), nullable=True)
+    note: Mapped[str | None] = mapped_column(String(500), nullable=True)
+    created_by_email: Mapped[str] = mapped_column(String(320), nullable=False)
+    created_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), default=utcnow, nullable=False
+    )
+
+
+class CampaignApifyDatasetItem(Base):
+    """Auditable raw Actor dataset item with an idempotent lead-import outcome."""
+
+    __tablename__ = "campaign_apify_dataset_items"
+    __table_args__ = (
+        UniqueConstraint("run_request_id", "item_key", name="uq_apify_dataset_request_item"),
+        Index("ix_apify_dataset_items_campaign_status", "campaign_id", "import_status"),
+    )
+
+    id: Mapped[int] = mapped_column(Integer, primary_key=True)
+    campaign_id: Mapped[int] = mapped_column(
+        ForeignKey("campaigns.id", ondelete="CASCADE"), nullable=False
+    )
+    run_request_id: Mapped[int] = mapped_column(
+        ForeignKey("campaign_apify_run_requests.id", ondelete="CASCADE"), nullable=False
+    )
+    item_key: Mapped[str] = mapped_column(String(64), nullable=False)
+    payload: Mapped[dict] = mapped_column(JSON, nullable=False)
+    normalized_dedupe_key: Mapped[str | None] = mapped_column(String(300), nullable=True)
+    imported_lead_id: Mapped[int | None] = mapped_column(
+        ForeignKey("leads.id", ondelete="SET NULL"), nullable=True
+    )
+    import_status: Mapped[str] = mapped_column(
+        String(24), default="PENDING", server_default=text("'PENDING'"), nullable=False
+    )
+    import_note: Mapped[str | None] = mapped_column(String(500), nullable=True)
+    created_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), default=utcnow, nullable=False
+    )
+    updated_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), default=utcnow, onupdate=utcnow, nullable=False
+    )
+
+
+class ApifyWorkerHeartbeat(Base):
+    """Singleton heartbeat used to detect whether the isolated Actor worker is alive."""
+
+    __tablename__ = "apify_worker_heartbeat"
+
+    id: Mapped[int] = mapped_column(Integer, primary_key=True, default=1)
+    last_seen_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False)
+    execution_enabled: Mapped[bool] = mapped_column(Boolean, default=False, nullable=False)
+    api_token_configured: Mapped[bool] = mapped_column(Boolean, default=False, nullable=False)
+    last_result: Mapped[dict] = mapped_column(
+        JSON, default=dict, server_default=text("'{}'"), nullable=False
+    )
+
+
+class PublicCompanyDataCache(Base):
+    """Thirty-day cache for free public-company and government-record lookups."""
+
+    __tablename__ = "public_company_data_cache"
+    identity_key: Mapped[str] = mapped_column(String(64), primary_key=True)
+    payload: Mapped[dict] = mapped_column(
+        JSON, default=dict, server_default=text("'{}'"), nullable=False
+    )
+    fetched_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), nullable=False
+    )
+    expires_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), nullable=False
+    )
+    created_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), default=utcnow, nullable=False
+    )
+    updated_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), default=utcnow,
+        onupdate=utcnow, nullable=False
+    )

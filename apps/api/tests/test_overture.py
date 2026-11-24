@@ -59,11 +59,35 @@ def prepare_search(monkeypatch, provider, rows, place):
 
 
 @pytest.mark.parametrize(
+    "industry",
+    [
+        "Heating Contractors", "Air Conditioning Contractors",
+        "Mechanical Contractors", "Ventilation Contractors",
+        "Commercial HVAC", "Residential HVAC", "Roofing Contractors",
+        "Metal Roofing", "General Contractors", "Construction Companies",
+    ],
+)
+def test_campaign_alias_industries_have_overture_taxonomy(industry):
+    assert OvertureProvider.supports_industry(industry)
+
+
+@pytest.mark.parametrize(
     ("industry", "expected"),
     [
         ("HVAC", {"hvac_service"}),
+        (" HVAC Contractors ", {"hvac_service"}),
+        ("Heating", {"hvac_service"}),
         (" Heating and Air Conditioning ", {"hvac_service"}),
         ("Plumber", {"plumbing"}),
+        ("Residential Plumbing", {"plumbing"}),
+        ("Commercial Roofing", {"roofing"}),
+        ("Electrical Contractors", {
+            "electrical_service", "electrician", "electrical_contractor",
+        }),
+        ("Home Services", {
+            "hvac_service", "plumbing", "roofing", "electrical_service",
+            "electrician", "electrical_contractor", "contractor",
+        }),
         ("ROOFING", {"roofing"}),
         ("Software Development", {"software_development"}),
         ("Marketing Agency", {"marketing_agency"}),
@@ -217,15 +241,21 @@ def test_search_maps_overture_records(monkeypatch):
         -97.5,
         30.1,
         30.5,
-        0.70,
+        0.45,
         "hvac_service",
-        200,
+        ["hvac_service"],
+        ["hvac_service"],
+        999,
     ]
 
-    assert "confidence >= ?" in connection.query
+    assert "(confidence IS NULL OR confidence >= ?)" in connection.query
     assert "taxonomy.primary IN (?)" in connection.query
+    assert "list_has_any(taxonomy.alternates, ?)" in connection.query
+    assert "list_has_any(taxonomy.hierarchy, ?)" in connection.query
     assert "permanently_closed" in connection.query
-    assert "ORDER BY confidence DESC" not in connection.query
+    assert "ORDER BY" in connection.query
+    assert "array_length(websites)" in connection.query
+    assert "confidence DESC" in connection.query
 
 
 def test_search_rejects_missing_bounding_box(monkeypatch):
@@ -342,6 +372,18 @@ def test_get_connection_installs_httpfs_when_load_fails(monkeypatch):
 
 
 
+def test_search_allows_state_sized_bounding_box(monkeypatch):
+    provider = OvertureProvider()
+    connection = prepare_search(
+        monkeypatch,
+        provider,
+        [],
+        {"boundingbox": ["25.0", "36.0", "-107.0", "-93.0"]},
+    )
+    assert provider.search("HVAC", "Texas, USA", 50) == []
+    assert connection.query is not None
+
+
 def test_search_rejects_excessively_broad_bounding_box(monkeypatch):
     provider = OvertureProvider()
 
@@ -375,3 +417,43 @@ def test_search_rejects_excessively_broad_bounding_box(monkeypatch):
 )
 def test_supports_industry(industry, expected):
     assert OvertureProvider.supports_industry(industry) is expected
+
+
+def test_hvac_subtrade_aliases_share_overture_category_key():
+    aliases = (
+        "HVAC Contractors", "Heating Contractors", "Air Conditioning Contractors",
+        "Mechanical Contractors", "Ventilation Contractors",
+        "Commercial HVAC", "Residential HVAC",
+    )
+    assert len({OvertureProvider.industry_search_key(value) for value in aliases}) == 1
+
+
+def test_industry_search_key_groups_category_aliases():
+    assert (
+        OvertureProvider.industry_search_key("HVAC")
+        == OvertureProvider.industry_search_key("Heating")
+        == OvertureProvider.industry_search_key("Air Conditioning")
+    )
+    assert (
+        OvertureProvider.industry_search_key("Roofing")
+        == OvertureProvider.industry_search_key("Residential Roofing")
+    )
+
+
+def test_search_supports_large_result_limits_and_caps_at_one_thousand(monkeypatch):
+    provider = OvertureProvider()
+    connection = prepare_search(
+        monkeypatch,
+        provider,
+        [],
+        {
+            "boundingbox": ["30.1", "30.5", "-97.9", "-97.5"],
+        },
+    )
+
+    assert provider.search("HVAC", "Austin, Texas, USA", 1000) == []
+    assert connection.parameters[-1] == 1000
+
+    assert provider.search("HVAC", "Austin, Texas, USA", 5000) == []
+    assert connection.parameters[-1] == 1000
+

@@ -3,6 +3,7 @@ from __future__ import annotations
 import re
 from urllib.parse import urlsplit
 
+from app.core.config import settings
 from app.services.enrichment import filter_business_emails
 from app.services.normalization import has_valid_phone
 from app.services.decision_makers import relevant_decision_makers
@@ -39,8 +40,69 @@ EDUCATION_TERMS = (
 )
 
 
-def assess_industry_match(lead: dict, target_industry: str) -> bool:
-    """Verify relevance for supported commercial service industries."""
+def confident_ai_verdict(lead: dict) -> bool | None:
+    """Return the AI industry verdict when it is confident enough, else None."""
+
+    verdict = lead.get("ai_industry_match")
+    confidence = lead.get("ai_confidence")
+
+    if verdict is None or confidence is None:
+        return None
+
+    try:
+        confidence = float(confidence)
+    except (TypeError, ValueError):
+        return None
+
+    threshold = float(getattr(settings, "ai_min_confidence", 0.7))
+    if confidence < threshold:
+        return None
+
+    return bool(verdict)
+
+
+def assess_industry_match(
+    lead: dict,
+    target_industry: str,
+    target_industries: list[str] | None = None,
+) -> bool:
+    """Verify industry relevance.
+
+    A confident AI verdict (see ``app.services.ai``) takes precedence because
+    it reads the company description for *any* industry. Without one, the
+    keyword rules in ``_rule_based_industry_match`` are used unchanged.
+    """
+
+    ai_verdict = confident_ai_verdict(lead)
+    if ai_verdict is not None:
+        return ai_verdict
+
+    return _rule_based_industry_match(lead, target_industry, target_industries)
+
+
+def _rule_based_industry_match(
+    lead: dict,
+    target_industry: str,
+    target_industries: list[str] | None = None,
+) -> bool:
+    """Verify relevance against campaign target industries, not its UI fallback label."""
+
+    if target_industries:
+        supported_targets = []
+        for value in target_industries:
+            target_value = str(value).strip()
+            key = target_value.casefold()
+            if any(term in key for term in (
+                "hvac", "air conditioning", "heating", "ventilation",
+                "mechanical", "cooling", "refrigeration", "plumbing",
+                "plumber", "roofing", "roofer", "electrical", "electrician",
+            )):
+                supported_targets.append(target_value)
+        if supported_targets:
+            return any(
+                _rule_based_industry_match(lead, target)
+                for target in supported_targets
+            )
 
     original_match = bool(lead.get("industry_match"))
     target = str(target_industry or "").casefold()
@@ -87,7 +149,11 @@ def assess_industry_match(lead: dict, target_industry: str) -> bool:
     if (
         "hvac" in target_words
         or "air conditioning" in target
-        or ("heating" in target and "cooling" in target)
+        or "heating" in target
+        or "ventilation" in target
+        or "mechanical" in target
+        or "cooling" in target
+        or "refrigeration" in target
     ):
         industry_key = "hvac"
     elif "plumbing" in target or "plumber" in target_words:
@@ -116,12 +182,24 @@ def assess_industry_match(lead: dict, target_industry: str) -> bool:
         "equipment distributor",
         "supply house",
         "building materials",
+        "building products",
+        "roofing materials",
+        "roofing products",
+        "roofing systems manufacturer",
+        "manufacturer",
+        "manufacturing",
+        "manufacturer of",
+        "fiberglass",
+        "glass fiber",
+        "material supplier",
+        "materials supplier",
+        "distribution center",
     )
 
-    # A business primarily identified as a supplier should not qualify
-    # unless its description also provides positive service evidence.
+    # Company descriptions are included because manufacturers may not identify
+    # themselves as suppliers in their display name or provider category.
     supplier_evidence = any(
-        term in f"{name} {industry}"
+        term in f"{name} {industry} {description}"
         for term in supplier_terms
     )
 
@@ -132,10 +210,21 @@ def assess_industry_match(lead: dict, target_industry: str) -> bool:
                 "hvac_service",
                 "air conditioning contractor",
                 "heating, ventilating and air conditioning contractor",
+                "heating contractor",
+                "heating contractors",
+                "air conditioning contractor",
+                "air conditioning contractors",
                 "mechanical contractor",
+                "mechanical contractors",
+                "ventilation contractor",
+                "ventilation contractors",
+                "refrigeration contractor",
             ),
             "service": (
                 "hvac",
+                "heating",
+                "cooling",
+                "ventilation",
                 "air conditioning",
                 "air conditioner repair",
                 "ac repair",
@@ -145,6 +234,9 @@ def assess_industry_match(lead: dict, target_industry: str) -> bool:
                 "furnace repair",
                 "heat pump",
                 "duct cleaning",
+                "mechanical services",
+                "ventilation services",
+                "refrigeration services",
             ),
         },
         "plumbing": {
@@ -168,14 +260,29 @@ def assess_industry_match(lead: dict, target_industry: str) -> bool:
                 "roofing",
                 "roofer",
             ),
+            # Keep generic "roofing" out of description service evidence:
+            # material manufacturers often use that word without installing
+            # or repairing roofs for customers.
             "service": (
-                "roofing",
-                "roofer",
                 "roof repair",
                 "roof replacement",
                 "roof installation",
+                "roofing installation",
                 "shingle installation",
                 "roof inspection",
+                "roof maintenance",
+                "roofing contractor",
+                "roofing contractors",
+                "roofing services",
+                "commercial roofing contractor",
+                "residential roofing contractor",
+                "re-roof",
+                "reroof",
+                "storm damage roof repair",
+            ),
+            "name": (
+                "roofing",
+                "roofer",
             ),
         },
         "electrical": {
@@ -212,10 +319,8 @@ def assess_industry_match(lead: dict, target_industry: str) -> bool:
         for term in selected_rules["industry"]
     )
 
-    name_match = any(
-        term in name
-        for term in selected_rules["service"]
-    )
+    name_terms = selected_rules.get("name", selected_rules["service"])
+    name_match = any(term in name for term in name_terms)
 
     return industry_match or name_match or service_description
 
@@ -226,13 +331,15 @@ def score_lead(
     target_location: str,
     decision_maker_titles: list[str] | None = None,
     decision_maker_departments: list[str] | None = None,
+    target_industries: list[str] | None = None,
+    company_sizes: list[str] | None = None,
 ) -> tuple[int, str, list[str]]:
     """Score lead completeness and relevance without inventing verification."""
 
     score = 0
     notes: list[str] = []
 
-    industry_match = assess_industry_match(lead, target_industry)
+    industry_match = assess_industry_match(lead, target_industry, target_industries)
 
     if lead.get("company_name"):
         score += 5
@@ -275,6 +382,13 @@ def score_lead(
     else:
         notes.append("Industry relevance not sufficiently verified")
 
+    ai_verdict = confident_ai_verdict(lead)
+    if ai_verdict is not None:
+        confidence = int(round(float(lead.get("ai_confidence") or 0) * 100))
+        reason = str(lead.get("ai_fit_reason") or "").strip()
+        label = "AI verified industry match" if ai_verdict else "AI flagged industry mismatch"
+        notes.append(f"{label} ({confidence}% confidence)" + (f": {reason}" if reason else ""))
+
     if lead.get("location_match"):
         score += 10
     else:
@@ -292,6 +406,38 @@ def score_lead(
         status = "needs_review"
     else:
         status = "company_only"
+
+    selected_sizes = {
+        re.sub(r"\s+", "", str(value).replace("–", "-").replace("—", "-").replace(",", ""))
+        for value in (company_sizes or [])
+        if str(value).strip()
+    }
+    if selected_sizes:
+        employee_range = str(lead.get("employee_range") or "").replace("–", "-").replace("—", "-")
+        employee_range = re.sub(r"\s+", "", employee_range).replace(",", "")
+        employee_count = lead.get("employee_count")
+        if not employee_range and employee_count is not None:
+            try:
+                count = int(employee_count)
+            except (TypeError, ValueError):
+                count = None
+            if count is not None:
+                bands = (
+                    (10, "1-10"), (50, "11-50"), (100, "51-100"),
+                    (200, "101-200"), (500, "201-500"), (1000, "501-1,000"),
+                )
+                employee_range = next(
+                    (label for upper, label in bands if count <= upper),
+                    "1,001+",
+                )
+        if not employee_range:
+            notes.append("Company employee count not publicly available")
+            if status == "qualified":
+                status = "needs_review"
+        elif employee_range not in selected_sizes:
+            notes.append("Company size does not match selected employee ranges")
+            score = min(score, 44)
+            status = "company_only"
 
     return min(score, 100), status, notes
 

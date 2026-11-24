@@ -5,7 +5,11 @@ import type { FormEvent, ReactNode } from "react";
 import Image from "next/image";
 import { ArrowRight, CheckCircle2, Copy, LockKeyhole, LogIn, ShieldCheck, Trash2, UserPlus, Users, XCircle } from "lucide-react";
 
-export const RINGO_API = (process.env.NEXT_PUBLIC_API_URL || "http://127.0.0.1:8000").replace(/\/$/, "");
+// Production browser requests stay same-origin and are forwarded by the Next.js API proxy.
+// Local development can still call a separately running FastAPI server.
+export const RINGO_API = process.env.NODE_ENV === "production"
+  ? ""
+  : (process.env.NEXT_PUBLIC_API_URL || "http://127.0.0.1:8000").replace(/\/$/, "");
 
 export type RingoUser = {
   id: number;
@@ -36,6 +40,32 @@ function csrfCookie(): string {
   }
 }
 
+type ApiErrorBody = { detail?: unknown } | null;
+
+/** Turn API errors into plain-language messages people can act on. */
+export function friendlyApiError(status: number, body: ApiErrorBody): string {
+  const detail = body?.detail;
+  if (typeof detail === "string" && detail.trim()) return detail;
+
+  if (Array.isArray(detail) && detail.length) {
+    const first = detail[0] as { loc?: unknown[]; msg?: string };
+    const field = Array.isArray(first?.loc) ? String(first.loc[first.loc.length - 1] ?? "") : "";
+    const label = field && field !== "body" ? field.replaceAll("_", " ") : "";
+    const message = String(first?.msg || "is not valid").replace(/^value error,\s*/i, "");
+    return label ? `Please check the ${label}: ${message}.` : `Please check your input: ${message}.`;
+  }
+
+  if (status === 401) return "Your session has ended. Please sign in again.";
+  if (status === 403) return "Your account doesn't have permission to do that.";
+  if (status === 404) return "We couldn't find that item. It may have been removed.";
+  if (status === 409) return "That change conflicts with existing data. Refresh and try again.";
+  if (status === 422) return "Some of the information entered isn't valid. Please review it and try again.";
+  if (status === 429) return "Too many requests. Please wait a moment and try again.";
+  if (status === 503) return "This feature isn't available right now. Check the provider setup and try again.";
+  if (status >= 500) return "RINGO's server ran into a problem. Please try again in a moment.";
+  return `Something went wrong (error ${status}). Please try again.`;
+}
+
 export async function ringoApi<T>(path: string, init?: RequestInit): Promise<T> {
   const headers = new Headers(init?.headers || {});
   if (!headers.has("Content-Type")) headers.set("Content-Type", "application/json");
@@ -45,21 +75,26 @@ export async function ringoApi<T>(path: string, init?: RequestInit): Promise<T> 
     if (csrf) headers.set("X-CSRF-Token", csrf);
   }
 
-  const response = await fetch(`${RINGO_API}/api${path}`, {
-    ...init,
-    method,
-    headers,
-    credentials: "include",
-    cache: "no-store",
-  });
+  let response: Response;
+  try {
+    response = await fetch(`${RINGO_API}/api${path}`, {
+      ...init,
+      method,
+      headers,
+      credentials: "include",
+      cache: "no-store",
+    });
+  } catch (error) {
+    if (error instanceof DOMException && error.name === "AbortError") throw error;
+    throw new Error("Can't reach the RINGO server. Check your internet connection and try again.");
+  }
 
   if (!response.ok) {
     const body = await response.json().catch(() => null);
     if (response.status === 401 && typeof window !== "undefined") {
       window.dispatchEvent(new Event("ringo:unauthorized"));
     }
-    const detail = typeof body?.detail === "string" ? body.detail : `Request failed (${response.status})`;
-    throw new Error(detail);
+    throw new Error(friendlyApiError(response.status, body));
   }
   if (response.status === 204) return undefined as T;
   return response.json() as Promise<T>;
@@ -76,7 +111,7 @@ export async function ringoDownload(path: string, fallbackFilename: string): Pro
     if (response.status === 401 && typeof window !== "undefined") {
       window.dispatchEvent(new Event("ringo:unauthorized"));
     }
-    throw new Error(typeof body?.detail === "string" ? body.detail : `Export failed (${response.status})`);
+    throw new Error(friendlyApiError(response.status, body));
   }
 
   const disposition = response.headers.get("content-disposition") || "";
@@ -237,7 +272,7 @@ export function RingoAuthGate({ children }: { children: ReactNode }) {
           if (!mounted) return;
           setUser(null);
           setStatus("signed-out");
-          if (err instanceof TypeError) setBootstrapMessage("The RINGO API could not be reached. Start the backend, then sign in again.");
+          if (err instanceof TypeError) setBootstrapMessage("RINGO couldn't reach its API. This preview's API URL or allowed frontend origin needs configuration.");
         });
     }
 

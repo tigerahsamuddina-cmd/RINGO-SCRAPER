@@ -84,6 +84,10 @@ OpenStreetMap data attribution: © [OpenStreetMap contributors](https://www.open
 - Public website crawling, contact extraction, LinkedIn data, enrichment and email verification are not part of this milestone. Future collection must use publicly accessible information, respect provider terms, robots/access controls, applicable privacy laws, and rate limits. No login-wall bypass or anti-bot evasion is planned.
 - RINGO CRM is deliberately not configured as a data source or destination.
 
+## Free AI lead analysis (optional)
+
+Add a free `GROQ_API_KEY` (https://console.groq.com/keys) and/or `GEMINI_API_KEY` (https://aistudio.google.com/apikey) to `apps/api/.env` or your Railway variables. RINGO will then check industry fit and write a summary, a fit reason and a cold-email opening line for each lead. It also adds an **AI Analyze** button and AI columns to the CSV export. With no keys set, nothing changes. See [docs/AI.md](docs/AI.md).
+
 ## Tests
 
 From the project root:

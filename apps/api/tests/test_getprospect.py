@@ -10,6 +10,20 @@ from app.models.entities import GetProspectSearchCache
 from app.services import getprospect
 
 
+def test_home_services_search_includes_owners_and_operations_leaders():
+    default_titles = getprospect.resolve_job_titles()
+    executive_titles = getprospect.resolve_job_titles(departments=["executive"])
+    operations_titles = getprospect.resolve_job_titles(departments=["operations"])
+
+    assert {"Owner", "Business Owner", "General Manager"}.issubset(set(default_titles))
+    assert {"Owner", "Business Owner", "General Manager"}.issubset(set(executive_titles))
+    assert {
+        "Operations Manager",
+        "Service Manager",
+        "Field Operations Manager",
+    }.issubset(set(operations_titles))
+
+
 def test_people_search_uses_only_free_search_endpoint(monkeypatch):
     monkeypatch.setattr(
         getprospect.settings,
@@ -240,6 +254,58 @@ def test_unrelated_employer_on_same_domain_is_rejected(monkeypatch):
 
     assert report["people_found"] == 0
     assert report["companies_matched"] == 0
+    assert report["people_rejected_company_mismatch"] == 1
+    assert report["people_rejected_company_name_mismatch"] == 1
+    assert report["people_rejected_company_domain_mismatch"] == 0
+    assert candidates[0]["decision_makers"] == []
+
+
+def test_getprospect_classifies_company_domain_mismatch(monkeypatch):
+    monkeypatch.setattr(
+        getprospect.settings,
+        "getprospect_api_key",
+        "test-key",
+    )
+
+    def handler(request):
+        return httpx.Response(
+            200,
+            json={
+                "success": True,
+                "data": [{
+                    "full_name": "Example Person",
+                    "linkedin_url": "https://linkedin.com/in/example-person",
+                    "primary_position": {
+                        "job_title": "Owner",
+                        "company": {
+                            "name": "Acme",
+                            "domain": "unrelated.example",
+                        },
+                    },
+                }],
+            },
+            request=request,
+        )
+
+    real_client = httpx.Client
+
+    def mock_client(*args, **kwargs):
+        kwargs["transport"] = httpx.MockTransport(handler)
+        return real_client(*args, **kwargs)
+
+    monkeypatch.setattr(getprospect.httpx, "Client", mock_client)
+
+    candidates = [{
+        "company_name": "Acme",
+        "website": "https://acme.example",
+        "decision_makers": [],
+    }]
+
+    report = getprospect.GetProspectProvider().enrich_candidates(candidates)
+
+    assert report["people_rejected_company_mismatch"] == 1
+    assert report["people_rejected_company_domain_mismatch"] == 1
+    assert report["people_rejected_company_name_mismatch"] == 0
     assert candidates[0]["decision_makers"] == []
 
 
@@ -418,6 +484,87 @@ def test_getprospect_caches_empty_search_results(monkeypatch):
     assert report["cache_hits"] == 1
     assert report["api_requests"] == 0
     assert candidate["decision_makers"] == []
+
+    engine.dispose()
+
+
+def test_getprospect_force_refresh_bypasses_empty_cache_and_replaces_it(monkeypatch):
+    monkeypatch.setattr(getprospect.settings, "getprospect_api_key", "test-key")
+    monkeypatch.setattr(getprospect.settings, "getprospect_cache_ttl_days", 30)
+
+    responses = [
+        {"success": True, "data": []},
+        {
+            "success": True,
+            "data": [{
+                "full_name": "Ava Chen",
+                "linkedin_url": "https://linkedin.com/in/ava-chen",
+                "primary_position": {
+                    "job_title": "CEO",
+                    "company": {
+                        "name": "Acme",
+                        "website": "acme.example",
+                    },
+                },
+            }],
+        },
+    ]
+    requests = []
+
+    def handler(request):
+        requests.append(request)
+        return httpx.Response(200, json=responses.pop(0), request=request)
+
+    real_client = httpx.Client
+
+    def mock_client(*args, **kwargs):
+        kwargs["transport"] = httpx.MockTransport(handler)
+        return real_client(*args, **kwargs)
+
+    monkeypatch.setattr(getprospect.httpx, "Client", mock_client)
+
+    engine, session_factory = _getprospect_cache_session_factory()
+    first_candidate = {
+        "company_name": "Acme",
+        "website": "https://acme.example",
+        "decision_makers": [],
+    }
+    with session_factory() as db:
+        initial_report = getprospect.GetProspectProvider().enrich_candidates(
+            [first_candidate],
+            db=db,
+        )
+        db.commit()
+
+    assert initial_report["api_requests"] == 1
+    assert initial_report["people_found"] == 0
+
+    refreshed_candidate = {
+        "company_name": "Acme",
+        "website": "https://www.acme.example/about",
+        "decision_makers": [],
+    }
+    with session_factory() as db:
+        refreshed_report = getprospect.GetProspectProvider().enrich_candidates(
+            [refreshed_candidate],
+            db=db,
+            force_refresh=True,
+        )
+        db.commit()
+
+        cached = db.scalar(select(GetProspectSearchCache))
+        assert cached is not None
+        assert cached.people[0]["name"] == "Ava Chen"
+
+    assert len(requests) == 2
+    assert refreshed_report["force_refresh"] is True
+    assert refreshed_report["cache_hits"] == 0
+    assert refreshed_report["cache_misses"] == 1
+    assert refreshed_report["api_requests"] == 1
+    assert refreshed_report["api_people_returned"] == 1
+    assert refreshed_report["people_accepted_from_api"] == 1
+    assert refreshed_report["people_found"] == 1
+    assert refreshed_candidate["decision_makers"][0]["name"] == "Ava Chen"
 
     engine.dispose()
 

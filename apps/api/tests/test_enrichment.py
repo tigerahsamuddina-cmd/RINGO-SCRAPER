@@ -2,6 +2,7 @@ import httpx
 from urllib.parse import urlsplit
 
 import app.services.enrichment as enrichment
+from app.core.config import Settings
 from app.services.enrichment import _parse_page, _is_public_url
 
 from datetime import datetime, timedelta, timezone
@@ -11,6 +12,12 @@ from sqlalchemy.orm import sessionmaker
 
 from app.db.session import Base
 from app.models.entities import WebsiteEnrichmentCache
+
+
+
+def test_default_website_enrichment_limit_covers_standard_discovery_run():
+    settings = Settings(_env_file=None)
+    assert settings.website_enrichment_max_leads == 50
 
 
 
@@ -99,6 +106,25 @@ def test_html_leadership_extracts_unicode_person_names():
 
     assert "Jos\u00e9 O'Connor" in names
     assert "Jean-Luc Picard" in names
+
+
+def test_home_services_website_extracts_service_manager_as_decision_maker():
+    html = """
+    <html><body>
+      <h2>Maria Lopez</h2>
+      <p>Service Manager</p>
+      <h2>Daniel Reed</h2>
+      <p>Director of Operations</p>
+    </body></html>
+    """
+    result = _parse_page("https://local-hvac.example/our-team", html)
+
+    found = {
+        (person["name"], person["title"])
+        for person in result["decision_makers"]
+    }
+    assert ("Maria Lopez", "Service Manager") in found
+    assert ("Daniel Reed", "Director of Operations") in found
 
 
 def test_enrich_one_uses_common_leadership_paths(monkeypatch):
@@ -241,6 +267,10 @@ def test_website_cache_reuses_results_across_sessions(monkeypatch):
                 "confidence": 0.84,
             }],
             "description": "HVAC company services.",
+            "employee_count": 8,
+            "employee_range": "1–10",
+            "firmographic_source": "Company website · Schema.org",
+            "firmographic_confidence": 0.95,
         }
 
     monkeypatch.setattr(enrichment, "_enrich_one", fake_enrich)
@@ -277,6 +307,9 @@ def test_website_cache_reuses_results_across_sessions(monkeypatch):
     assert report2["network_attempted"] == 0
     assert second["emails"] == ["owner@acme-validation.com"]
     assert second["decision_makers"][0]["name"] == "Jane Smith"
+    assert second["employee_count"] == 8
+    assert second["employee_range"] == "1–10"
+    assert second["firmographic_source"] == "Company website · Schema.org"
 
     engine.dispose()
 
@@ -530,3 +563,428 @@ def test_sitemap_discovery_respects_document_limit(monkeypatch):
 
     assert len(xml_requests) == enrichment.MAX_SITEMAP_DOCUMENTS
     assert "/map3.xml" not in requests
+
+
+
+def test_schema_org_firmographics_extract_employee_count_and_company_details():
+    html = """
+    <script type="application/ld+json">
+    {
+      "@context": "https://schema.org",
+      "@type": "HVACBusiness",
+      "name": "Acme Heating",
+      "numberOfEmployees": 24,
+      "annualRevenue": {
+        "@type": "MonetaryAmount",
+        "currency": "USD",
+        "value": 2500000
+      },
+      "foundingDate": "2009-04-10",
+      "address": {
+        "@type": "PostalAddress",
+        "streetAddress": "123 Main St",
+        "addressLocality": "Houston",
+        "addressRegion": "TX",
+        "postalCode": "77002",
+        "addressCountry": "US"
+      }
+    }
+    </script>
+    """
+
+    result = _parse_page("https://acme.test", html)
+
+    assert result["employee_count"] == 24
+    assert result["employee_range"] == "11–50"
+    assert result["annual_revenue"] == "USD 2500000"
+    assert result["founded_year"] == 2009
+    assert result["company_type"] == "HVACBusiness"
+    assert result["headquarters"] == "123 Main St, Houston, TX, 77002, US"
+    assert result["firmographic_source"] == "Company website · Schema.org"
+    assert result["firmographic_confidence"] == 0.96
+
+
+def test_schema_org_employee_range_is_not_fabricated_as_exact_count():
+    html = """
+    <script type="application/ld+json">
+    {
+      "@type": "Organization",
+      "numberOfEmployees": {
+        "@type": "QuantitativeValue",
+        "minValue": 11,
+        "maxValue": 50
+      }
+    }
+    </script>
+    """
+
+    result = _parse_page("https://acme.test", html)
+
+    assert result["employee_count"] is None
+    assert result["employee_range"] == "11–50"
+
+
+def test_company_website_extracts_published_employee_counts_and_revenue_from_text():
+    html = """
+    <html><body>
+      <h1>At a Glance</h1>
+      <p>$9.7B Annual Revenue</p>
+      <p>15,000+ Employees</p>
+      <p>Founded in 1919</p>
+    </body></html>
+    """
+    result = _parse_page("https://company.test/about", html)
+
+    assert result["employee_count"] is None
+    assert result["employee_range"] == "15,000+"
+    assert result["annual_revenue"] == "$9.7B"
+    assert result["founded_year"] == 1919
+    assert result["firmographic_source"] == "Company website · Published text"
+    assert result["firmographic_confidence"] >= 0.8
+
+
+def test_company_website_extracts_more_than_employee_claim_without_faking_exact_count():
+    html = """
+    <html><body>
+      <h1>About Our Company</h1>
+      <p>With more than 2,500 employees coast to coast.</p>
+    </body></html>
+    """
+    result = _parse_page("https://company.test/about", html)
+
+    assert result["employee_count"] is None
+    assert result["employee_range"] == "2,500+"
+    assert result["firmographic_source"] == "Company website · Published text"
+
+
+def test_company_website_ignores_employee_size_ceiling_and_unrelated_numbers():
+    html = """
+    <html><body>
+      <p>We support up to 500 employees at customer organizations.</p>
+      <p>Our 10 offices serve 40 cities.</p>
+    </body></html>
+    """
+    result = _parse_page("https://company.test/about", html)
+
+    assert result["employee_count"] is None
+    assert result["employee_range"] is None
+    assert result["annual_revenue"] is None
+
+
+
+
+
+def test_unrelated_employee_count_without_company_context_is_ignored():
+    html = """
+    <html><body>
+      <h1>Industrial Construction Services</h1>
+      <p>Our clients range from family firms to enterprises with 17 employees.</p>
+      <p>Rosendin delivers complex construction projects nationwide.</p>
+    </body></html>
+    """
+    result = _parse_page(
+        "https://rosendin.example/",
+        html,
+        company_name="Rosendin",
+    )
+
+    assert result["employee_count"] is None
+    assert result["employee_range"] is None
+    assert result["firmographic_evidence"] == {}
+
+
+def test_schema_org_employee_count_requires_matching_company_entity():
+    html = """
+    <html><body>
+      <script type="application/ld+json">
+      {
+        "@context": "https://schema.org",
+        "@graph": [
+          {
+            "@type": "Organization",
+            "name": "Rosendin Careers Partner",
+            "numberOfEmployees": 17
+          },
+          {
+            "@type": "Organization",
+            "name": "Example Roofing",
+            "numberOfEmployees": 42
+          }
+        ]
+      }
+      </script>
+    </body></html>
+    """
+    result = _parse_page(
+        "https://rosendin.example/",
+        html,
+        company_name="Rosendin",
+    )
+
+    assert result["employee_count"] is None
+    assert result["employee_range"] is None
+
+
+def test_matching_schema_org_company_entity_keeps_employee_metric():
+    html = """
+    <script type="application/ld+json">
+    {
+      "@type": "Organization",
+      "name": "Acme Heating, Inc.",
+      "numberOfEmployees": 24
+    }
+    </script>
+    """
+    result = _parse_page(
+        "https://acme.example/",
+        html,
+        company_name="Acme Heating",
+    )
+
+    assert result["employee_count"] == 24
+    assert result["employee_range"] == "11–50"
+    assert result["firmographic_evidence"]["employee_count"]["entity_name"] == "Acme Heating, Inc."
+
+
+def test_website_fetch_retries_transient_server_errors(monkeypatch):
+    attempts = []
+
+    def handler(request):
+        attempts.append(request.url)
+        if len(attempts) == 1:
+            return httpx.Response(503, request=request)
+        return httpx.Response(
+            200,
+            headers={"content-type": "text/html; charset=utf-8"},
+            text="<html><body>Acme</body></html>",
+            request=request,
+        )
+
+    monkeypatch.setattr(enrichment, "_is_public_url", lambda url: True)
+    monkeypatch.setattr(enrichment.time, "sleep", lambda delay: None)
+
+    with httpx.Client(
+        transport=httpx.MockTransport(handler),
+        follow_redirects=False,
+    ) as client:
+        result = enrichment._fetch_html_with_final_url(
+            client,
+            "https://acme.test",
+        )
+
+    assert len(attempts) == 2
+    assert result is not None
+    assert "Acme" in result[0]
+
+
+def test_website_fetch_does_not_retry_permanent_http_errors(monkeypatch):
+    attempts = []
+
+    def handler(request):
+        attempts.append(request.url)
+        return httpx.Response(404, request=request)
+
+    monkeypatch.setattr(enrichment, "_is_public_url", lambda url: True)
+
+    with httpx.Client(
+        transport=httpx.MockTransport(handler),
+        follow_redirects=False,
+    ) as client:
+        result = enrichment._fetch_html_with_final_url(
+            client,
+            "https://acme.test",
+        )
+
+    assert result is None
+    assert len(attempts) == 1
+
+
+def test_website_fetch_reports_permanent_http_failure_details(monkeypatch):
+    monkeypatch.setattr(enrichment, "_is_public_url", lambda url: True)
+
+    def handler(request):
+        return httpx.Response(404, request=request)
+
+    diagnostics = {}
+    with httpx.Client(
+        transport=httpx.MockTransport(handler),
+        follow_redirects=False,
+    ) as client:
+        result = enrichment._fetch_html_with_final_url(
+            client,
+            "https://acme.test",
+            diagnostics=diagnostics,
+        )
+
+    assert result is None
+    assert diagnostics["category"] == "website_not_found"
+    assert diagnostics["http_status"] == 404
+    assert diagnostics["attempts"] == 1
+    assert diagnostics["retries_exhausted"] is False
+
+
+def test_website_fetch_reports_exhausted_server_retries(monkeypatch):
+    attempts = []
+    monkeypatch.setattr(enrichment, "_is_public_url", lambda url: True)
+    monkeypatch.setattr(enrichment.time, "sleep", lambda delay: None)
+
+    def handler(request):
+        attempts.append(request.url)
+        return httpx.Response(503, request=request)
+
+    diagnostics = {}
+    with httpx.Client(
+        transport=httpx.MockTransport(handler),
+        follow_redirects=False,
+    ) as client:
+        result = enrichment._fetch_html_with_final_url(
+            client,
+            "https://acme.test",
+            diagnostics=diagnostics,
+        )
+
+    assert result is None
+    assert len(attempts) == 3
+    assert diagnostics["category"] == "http_server_error"
+    assert diagnostics["http_status"] == 503
+    assert diagnostics["attempts"] == 3
+    assert diagnostics["retries_exhausted"] is True
+
+
+def test_enrichment_report_includes_company_website_failure_details(monkeypatch):
+    monkeypatch.setattr(enrichment.settings, "website_enrichment_enabled", True)
+    monkeypatch.setattr(enrichment.settings, "website_enrichment_max_leads", 50)
+
+    def failed_homepage(candidate):
+        return {
+            "_website_failure": {
+                "category": "timeout",
+                "message": "Website request timed out after retries.",
+                "attempts": 3,
+                "http_status": None,
+                "content_type": None,
+                "retries_exhausted": True,
+            }
+        }
+
+    monkeypatch.setattr(enrichment, "_enrich_one", failed_homepage)
+    report = enrichment.enrich_candidates([{
+        "company_name": "Acme Roofing",
+        "website": "https://acme.test",
+    }])
+
+    assert report["errors"] == 1
+    assert report["failures"] == [{
+        "company_name": "Acme Roofing",
+        "website": "https://acme.test/",
+        "category": "timeout",
+        "message": "Website request timed out after retries.",
+        "attempts": 3,
+        "http_status": None,
+        "content_type": None,
+        "retries_exhausted": True,
+    }]
+
+
+def test_enrichment_report_lists_successful_sites_without_firmographics(monkeypatch):
+    monkeypatch.setattr(enrichment.settings, "website_enrichment_enabled", True)
+    monkeypatch.setattr(enrichment.settings, "website_enrichment_max_leads", 50)
+
+    def successful_but_no_firmographics(candidate):
+        return {
+            "emails": [],
+            "phones": [],
+            "decision_makers": [],
+            "description": "Local contractor serving the area.",
+            "employee_count": None,
+            "employee_range": None,
+            "annual_revenue": None,
+        }
+
+    monkeypatch.setattr(enrichment, "_enrich_one", successful_but_no_firmographics)
+    report = enrichment.enrich_candidates([{
+        "company_name": "Acme Roofing",
+        "website": "https://acme.test",
+    }])
+
+    assert report["errors"] == 0
+    assert report["failures"] == []
+    assert report["website_checks"] == [{
+        "company_name": "Acme Roofing",
+        "website": "https://acme.test/",
+        "employee_data_found": False,
+        "revenue_data_found": False,
+        "firmographic_data_detected": False,
+    }]
+
+
+def test_website_fetch_classifies_forbidden_without_retry_or_bypass(monkeypatch):
+    attempts = []
+    monkeypatch.setattr(enrichment, "_is_public_url", lambda url: True)
+
+    def handler(request):
+        attempts.append(request.url)
+        return httpx.Response(403, request=request)
+
+    diagnostics = {}
+    with httpx.Client(
+        transport=httpx.MockTransport(handler),
+        follow_redirects=False,
+    ) as client:
+        result = enrichment._fetch_html_with_final_url(
+            client, "https://blocked.test", diagnostics=diagnostics
+        )
+
+    assert result is None
+    assert len(attempts) == 1
+    assert diagnostics["category"] == "access_denied"
+    assert diagnostics["http_status"] == 403
+    assert "will not retry or attempt to bypass" in diagnostics["message"]
+
+
+def test_website_fetch_classifies_not_found_without_retry(monkeypatch):
+    attempts = []
+    monkeypatch.setattr(enrichment, "_is_public_url", lambda url: True)
+
+    def handler(request):
+        attempts.append(request.url)
+        return httpx.Response(404, request=request)
+
+    diagnostics = {}
+    with httpx.Client(
+        transport=httpx.MockTransport(handler),
+        follow_redirects=False,
+    ) as client:
+        result = enrichment._fetch_html_with_final_url(
+            client, "https://missing.test", diagnostics=diagnostics
+        )
+
+    assert result is None
+    assert len(attempts) == 1
+    assert diagnostics["category"] == "website_not_found"
+    assert diagnostics["http_status"] == 404
+    assert "outdated" in diagnostics["message"]
+
+
+def test_website_fetch_accepts_html_up_to_two_megabytes(monkeypatch):
+    monkeypatch.setattr(enrichment, "_is_public_url", lambda url: True)
+    html = "<html><body>" + ("A" * 1_100_000) + "</body></html>"
+
+    def handler(request):
+        return httpx.Response(
+            200,
+            headers={"content-type": "text/html; charset=utf-8"},
+            text=html,
+            request=request,
+        )
+
+    with httpx.Client(
+        transport=httpx.MockTransport(handler),
+        follow_redirects=False,
+    ) as client:
+        result = enrichment._fetch_html_with_final_url(
+            client, "https://large.test"
+        )
+
+    assert result is not None
+    assert len(result[0]) > 1_000_000

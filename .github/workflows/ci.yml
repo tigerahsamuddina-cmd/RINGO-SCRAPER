@@ -1,0 +1,63 @@
+name: RINGO quality checks
+
+on:
+  pull_request:
+    branches:
+      - feat/discovery-engine-v2
+  push:
+    branches:
+      - feat/ringo-intelligence-platform
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ringo-ci-${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  backend:
+    name: Backend tests
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: apps/api
+    env:
+      DATABASE_URL: sqlite:///./ci_test_ringo_scraper.db
+      ENVIRONMENT: test
+      AUTH_COOKIE_SECURE: "false"
+    steps:
+      - name: Check out repository
+        uses: actions/checkout@v4
+      - name: Set up Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+          cache: pip
+          cache-dependency-path: apps/api/requirements.txt
+      - name: Install backend dependencies
+        run: python -m pip install --upgrade pip && pip install -r requirements.txt
+      - name: Run backend tests
+        run: pytest -q
+
+  frontend:
+    name: Frontend lint and production build
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: apps/web
+    steps:
+      - name: Check out repository
+        uses: actions/checkout@v4
+      - name: Set up Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+          cache: npm
+          cache-dependency-path: apps/web/package-lock.json
+      - name: Install frontend dependencies
+        run: npm ci
+      - name: Run ESLint
+        run: npm run lint
+      - name: Build production frontend
+        run: npm run build

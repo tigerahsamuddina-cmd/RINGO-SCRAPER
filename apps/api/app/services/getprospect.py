@@ -26,8 +26,15 @@ TARGET_JOB_TITLES = [
     "Founder",
     "Co-Founder",
     "President",
+    "Owner",
+    "Business Owner",
+    "Managing Owner",
+    "General Manager",
     "Managing Director",
     "COO",
+    "Director of Operations",
+    "Operations Manager",
+    "Service Manager",
     "Chief Operating Officer",
     "VP Sales",
     "Vice President Sales",
@@ -55,8 +62,8 @@ MAX_PEOPLE_PER_COMPANY = 3
 
 DEPARTMENT_JOB_TITLES = {
     "executive": [
-        "CEO", "Founder", "Co-Founder", "President",
-        "Managing Director", "COO",
+        "CEO", "Founder", "Co-Founder", "Owner", "Business Owner",
+        "President", "General Manager", "Managing Director", "COO",
     ],
     "sales": [
         "VP Sales", "Vice President Sales", "Sales Director",
@@ -84,6 +91,9 @@ DEPARTMENT_JOB_TITLES = {
     "operations": [
         "COO", "Chief Operating Officer",
         "VP Operations", "Operations Director",
+        "Director of Operations", "General Manager",
+        "Operations Manager", "Service Manager",
+        "Field Operations Manager",
     ],
     "finance": [
         "CFO", "Chief Financial Officer",
@@ -256,9 +266,11 @@ class GetProspectProvider:
         departments: list[str] | None = None,
         max_people_per_company: int = MAX_PEOPLE_PER_COMPANY,
         db: Session | None = None,
+        force_refresh: bool = False,
     ) -> dict:
 
         report = {
+            "force_refresh": bool(force_refresh),
             "attempted": 0,
             "companies_matched": 0,
             "people_found": 0,
@@ -270,6 +282,10 @@ class GetProspectProvider:
             "api_people_returned": 0,
             "people_accepted_from_api": 0,
             "people_rejected_company_mismatch": 0,
+            "people_rejected_company_domain_missing": 0,
+            "people_rejected_company_domain_mismatch": 0,
+            "people_rejected_company_name_mismatch": 0,
+            "people_rejected_ambiguous_company_match": 0,
             "people_rejected_missing_name": 0,
             "people_rejected_missing_title": 0,
             "people_rejected_invalid_record": 0,
@@ -302,7 +318,7 @@ class GetProspectProvider:
                 "job_titles": sorted(
                     title.casefold() for title in effective_titles
                 ),
-                "search_version": "organization-domain-v5-smart-titles-similar",
+                "search_version": "organization-domain-v6-home-services-titles",
             },
             sort_keys=True,
             separators=(",", ":"),
@@ -370,7 +386,7 @@ class GetProspectProvider:
                     )
                 )
 
-            if cached_record is not None:
+            if cached_record is not None and not force_refresh:
                 expires_at = cached_record.expires_at
 
                 # SQLite may return timezone-naive datetimes.
@@ -477,18 +493,40 @@ class GetProspectProvider:
                     )
                     person_company_key = _company_key(company.get("name"))
 
+                    # Classify company-identity failures separately. This keeps
+                    # the strict domain + employer-name guard while showing
+                    # exactly which part of the returned company did not match.
+                    if not person_domain:
+                        report["people_rejected_company_mismatch"] += 1
+                        report["people_rejected_company_domain_missing"] += 1
+                        continue
+
+                    domain_accounts = [
+                        key for key in batch_keys if key[0] == person_domain
+                    ]
+
+                    if not domain_accounts:
+                        report["people_rejected_company_mismatch"] += 1
+                        report["people_rejected_company_domain_mismatch"] += 1
+                        continue
+
                     matching_accounts = [
                         key
-                        for key in batch_keys
-                        if key[0] == person_domain
-                        and _company_keys_match(
+                        for key in domain_accounts
+                        if _company_keys_match(
                             key[1],
                             person_company_key,
                         )
                     ]
 
-                    if len(matching_accounts) != 1:
+                    if not matching_accounts:
                         report["people_rejected_company_mismatch"] += 1
+                        report["people_rejected_company_name_mismatch"] += 1
+                        continue
+
+                    if len(matching_accounts) > 1:
+                        report["people_rejected_company_mismatch"] += 1
+                        report["people_rejected_ambiguous_company_match"] += 1
                         continue
 
                     account_key = matching_accounts[0]

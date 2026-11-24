@@ -1,4 +1,7 @@
 from app.services.enrichment import filter_business_emails
+from types import SimpleNamespace
+
+from app.services.lead_quality import review_lead_quality
 from app.services.scoring import assess_industry_match, score_lead
 
 
@@ -179,6 +182,28 @@ def test_roofing_contractors_are_recognized():
     assert assess_industry_match(lead, "Roofing")
 
 
+def test_roofing_material_manufacturers_are_not_contractors():
+    lead = {
+        "company_name": "Owens Corning",
+        "industry": "Building Materials",
+        "description": "A manufacturer of roofing products and insulation.",
+        "industry_match": True,
+    }
+
+    assert not assess_industry_match(lead, "Roofing")
+
+
+def test_roofing_repair_description_is_positive_service_evidence():
+    lead = {
+        "company_name": "Local Roof Pros",
+        "industry": "Local Services",
+        "description": "Residential roof repair, replacement and inspections.",
+        "industry_match": False,
+    }
+
+    assert assess_industry_match(lead, "Roofing")
+
+
 def test_electrical_contractors_are_recognized():
     lead = {
         "company_name": "Houston Electrical Services",
@@ -187,3 +212,147 @@ def test_electrical_contractors_are_recognized():
     }
 
     assert assess_industry_match(lead, "Electrical")
+
+
+
+def test_campaign_target_industries_override_generic_other_primary_label():
+    contractor = {
+        "company_name": "Houston Residential Roofing",
+        "industry": "Roofing",
+        "industry_match": True,
+    }
+    supplier = {
+        "company_name": "Houston Roofing Supply",
+        "industry": "Roofing",
+        "industry_match": True,
+    }
+
+    assert assess_industry_match(
+        contractor,
+        "Other",
+        ["Roofing", "HVAC", "Plumbing", "Home Services"],
+    )
+    assert not assess_industry_match(
+        supplier,
+        "Other",
+        ["Roofing", "HVAC", "Plumbing"],
+    )
+
+
+def test_campaign_target_industries_do_not_fall_back_to_other_provider_match():
+    unrelated = {
+        "company_name": "Texas Furniture Warehouse",
+        "industry": "Furniture Store",
+        "description": "Retail furniture and home decor.",
+        "industry_match": True,
+    }
+
+    score, status, notes = score_lead(
+        unrelated,
+        "Other",
+        "Texas",
+        target_industries=["Roofing", "HVAC", "Plumbing"],
+    )
+
+    assert score <= 44
+    assert status == "company_only"
+    assert "Industry relevance not sufficiently verified" in notes
+
+
+
+def _company_size_test_lead():
+    return {
+        "company_name": "Houston HVAC Services",
+        "website": "https://houston-hvac.test",
+        "industry": "HVAC",
+        "description": "Residential HVAC installation, AC repair and heating maintenance.",
+        "phones": ["+17135550100"],
+        "emails": ["owner@houstonhvac.com"],
+        "decision_makers": [{"name": "Jane Smith", "title": "Owner"}],
+        "industry_match": True,
+        "location_match": True,
+    }
+
+
+def test_selected_company_size_range_accepts_matching_employee_count():
+    lead = _company_size_test_lead()
+    lead.update({"employee_count": 24, "employee_range": "11–50"})
+
+    score, status, notes = score_lead(
+        lead,
+        "Other",
+        "Houston",
+        target_industries=["HVAC", "Home Services"],
+        company_sizes=["11–50"],
+    )
+
+    assert score >= 75
+    assert status == "qualified"
+    assert "Company employee count not publicly available" not in notes
+
+
+def test_selected_company_size_range_excludes_known_out_of_range_company():
+    lead = _company_size_test_lead()
+    lead.update({"employee_count": 120, "employee_range": "101–200"})
+
+    score, status, notes = score_lead(
+        lead,
+        "Other",
+        "Houston",
+        target_industries=["HVAC"],
+        company_sizes=["1–10"],
+    )
+
+    assert score <= 44
+    assert status == "company_only"
+    assert "Company size does not match selected employee ranges" in notes
+
+
+def test_missing_employee_count_keeps_company_for_manual_review():
+    lead = _company_size_test_lead()
+
+    score, status, notes = score_lead(
+        lead,
+        "Other",
+        "Houston",
+        target_industries=["HVAC"],
+        company_sizes=["1–10"],
+    )
+
+    assert score >= 75
+    assert status == "needs_review"
+    assert "Company employee count not publicly available" in notes
+
+
+
+def test_lead_quality_review_applies_known_employee_size():
+    lead = SimpleNamespace(
+        company_name="Houston HVAC Services",
+        website="https://houston-hvac.test",
+        industry="HVAC",
+        description="Residential HVAC installation and AC repair.",
+        country="US",
+        phones=["+17135550100"],
+        emails=["owner@houstonhvac.com"],
+        decision_makers=[{"name": "Jane Smith", "title": "Owner"}],
+        location_match=True,
+        industry_match=True,
+        source_names=[],
+        employee_count=120,
+        employee_range="101–200",
+        validation_notes=[],
+    )
+    campaign = SimpleNamespace(
+        industry="Other",
+        location="Houston",
+        targeting={
+            "industries": ["HVAC"],
+            "company_sizes": ["1–10"],
+        },
+    )
+
+    result = review_lead_quality(lead, campaign)
+
+    assert result["status"] == "company_only"
+    assert result["score"] <= 44
+    assert "Company size does not match selected employee ranges" in result["validation_notes"]

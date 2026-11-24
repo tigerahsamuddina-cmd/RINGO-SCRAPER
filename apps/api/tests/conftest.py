@@ -63,3 +63,22 @@ def authenticate_legacy_api_tests(request):
             app.dependency_overrides.pop(get_current_user, None)
         else:
             app.dependency_overrides[get_current_user] = previous
+
+
+@pytest.fixture(autouse=True)
+def disable_live_ai_during_tests(monkeypatch):
+    """Never call real AI providers from tests; AI tests opt in explicitly."""
+
+    from app.core.config import settings
+    from app.services import ai
+
+    monkeypatch.setattr(settings, "groq_api_key", "")
+    monkeypatch.setattr(settings, "gemini_api_key", "")
+    monkeypatch.setattr(settings, "openrouter_api_key", "")
+    monkeypatch.setattr(settings, "ollama_base_url", "")
+    monkeypatch.setattr(settings, "ai_min_interval_seconds", 0.0)
+    ai.reset_ai_state()
+    ai.set_transport(None)
+    yield
+    ai.reset_ai_state()
+    ai.set_transport(None)

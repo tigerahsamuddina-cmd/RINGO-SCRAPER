@@ -1,38 +1,32 @@
 from __future__ import annotations
 
 from math import ceil
+import time
 import httpx
 
 from app.core.config import settings
 from app.services.providers.base import DiscoveryResult
 
 
+# Only map labels to categories that Geoapify actually exposes. Its generic
+# "service" category is far too broad for trade discovery and caused long,
+# low-quality scans when we filtered unrelated services after retrieval.
 GEOAPIFY_CATEGORIES = {
-    "hvac": "service",
-    "heating and air conditioning": "service",
-    "plumbing": "service",
-    "plumber": "service",
-    "roofing": "service",
-    "roofer": "service",
     "electrician": "service.electrician",
     "electrical": "service.electrician",
-    "landscaping": "service",
-    "landscaper": "service",
+    "electrical contractor": "service.electrician",
+    "electrical contractors": "service.electrician",
+    "service.electrician": "service.electrician",
     "it services": "office.it",
     "information technology": "office.it",
 }
 
 INDUSTRY_TERMS = {
-    "hvac": ("hvac", "heating", "air conditioning", "cooling", "ventilation"),
-    "heating and air conditioning": ("hvac", "heating", "air conditioning", "cooling", "ventilation"),
-    "plumbing": ("plumb", "plumber"),
-    "plumber": ("plumb", "plumber"),
-    "roofing": ("roof", "roofer"),
-    "roofer": ("roof", "roofer"),
     "electrician": ("electric", "electrician"),
     "electrical": ("electric", "electrician"),
-    "landscaping": ("landscape", "landscap", "lawn"),
-    "landscaper": ("landscape", "landscap", "lawn"),
+    "electrical contractor": ("electric", "electrician", "electrical contractor", "electrical contractors"),
+    "electrical contractors": ("electric", "electrician", "electrical contractor", "electrical contractors"),
+    "service.electrician": ("electric", "electrician", "electrical contractor", "electrical contractors"),
     "it services": ("office.it", "information technology", "computer", "software", "it services", "it support"),
     "information technology": ("office.it", "information technology", "computer", "software", "it services", "it support"),
 }
@@ -44,48 +38,59 @@ BOUNDARIES_ENDPOINT = "https://api.geoapify.com/v1/boundaries/consists-of"
 PLACES_ENDPOINT = "https://api.geoapify.com/v2/places"
 
 PAGE_SIZE = 100
+MIN_PAGE_SIZE = 20
+MAX_PAGES_PER_AREA = 4
 MAX_ADMIN_SUBDIVISIONS = 100
 
 
 class GeoapifyProvider:
-    """Geoapify discovery using administrative boundaries and bounded pagination."""
+    """Geoapify discovery using supported categories and bounded pagination."""
 
     name = "Geoapify"
     geocode_endpoint = GEOCODE_ENDPOINT
     boundaries_endpoint = BOUNDARIES_ENDPOINT
     places_endpoint = PLACES_ENDPOINT
 
+    @classmethod
+    def supports_industry(cls, industry: str) -> bool:
+        return industry.casefold().strip() in GEOAPIFY_CATEGORIES
+
+    @classmethod
+    def industry_search_key(cls, industry: str) -> str:
+        return GEOAPIFY_CATEGORIES.get(industry.casefold().strip(), "")
+
     def _get_json(self, client, endpoint, params):
         endpoint_path = httpx.URL(endpoint).path
-
-        try:
-            response = client.get(endpoint, params=params)
-            response.raise_for_status()
-            return response.json()
-
-        except httpx.HTTPStatusError as exc:
-            raise RuntimeError(
-                f"Geoapify returned HTTP {exc.response.status_code} "
-                f"from {endpoint_path}"
-            ) from None
-
-        except httpx.TimeoutException as exc:
-            raise RuntimeError(
-                f"Geoapify request timed out ({type(exc).__name__}) "
-                f"at {endpoint_path}"
-            ) from None
-
-        except httpx.NetworkError as exc:
-            raise RuntimeError(
-                f"Geoapify connection failed ({type(exc).__name__}) "
-                f"at {endpoint_path}"
-            ) from None
-
-        except httpx.RequestError as exc:
-            raise RuntimeError(
-                f"Geoapify request failed ({type(exc).__name__}) "
-                f"at {endpoint_path}"
-            ) from None
+        last_error = None
+        for attempt in range(3):
+            try:
+                response = client.get(endpoint, params=params)
+                if response.status_code in {500, 502, 503, 504} and attempt < 2:
+                    time.sleep(min(2 ** attempt, 4))
+                    continue
+                response.raise_for_status()
+                return response.json()
+            except httpx.HTTPStatusError as exc:
+                raise RuntimeError(
+                    f"Geoapify returned HTTP {exc.response.status_code} from {endpoint_path}"
+                ) from None
+            except (httpx.TimeoutException, httpx.NetworkError, httpx.RequestError) as exc:
+                last_error = exc
+                if attempt < 2:
+                    time.sleep(min(2 ** attempt, 4))
+                    continue
+                if isinstance(exc, httpx.TimeoutException):
+                    reason = "timed out"
+                elif isinstance(exc, httpx.NetworkError):
+                    reason = "connection failed"
+                else:
+                    reason = "request failed"
+                raise RuntimeError(
+                    f"Geoapify request {reason} at {endpoint_path} after retries ({type(exc).__name__})."
+                ) from None
+        raise RuntimeError(
+            f"Geoapify request failed at {endpoint_path}: {type(last_error).__name__ if last_error else 'unknown error'}"
+        )
 
     def _resolve_areas(self, client, location):
         payload = self._get_json(
@@ -229,15 +234,15 @@ class GeoapifyProvider:
         if not settings.geoapify_api_key:
             return []
 
-        category = GEOAPIFY_CATEGORIES.get(
-            industry.lower().strip(),
-            "service",
-        )
+        normalized_industry = industry.casefold().strip()
+        category = GEOAPIFY_CATEGORIES.get(normalized_industry)
+        if not category:
+            raise ValueError(
+                f"Geoapify has no dedicated Places category for '{industry}'. "
+                "Select Foursquare Places or Overture Maps for this trade."
+            )
 
-        keywords = INDUSTRY_TERMS.get(
-            industry.lower().strip(),
-            (industry.lower().strip(),),
-        )
+        keywords = INDUSTRY_TERMS[normalized_industry]
 
         headers = {
             "User-Agent": settings.osm_user_agent,
@@ -248,7 +253,7 @@ class GeoapifyProvider:
         seen_place_ids = set()
 
         with httpx.Client(
-            timeout=httpx.Timeout(settings.provider_timeout_seconds),
+            timeout=httpx.Timeout(min(settings.provider_timeout_seconds, 12.0)),
             headers=headers,
         ) as client:
 
@@ -266,10 +271,19 @@ class GeoapifyProvider:
 
                 offset = 0
                 accepted = 0
+                pages_requested = 0
+                # Fetch a useful page even when the total run limit is tiny.
+                # Filtering one result at a time made broad service categories
+                # generate hundreds of sequential requests.
+                page_limit = min(
+                    PAGE_SIZE,
+                    max(MIN_PAGE_SIZE, area_budget * 5),
+                )
 
-                while accepted < area_budget:
-                    page_limit = min(PAGE_SIZE, area_budget - accepted)
-
+                while (
+                    accepted < area_budget
+                    and pages_requested < MAX_PAGES_PER_AREA
+                ):
                     if place_id:
                         spatial_filter = f"place:{place_id}"
                     else:
@@ -290,6 +304,7 @@ class GeoapifyProvider:
                     )
 
                     features = page.get("features", [])
+                    pages_requested += 1
 
                     for feature in features:
                         props = feature.get("properties") or {}

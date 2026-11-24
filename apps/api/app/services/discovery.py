@@ -20,13 +20,20 @@ from app.services.scoring import (
     select_top_candidates,
 )
 from app.services.enrichment import enrich_candidates, filter_business_emails
+from app.services.open_data_enrichment import enrich_public_company_data
 from app.services.decision_makers import merge_decision_makers
 from app.services.getprospect import GetProspectProvider
+from app.services.ai import ai_available, ai_fields, analyze_campaign_leads
 from app.services.providers import (
     GeoapifyProvider,
     FoursquareProvider,
     OpenStreetMapProvider,
     OvertureProvider,
+)
+from app.services.providers.osm import OpenStreetMapTransientError
+from app.services.providers.foursquare import (
+    FoursquareAuthenticationError,
+    FoursquareTransientError,
 )
 
 
@@ -59,6 +66,7 @@ def _candidate_dict(item, default_region=None) -> dict:
         ),
         "emails": filter_business_emails(item.emails),
         "decision_makers": [],
+        "public_data": {},
         "description": item.description,
         "source_names": [item.source_name],
         "source_urls": [item.source_url] if item.source_url else [],
@@ -163,6 +171,28 @@ def _build_campaign_search_locations(campaign) -> list[str]:
     return locations
 
 
+def _provider_industry_search_keys(provider, industries) -> set:
+    supports = getattr(provider, "supports_industry", None)
+    search_key = getattr(provider, "industry_search_key", None)
+    return {
+        search_key(industry) if callable(search_key)
+        else industry.casefold().strip()
+        for industry in industries
+        if not callable(supports) or supports(industry)
+    }
+
+
+def _provider_search_identity(provider, industry: str, location: str) -> tuple:
+    """Deduplicate category aliases per location, never across distinct locations."""
+    search_key = getattr(provider, "industry_search_key", None)
+    industry_key = (
+        search_key(industry)
+        if callable(search_key)
+        else industry.casefold().strip()
+    )
+    return industry_key, location.casefold().strip()
+
+
 def _campaign_search_industries(campaign) -> list[str]:
     targeting = campaign.targeting or {}
 
@@ -171,9 +201,12 @@ def _campaign_search_industries(campaign) -> list[str]:
     )
     selected = _unique_target_values(targeting.get("industries"))
 
-    # Preserve a specific campaign industry as the primary search category.
-    # "General" remains a fallback label, not an additional search category.
-    if primary_industry and primary_industry[0].casefold() != "general":
+    # "General" and "Other" are UI fallback labels, not searchable
+    # business categories. Specific target industries define the actual search.
+    if (
+        primary_industry
+        and primary_industry[0].casefold() not in {"general", "other"}
+    ):
         selected = _unique_target_values(primary_industry + selected)
 
     selected.extend(
@@ -193,26 +226,13 @@ def _campaign_search_industries(campaign) -> list[str]:
 
 
 def _matches_campaign_keywords(candidate: dict, targeting: dict) -> bool:
+    """Included phrases are search hints; explicit exclusions remain strict."""
     evidence = " ".join(
         str(candidate.get(field) or "")
-        for field in (
-            "company_name",
-            "website",
-            "industry",
-            "description",
-        )
+        for field in ("company_name", "website", "industry", "description")
     ).casefold()
-
-    included = _keyword_target_values(targeting.get("keywords"))
     excluded = _keyword_target_values(targeting.get("excluded_keywords"))
-
-    if included and not any(word.casefold() in evidence for word in included):
-        return False
-
-    if any(word.casefold() in evidence for word in excluded):
-        return False
-
-    return True
+    return not any(word.casefold() in evidence for word in excluded)
 
 
 
@@ -358,6 +378,16 @@ def _merge_candidate_records(current, candidate):
         candidate.get("source_urls"),
     )
 
+    current_public_data = dict(current.get("public_data") or {})
+    for provider, details in (candidate.get("public_data") or {}).items():
+        merged_details = dict(current_public_data.get(provider) or {})
+        merged_details.update({
+            key: value for key, value in (details or {}).items()
+            if value is not None and value != ""
+        })
+        current_public_data[provider] = merged_details
+    current["public_data"] = current_public_data
+
     current["decision_makers"] = merge_decision_makers(
         current.get("decision_makers", []),
         candidate.get("decision_makers", []),
@@ -438,6 +468,7 @@ def _persist_new_discovery_leads(
         candidate["industry_match"] = assess_industry_match(
             candidate,
             campaign.industry,
+            (campaign.targeting or {}).get("industries") or None,
         )
 
         if key in saved_keys:
@@ -457,6 +488,8 @@ def _persist_new_discovery_leads(
             candidate,
             campaign.industry,
             campaign.location,
+            target_industries=(campaign.targeting or {}).get("industries") or None,
+            company_sizes=(campaign.targeting or {}).get("company_sizes") or None,
         )
 
         db.add(
@@ -475,6 +508,15 @@ def _persist_new_discovery_leads(
                 emails=candidate["emails"],
                 linkedin_url=None,
                 decision_makers=candidate["decision_makers"],
+                employee_count=candidate.get("employee_count"),
+                employee_range=candidate.get("employee_range"),
+                annual_revenue=candidate.get("annual_revenue"),
+                founded_year=candidate.get("founded_year"),
+                company_type=candidate.get("company_type"),
+                headquarters=candidate.get("headquarters"),
+                firmographic_source=candidate.get("firmographic_source"),
+                firmographic_confidence=candidate.get("firmographic_confidence"),
+                public_data=candidate.get("public_data") or {},
                 industry_match=candidate["industry_match"],
                 location_match=candidate["location_match"],
                 description=candidate["description"],
@@ -495,17 +537,45 @@ def _persist_new_discovery_leads(
     return saved_keys
 
 
+def _finalize_discovery_cancellation(db: Session, job_id: int) -> bool:
+    """Refresh cancellation state and finalize without discarding saved leads."""
+    job = db.scalar(
+        select(DiscoveryJob)
+        .where(DiscoveryJob.id == job_id)
+        .execution_options(populate_existing=True)
+    )
+    if job is None:
+        return True
+    if job.status not in {"cancelling", "cancelled"}:
+        return False
+    job.status = "cancelled"
+    job.finished_at = datetime.now(timezone.utc)
+    db.commit()
+    return True
+
+
 def run_discovery_job(
     job_id: int,
     session_factory,
     search_locations: list[str] | None = None,
+    selected_providers: list[str] | None = None,
 ) -> None:
     db: Session = session_factory()
 
     try:
-        job = db.get(DiscoveryJob, job_id)
+        job = db.scalar(
+            select(DiscoveryJob)
+            .where(DiscoveryJob.id == job_id)
+            .with_for_update()
+        )
 
         if not job:
+            return
+
+        if job.status in {"cancelling", "cancelled"}:
+            job.status = "cancelled"
+            job.finished_at = datetime.now(timezone.utc)
+            db.commit()
             return
 
         campaign = db.get(Campaign, job.campaign_id)
@@ -546,26 +616,54 @@ def run_discovery_job(
                 "combinations. Reduce the number of locations or industries."
             )
 
-        providers = []
-
-        if settings.geoapify_api_key:
-            providers.append(GeoapifyProvider())
-
-        if settings.foursquare_api_key:
-            providers.append(FoursquareProvider())
-
-        providers.append(OpenStreetMapProvider())
-        providers.append(OvertureProvider())
+        provider_catalog = {
+            "Geoapify": (GeoapifyProvider, bool(settings.geoapify_api_key)),
+            "Foursquare Places": (FoursquareProvider, bool(settings.foursquare_api_key)),
+            "OpenStreetMap / Overpass": (OpenStreetMapProvider, True),
+            "Overture Maps": (OvertureProvider, True),
+        }
+        requested_providers = _unique_target_values(selected_providers or [])
+        if not requested_providers:
+            raise ValueError("Select at least one discovery provider before running.")
+        unavailable = [
+            name for name in requested_providers
+            if name not in provider_catalog or not provider_catalog[name][1]
+        ]
+        if unavailable:
+            raise ValueError(
+                "These selected providers are unavailable or not configured: "
+                + ", ".join(unavailable)
+            )
+        providers = [provider_catalog[name][0]() for name in requested_providers]
 
         collected: dict[str, dict] = {}
         logs: list[dict] = []
         providers_used: list[str] = []
 
-        per_search_limit = max(
-            1,
-            (job.requested_limit + search_combinations - 1)
-            // search_combinations,
-        )
+        # Give each category/location search a useful minimum allocation.
+        # Public Overpass remains capped because it is shared infrastructure.
+        osm_search_budget = 6
+        provider_limits = {}
+        for provider_instance in providers:
+            supported_keys = _provider_industry_search_keys(
+                provider_instance,
+                industries,
+            )
+            eligible_combinations = len(supported_keys) * len(locations)
+            if provider_instance.name.casefold().startswith("openstreetmap"):
+                eligible_combinations = min(
+                    eligible_combinations,
+                    osm_search_budget,
+                )
+            provider_limits[provider_instance.name] = (
+                max(
+                    min(10, job.requested_limit),
+                    (job.requested_limit + eligible_combinations - 1)
+                    // eligible_combinations,
+                )
+                if eligible_combinations
+                else 1
+            )
 
         filter_counts = {
             "missing_website": 0,
@@ -583,31 +681,51 @@ def run_discovery_job(
         )
 
         saved_during_discovery: set[str] = set()
-        osm_is_focused_enough = search_combinations <= 4
-
-        # Avoid slow public Overpass searches on broad campaigns when
-        # Geoapify or Foursquare can cover the full targeting matrix.
+        # Public Overpass is shared community infrastructure. A broad campaign
+        # can expand into many combinations, so cap each run at six paced
+        # requests even when the provider is selected alone.
         for provider in providers:
-            if (
-                provider.name.casefold().startswith("openstreetmap")
-                and not osm_is_focused_enough
-                and len(providers) > 1
-            ):
-                logs.append({
-                    "provider": provider.name,
-                    "status": "skipped",
-                    "message": (
-                        "Skipped for a broad campaign. OpenStreetMap "
-                        "remains enabled for focused searches and fallback use."
-                    ),
-                })
-                _persist_job_progress(
-                    db, job, logs, collected, providers_used
-                )
-                continue
+            is_osm_provider = provider.name.casefold().startswith("openstreetmap")
+            industry_search_key = getattr(
+                provider, "industry_search_key", None
+            )
+            searched_industry_keys = set()
+            provider_search_count = 0
+            stop_provider = False
 
             for industry in industries:
+                if stop_provider:
+                    break
+
                 for location in locations:
+                    if _finalize_discovery_cancellation(db, job_id):
+                        return
+                    if (
+                        is_osm_provider
+                        and provider_search_count >= osm_search_budget
+                    ):
+                        skipped_combinations = max(
+                            0,
+                            search_combinations - provider_search_count,
+                        )
+                        logs.append({
+                            "provider": provider.name,
+                            "status": "skipped",
+                            "found": 0,
+                            "message": (
+                                f"Stopped after {osm_search_budget} searches against "
+                                "the shared public Overpass service. "
+                                f"{skipped_combinations} additional campaign search "
+                                "combinations were not sent. Narrow this campaign to "
+                                "a few cities/industries or select another configured "
+                                "discovery provider for broader coverage."
+                            ),
+                        })
+                        _persist_job_progress(
+                            db, job, logs, collected, providers_used
+                        )
+                        stop_provider = True
+                        break
                     supports_industry = getattr(
                         provider, "supports_industry", None
                     )
@@ -632,6 +750,31 @@ def run_discovery_job(
                         )
                         continue
 
+                    if callable(industry_search_key):
+                        search_identity = _provider_search_identity(
+                            provider,
+                            industry,
+                            location,
+                        )
+                        if search_identity in searched_industry_keys:
+                            logs.append({
+                                "provider": provider.name,
+                                "industry": industry,
+                                "location": location,
+                                "status": "skipped",
+                                "found": 0,
+                                "message": (
+                                    "Skipped duplicate provider category mapping "
+                                    "for this location; an equivalent industry "
+                                    "was already searched."
+                                ),
+                            })
+                            _persist_job_progress(
+                                db, job, logs, collected, providers_used
+                            )
+                            continue
+                        searched_industry_keys.add(search_identity)
+
                     progress_entry = {
                         "provider": provider.name,
                         "industry": industry,
@@ -644,20 +787,20 @@ def run_discovery_job(
                         db, job, logs, collected, providers_used
                     )
 
+                    provider_search_count += 1
+
                     try:
                         items = provider.search(
                             industry,
                             location,
-                            per_search_limit,
+                            provider_limits[provider.name],
                         )
 
                         if provider.name not in providers_used:
                             providers_used.append(provider.name)
 
-                        progress_entry.update({
-                            "status": "success",
-                            "found": len(items),
-                        })
+                        progress_entry["found"] = len(items)
+                        accepted_for_search = 0
 
                         for item in items:
                             candidate = _candidate_dict(
@@ -665,6 +808,12 @@ def run_discovery_job(
                                 default_region=location,
                             )
                             candidate["_search_location"] = location
+                            # Preserve the category that produced this result.
+                            # Place providers often return a broad/empty industry
+                            # label even when the search itself was category-specific.
+                            candidate["_search_industry"] = industry
+                            if not candidate.get("industry"):
+                                candidate["industry"] = industry
 
                             if require_website and not normalize_domain(
                                 candidate.get("website")
@@ -679,6 +828,7 @@ def run_discovery_job(
                                     "website",
                                     "industry",
                                     "description",
+                                    "_search_industry",
                                 )
                             ).casefold()
 
@@ -686,8 +836,9 @@ def run_discovery_job(
                                 word.casefold() in evidence
                                 for word in included_keywords
                             ):
+                                # Category-confirmed results remain valid even if
+                                # the provider omits a literal phrase from its snippet.
                                 filter_counts["keyword_mismatch"] += 1
-                                continue
 
                             if any(
                                 word.casefold() in evidence
@@ -696,6 +847,7 @@ def run_discovery_job(
                                 filter_counts["excluded_keyword"] += 1
                                 continue
 
+                            accepted_for_search += 1
                             key = make_dedupe_key(
                                 candidate["company_name"],
                                 candidate["website"],
@@ -740,9 +892,20 @@ def run_discovery_job(
                                     collected[merged_key] = current
                                     del collected[matching_key]
 
+                        progress_entry.update({
+                            "status": "success" if items else "no_data",
+                            "accepted": accepted_for_search,
+                        })
+                        provider_warning = getattr(provider, "last_warning", None)
+                        if provider_warning:
+                            progress_entry["message"] = str(provider_warning)[:500]
+                        elif not items:
+                            progress_entry["message"] = f"No listings returned for {industry} in {location}."
                         _persist_job_progress(
                             db, job, logs, collected, providers_used
                         )
+                        if _finalize_discovery_cancellation(db, job_id):
+                            return
 
                     except Exception as exc:
                         progress_entry.update({
@@ -752,6 +915,56 @@ def run_discovery_job(
                         _persist_job_progress(
                             db, job, logs, collected, providers_used
                         )
+
+                        if is_osm_provider and isinstance(
+                            exc, OpenStreetMapTransientError
+                        ):
+                            remaining = max(0, search_combinations - provider_search_count)
+                            logs.append({
+                                "provider": provider.name,
+                                "status": "skipped",
+                                "found": 0,
+                                "message": (
+                                    "Stopped the remaining OpenStreetMap searches after an "
+                                    "upstream timeout or rate limit. "
+                                    f"{remaining} additional combinations were not sent."
+                                ),
+                            })
+                            _persist_job_progress(db, job, logs, collected, providers_used)
+                            stop_provider = True
+                            break
+
+                        if isinstance(exc, (FoursquareAuthenticationError, FoursquareTransientError)):
+                            remaining = max(0, search_combinations - provider_search_count)
+                            reason = (
+                                "an invalid or expired API credential"
+                                if isinstance(exc, FoursquareAuthenticationError)
+                                else "repeated upstream connection failures"
+                            )
+                            logs.append({
+                                "provider": provider.name,
+                                "status": "skipped",
+                                "found": 0,
+                                "message": (
+                                    f"Stopped the remaining Foursquare searches after {reason}. "
+                                    f"{remaining} additional combinations were not sent. "
+                                    + (
+                                        "Replace FOURSQUARE_API_KEY in Railway with a valid "
+                                        "Foursquare Places Service API Key."
+                                        if isinstance(exc, FoursquareAuthenticationError)
+                                        else "Foursquare will be tried again on the next discovery run."
+                                    )
+                                ),
+                            })
+                            _persist_job_progress(db, job, logs, collected, providers_used)
+                            stop_provider = True
+                            break
+
+                if stop_provider:
+                    break
+
+            if _finalize_discovery_cancellation(db, job_id):
+                return
 
             # Commit this provider's discoveries before starting the next
             # provider. The final selection is reconciled after all providers.
@@ -770,11 +983,18 @@ def run_discovery_job(
                     saved_during_discovery,
                 )
 
+        if _finalize_discovery_cancellation(db, job_id):
+            return
+
         if any(filter_counts.values()):
             logs.append({
                 "provider": "Campaign Target Filters",
                 "status": "success",
                 **filter_counts,
+                "message": (
+                    "Included-keyword phrase misses were retained for provider-category "
+                    "matches; excluded keywords and require-website remain strict."
+                ),
             })
 
         # Rank the complete provider result pool before using enrichment.
@@ -881,6 +1101,23 @@ def run_discovery_job(
                 **enrichment_report,
             })
 
+        # Query free public data sources after website enrichment. Results
+        # are cached and only merged on unambiguous company matches.
+        open_data_report = enrich_public_company_data(
+            list(selected_candidates.values()),
+            db=db,
+        )
+        if open_data_report["companies_checked"]:
+            logs.append({
+                "provider": "Free Public Company Data",
+                "status": (
+                    "success"
+                    if open_data_report["companies_with_public_data"]
+                    else "no_data"
+                ),
+                **open_data_report,
+            })
+
         # Clean emails and reassess relevance using enriched public information.
         for candidate in collected.values():
             candidate["emails"] = filter_business_emails(
@@ -889,6 +1126,7 @@ def run_discovery_job(
             candidate["industry_match"] = assess_industry_match(
                 candidate,
                 campaign.industry,
+                targeting.get("industries") or None,
             )
 
         # Save discovered leads.
@@ -911,6 +1149,8 @@ def run_discovery_job(
                         targeting.get("decision_maker_departments")
                     ) or None
                 ),
+                target_industries=targeting.get("industries") or None,
+                company_sizes=(campaign.targeting or {}).get("company_sizes") or None,
             )
 
             existing = _find_existing_lead(
@@ -933,6 +1173,23 @@ def run_discovery_job(
                     existing.decision_makers or [],
                     candidate["decision_makers"],
                 )
+
+                for field in (
+                    "employee_count", "employee_range", "annual_revenue",
+                    "founded_year", "company_type", "headquarters",
+                    "firmographic_source", "firmographic_confidence",
+                ):
+                    if candidate.get(field) is not None:
+                        setattr(existing, field, candidate[field])
+
+                existing.public_data = dict(existing.public_data or {})
+                for provider, details in (candidate.get("public_data") or {}).items():
+                    merged_details = dict(existing.public_data.get(provider) or {})
+                    merged_details.update({
+                        field: value for field, value in (details or {}).items()
+                        if value is not None and value != ""
+                    })
+                    existing.public_data[provider] = merged_details
 
                 existing.source_names = _merge_unique(
                     existing.source_names,
@@ -967,9 +1224,19 @@ def run_discovery_job(
                     **candidate,
                     "phones": existing.phones,
                     "emails": existing.emails,
+                    "employee_count": existing.employee_count,
+                    "employee_range": existing.employee_range,
                     "industry_match": existing.industry_match,
                     "location_match": existing.location_match,
+                    **ai_fields(existing),
                 }
+                # Keep a confident AI verdict from an earlier analysis.
+                existing.industry_match = assess_industry_match(
+                    refreshed,
+                    campaign.industry,
+                    targeting.get("industries") or None,
+                )
+                refreshed["industry_match"] = existing.industry_match
 
                 (
                     existing.score,
@@ -989,6 +1256,8 @@ def run_discovery_job(
                             targeting.get("decision_maker_departments")
                         ) or None
                     ),
+                    target_industries=targeting.get("industries") or None,
+                    company_sizes=(campaign.targeting or {}).get("company_sizes") or None,
                 )
 
                 existing.updated_at = datetime.now(timezone.utc)
@@ -1012,6 +1281,15 @@ def run_discovery_job(
                         emails=candidate["emails"],
                         linkedin_url=None,
                         decision_makers=candidate["decision_makers"],
+                        employee_count=candidate.get("employee_count"),
+                        employee_range=candidate.get("employee_range"),
+                        annual_revenue=candidate.get("annual_revenue"),
+                        founded_year=candidate.get("founded_year"),
+                        company_type=candidate.get("company_type"),
+                        headquarters=candidate.get("headquarters"),
+                        firmographic_source=candidate.get("firmographic_source"),
+                        firmographic_confidence=candidate.get("firmographic_confidence"),
+                        public_data=candidate.get("public_data") or {},
                         industry_match=candidate["industry_match"],
                         location_match=candidate["location_match"],
                         description=candidate["description"],
@@ -1027,14 +1305,48 @@ def run_discovery_job(
 
         db.commit()
 
+        # Optional free-tier AI analysis. Never fails the discovery job.
+        if (
+            settings.ai_auto_analyze
+            and ai_available()
+            and not _finalize_discovery_cancellation(db, job_id)
+        ):
+            try:
+                ai_report = analyze_campaign_leads(db, campaign)
+                logs.append({
+                    "provider": "AI Lead Analysis",
+                    "status": (
+                        "success" if ai_report["analyzed"]
+                        else "no_data" if not ai_report["errors"]
+                        else "error"
+                    ),
+                    "attempted": ai_report["considered"],
+                    "enriched": ai_report["analyzed"],
+                    "skipped": ai_report["skipped_unchanged"],
+                    "errors": ai_report["failed"],
+                    "message": "; ".join(
+                        ai_report["models_used"] + ai_report["errors"][:2]
+                    )[:500],
+                })
+            except Exception as exc:  # pragma: no cover - defensive
+                db.rollback()
+                logs.append({
+                    "provider": "AI Lead Analysis",
+                    "status": "error",
+                    "message": str(exc)[:500],
+                })
+
         # Update discovery job statistics.
+        if _finalize_discovery_cancellation(db, job_id):
+            return
         job = db.get(DiscoveryJob, job_id)
 
         # A successful provider response is a completed run,
         # even when it returns zero matching businesses.
         # Failed fallback providers remain visible in provider_logs.
         any_provider_succeeded = any(
-            log.get("status") == "success" for log in logs
+            log.get("status") in {"success", "no_data"}
+            for log in logs
         )
         job.status = "completed" if any_provider_succeeded else "failed"
 
