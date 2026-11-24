@@ -203,3 +203,66 @@ def test_provider_order_lists_only_configured_integrations(monkeypatch):
         "Dropcontact",
         "Snov.io",
     ]
+
+
+def test_pending_provider_resume_skips_previously_completed_providers(monkeypatch):
+    monkeypatch.setattr(settings, "hunter_api_key", "hunter-test-key")
+    monkeypatch.setattr(settings, "prospeo_api_key", "")
+    monkeypatch.setattr(settings, "findymail_api_key", "")
+    monkeypatch.setattr(settings, "dropcontact_api_key", "dropcontact-test-key")
+    monkeypatch.setattr(settings, "snov_client_id", "")
+    monkeypatch.setattr(settings, "snov_client_secret", "")
+    monkeypatch.setattr(settings, "apollo_api_key", "")
+    monkeypatch.setattr(settings, "email_finder_provider_order", "hunter,dropcontact")
+
+    class HunterMustNotRun:
+        calls = 0
+
+        def email_finder(self, domain: str, full_name: str, linkedin_url: str | None = None):
+            type(self).calls += 1
+            raise AssertionError("The already exhausted Hunter provider must not be called again.")
+
+    def handler(request):
+        assert request.method == "GET"
+        return httpx.Response(
+            200,
+            json={
+                "success": True,
+                "data": [{
+                    "full_name": "Alex Smith",
+                    "email": [{
+                        "email": "alex.smith@acme.example",
+                        "qualification": "nominative@pro",
+                    }],
+                }],
+            },
+            request=request,
+        )
+
+    real_client = httpx.Client
+
+    def mock_client(*args, **kwargs):
+        kwargs["transport"] = httpx.MockTransport(handler)
+        return real_client(*args, **kwargs)
+
+    monkeypatch.setattr(email_finder.httpx, "Client", mock_client)
+    result = email_finder.find_person_work_email(
+        "acme.example",
+        "Alex Smith",
+        pending_tasks=[{"provider": "dropcontact", "request_id": "request-123"}],
+        prior_attempts=[{
+            "provider": "Hunter.io",
+            "status": "exhausted",
+            "message": "Credits are exhausted.",
+            "estimated_credits": 0,
+            "estimated_credits_max": 0,
+        }],
+        hunter_provider_cls=HunterMustNotRun,
+    )
+
+    assert result["email"] == "alex.smith@acme.example"
+    assert [attempt["provider"] for attempt in result["provider_attempts"]] == [
+        "Hunter.io",
+        "Dropcontact",
+    ]
+    assert HunterMustNotRun.calls == 0
