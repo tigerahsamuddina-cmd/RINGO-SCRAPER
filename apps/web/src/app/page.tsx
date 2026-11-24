@@ -1403,6 +1403,7 @@ function DashboardWorkspace() {
   }, [leads, search, statusFilter, websiteFilter]);
 
   const activeLead = selectedLead === null ? null : leads.find((lead) => lead.id === selectedLead) || null;
+  const canSelectLeads = user.role === "owner" || user.role === "cofounder";
 
   async function copyLeadValue(value: string, label: string) {
     try {
@@ -1729,7 +1730,7 @@ function DashboardWorkspace() {
 
   async function findHunterEmailsForSelectedLeads() {
     const campaignId = activeId;
-    if (campaignId === null || selectedLeadIds.length === 0 || enrichingHunterSelection) return;
+    if (!canSelectLeads || campaignId === null || selectedLeadIds.length === 0 || enrichingHunterSelection) return;
     if (enrichingHunter || enrichingHunterLeadId !== null || enrichingDecisionMakers || enrichingDecisionMakerLeadId !== null || running || activeJob) return;
 
     const hunterReady = providers.some(
@@ -2762,7 +2763,7 @@ function DashboardWorkspace() {
                 </div>
                 <small style={{ display: "block", marginTop: 12, opacity: 0.78 }}>No manual external checks are required. Providers that cannot be integrated reliably through a supported public API are intentionally not listed here. Provider failures appear in each prospect&apos;s External checks report; they are not silently counted as successful audits.</small>
               </details>
-              {user.role === "owner" && (
+              {canSelectLeads && (
                 <div className="lead-selection-toolbar">
                   <span>{selectedLeadIds.length ? selectedLeadIds.length + " prospect(s) selected" : "Select prospects using the checkboxes."}</span>
                   <div>
@@ -2784,10 +2785,12 @@ function DashboardWorkspace() {
                           {enrichingHunterSelection ? <LoaderCircle size={15} className="spin" /> : <Mail size={15} />}
                           {enrichingHunterSelection ? "Searching selected…" : "Find emails for selected (" + selectedLeadIds.length + ")"}
                         </button>
-                        <button className="button button-danger" type="button" onClick={() => void deleteSelectedLeads()} disabled={deletingLeads || !!activeJob || enrichingHunterSelection}>
+                        {user.role === "owner" && (
+                          <button className="button button-danger" type="button" onClick={() => void deleteSelectedLeads()} disabled={deletingLeads || !!activeJob || enrichingHunterSelection}>
                           {deletingLeads ? <LoaderCircle size={15} className="spin" /> : <Trash2 size={15} />}
                           {deletingLeads ? "Deleting…" : "Delete selected (" + selectedLeadIds.length + ")"}
-                        </button>
+                          </button>
+                        )}
                       </>
                     )}
                   </div>
@@ -2796,16 +2799,16 @@ function DashboardWorkspace() {
               {hunterSelectionMessage && <div className="inline-progress decision-maker-result" role="status" aria-live="polite"><Mail size={15} />{hunterSelectionMessage}</div>}
               {deleteMessage && <div className="inline-progress decision-maker-result" role="status"><CheckCircle2 size={15} />{deleteMessage}</div>}
               <div className="table-wrap">
-                <table className={`lead-table ${user.role === "owner" ? "lead-table-selectable" : ""}`}>
-                  <thead><tr>{user.role === "owner" && <th className="lead-selection-column"><input type="checkbox" aria-label="Select all visible prospects" checked={allVisibleLeadsSelected} onChange={toggleVisibleLeadSelection} disabled={!filteredLeads.length || filteredLeads.length > 100 || deletingLeads || !!activeJob} /></th>}<th>COMPANY</th><th>LOCATION</th><th>COMPANY SIZE</th><th>DECISION-MAKERS</th><th>CONTACT INFO</th><th>SCORE</th><th>STATUS</th></tr></thead>
+                <table className={`lead-table ${canSelectLeads ? "lead-table-selectable" : ""}`}>
+                  <thead><tr>{canSelectLeads && <th className="lead-selection-column"><input type="checkbox" aria-label="Select all visible prospects" checked={allVisibleLeadsSelected} onChange={toggleVisibleLeadSelection} disabled={!filteredLeads.length || filteredLeads.length > 100 || deletingLeads || !!activeJob} /></th>}<th>COMPANY</th><th>LOCATION</th><th>COMPANY SIZE</th><th>DECISION-MAKERS</th><th>CONTACT INFO</th><th>SCORE</th><th>STATUS</th></tr></thead>
                   <tbody>
                     {filteredLeads.length === 0 ? (
-                      <tr><td colSpan={user.role === "owner" ? 8 : 7}><div className="large-empty table-empty"><div className="empty-visual"><Globe2 size={23} /></div><h3>No prospects found</h3><p>{activeCampaign ? "Run discovery to find companies matching this campaign." : "Select or create a campaign to begin."}</p></div></td></tr>
+                      <tr><td colSpan={canSelectLeads ? 8 : 7}><div className="large-empty table-empty"><div className="empty-visual"><Globe2 size={23} /></div><h3>No prospects found</h3><p>{activeCampaign ? "Run discovery to find companies matching this campaign." : "Select or create a campaign to begin."}</p></div></td></tr>
                     ) : filteredLeads.map((lead) => (
                       <FragmentLead
                         key={lead.id}
                         lead={lead}
-                        selectable={user.role === "owner"}
+                        selectable={canSelectLeads}
                         selected={selectedLeadIds.includes(lead.id)}
                         onSelect={() => toggleLeadSelection(lead.id)}
                         expanded={expandedDecisionMakersLead === lead.id}
