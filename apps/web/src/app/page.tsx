@@ -57,6 +57,10 @@ type Lead = {
   campaign_id: number;
   company_name: string;
   website: string | null;
+  website_status: string;
+  website_status_reason: string | null;
+  website_checked_at: string | null;
+  website_evidence: Record<string, unknown>;
   industry: string | null;
   address: string | null;
   city: string | null;
@@ -495,6 +499,9 @@ function DashboardWorkspace() {
   const [validationMessage, setValidationMessage] = useState("");
   const [search, setSearch] = useState("");
   const [statusFilter, setStatusFilter] = useState("active");
+  const [websiteFilter, setWebsiteFilter] = useState("all");
+  const [checkingWebsites, setCheckingWebsites] = useState(false);
+  const [websiteCheckMessage, setWebsiteCheckMessage] = useState("");
   const [selectedLead, setSelectedLead] = useState<number | null>(null);
   const [expandedDecisionMakersLead, setExpandedDecisionMakersLead] = useState<number | null>(null);
   const [copiedLeadValue, setCopiedLeadValue] = useState<string | null>(null);
@@ -1244,7 +1251,7 @@ function DashboardWorkspace() {
     setSelectedLead(null);
     setExpandedDecisionMakersLead(null);
     setDeleteMessage("");
-  }, [activeId, search, statusFilter]);
+  }, [activeId, search, statusFilter, websiteFilter]);
 
   const filteredLeads = useMemo(() => {
     return leads.filter((lead) => {
@@ -1261,10 +1268,13 @@ function DashboardWorkspace() {
       const matchesStatus = statusFilter === "active"
         ? lead.status !== "company_only"
         : statusFilter === "all" || lead.status === statusFilter;
+      const matchesWebsite = websiteFilter === "all"
+        || lead.website_status === websiteFilter
+        || (websiteFilter === "no_website_listed" && !lead.website);
 
-      return matchesSearch && matchesStatus;
+      return matchesSearch && matchesStatus && matchesWebsite;
     });
-  }, [leads, search, statusFilter]);
+  }, [leads, search, statusFilter, websiteFilter]);
 
   const activeLead = selectedLead === null ? null : leads.find((lead) => lead.id === selectedLead) || null;
 
@@ -1337,6 +1347,26 @@ function DashboardWorkspace() {
   const peopleCount = leads.reduce(
     (total, lead) => total + (lead.decision_makers?.length || 0), 0
   );
+
+  async function runWebsiteOpportunityCheck() {
+    if (activeId === null || checkingWebsites) return;
+    setCheckingWebsites(true);
+    setWebsiteCheckMessage("");
+    setError("");
+    try {
+      const result = await api<{ checked: number; counts: Record<string, number>; note: string }>(
+        `/campaigns/${activeId}/website-opportunities/check`, { method: "POST" }
+      );
+      setWebsiteCheckMessage(
+        `Checked ${result.checked} prospects: ${result.counts.broken_website || 0} confirmed broken, ${result.counts.has_website || 0} working, ${result.counts.verification_pending || 0} pending verification. Missing website listings are not confirmed no-website leads.`
+      );
+      await refreshCampaign(activeId);
+    } catch (err) {
+      setError(err instanceof Error ? err.message : "Website checks could not be completed.");
+    } finally {
+      setCheckingWebsites(false);
+    }
+  }
 
   async function refreshAll() {
     setRefreshing(true);
@@ -2272,10 +2302,13 @@ function DashboardWorkspace() {
                 <div className="search-box"><Search size={16} /><input placeholder="Search companies, people or job titles..." value={search} onChange={(event) => setSearch(event.target.value)} /></div>
                 <div className="toolbar-controls">
                   <div className="filter-box"><SlidersHorizontal size={15} /><select value={statusFilter} onChange={(event) => setStatusFilter(event.target.value)}><option value="active">Active prospects</option><option value="all">All statuses</option><option value="qualified">Qualified</option><option value="needs_review">Needs review</option><option value="company_only">Company only</option></select><ChevronDown size={14} /></div>
+                  <div className="filter-box"><Globe2 size={15} /><select aria-label="Website development filter" value={websiteFilter} onChange={(event) => setWebsiteFilter(event.target.value)}><option value="all">All website statuses</option><option value="broken_website">Confirmed broken website</option><option value="verification_pending">Verification pending</option><option value="no_website_listed">No website listed (verify)</option><option value="has_website">Working website</option></select><ChevronDown size={14} /></div>
+                  <button className="button button-secondary" type="button" onClick={() => void runWebsiteOpportunityCheck()} disabled={checkingWebsites || !!activeJob}>{checkingWebsites ? <LoaderCircle size={15} className="spin" /> : <Globe2 size={15} />}{checkingWebsites ? "Checking…" : "Check websites"}</button>
                   <span className="result-count">{filteredLeads.length} results</span>
                 </div>
               </div>
 
+              {websiteCheckMessage && <div className="inline-progress decision-maker-result" role="status"><CheckCircle2 size={15} />{websiteCheckMessage}</div>}
               {user.role === "owner" && (
                 <div className="lead-selection-toolbar">
                   <span>{selectedLeadIds.length ? selectedLeadIds.length + " prospect(s) selected" : "Select prospects using the checkboxes."}</span>
@@ -3692,7 +3725,9 @@ function FragmentLead({
             <CompanyLogo name={lead.company_name} website={lead.website} />
             <div className="company-copy">
               <button onClick={onOpenLead} className="company-name-button" aria-label={"Open details for " + lead.company_name}>{lead.company_name}<ChevronRight size={13} /></button>
-              {website ? <a href={website} target="_blank" rel="noreferrer">{website.replace(/^https?:\/\//, "").replace(/^www\./, "")} <ExternalLink size={11} /></a> : <span>Website not found</span>}
+              {website ? <a href={website} target="_blank" rel="noreferrer">{website.replace(/^https?:\/\//, "").replace(/^www\./, "")} <ExternalLink size={11} /></a> : <span>Website not listed</span>}
+              <small className={`website-opportunity-status ${lead.website_status}`}>{lead.website_status.replaceAll("_", " ")}</small>
+              {lead.website_status_reason && <small title={lead.website_status_reason}>{lead.website_status_reason}</small>}
             </div>
           </div>
         </td>
