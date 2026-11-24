@@ -95,7 +95,8 @@ def test_dataset_import_is_idempotent_and_keeps_provenance_and_review_status():
         assert lead.domain == "austincooling.example"
         assert "hello@austincooling.example" in lead.emails
         assert lead.decision_makers[0]["name"] == "Jane Doe"
-        assert lead.status != "qualified"
+        assert lead.status == "needs_review"
+        assert lead.score < 75
         assert lead.source_names == ["Apify Actor: Business list extractor"]
         assert db.query(CampaignApifyDatasetItem).filter_by(run_request_id=request.id).count() == 1
 

@@ -346,6 +346,16 @@ def import_dataset_items(
             campaign.industry,
             campaign.location,
         )
+        # Apify is an external discovery source, not RINGO's qualification
+        # workflow. A newly imported company must remain pending review even
+        # when the raw dataset happens to contain contact details that score well.
+        # Also do not promote an existing unqualified lead based only on an
+        # Actor payload; preserve a pre-existing qualified status.
+        was_already_qualified = not is_new and lead.status == "qualified"
+        if not was_already_qualified:
+            score = min(score, 74)
+            status = "needs_review" if is_new else (lead.status or "needs_review")
+
         lead.score = score
         lead.status = status
         lead.validation_notes = list(dict.fromkeys(
