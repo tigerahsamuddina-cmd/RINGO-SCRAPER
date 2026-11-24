@@ -134,7 +134,7 @@ def test_hunter_selected_search_rejects_ambiguous_and_oversized_selections(monke
         )
         oversized = client.post(
             f"/api/campaigns/{campaign_id}/hunter-domain-search",
-            params=[("lead_ids", str(index + 1)) for index in range(101)],
+            params=[("lead_ids", str(index + 1)) for index in range(26)],
         )
 
     assert ambiguous.status_code == 422

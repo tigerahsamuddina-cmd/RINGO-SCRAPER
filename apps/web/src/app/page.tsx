@@ -1752,7 +1752,7 @@ function DashboardWorkspace() {
     const domains = new Set(withWebsite.map((lead) => {
       try {
         const raw = lead.website!.startsWith("http") ? lead.website! : `https://${lead.website}`;
-        return new URL(raw).hostname.replace(/^www\\./i, "").toLowerCase();
+        return new URL(raw).hostname.replace(/^www\./i, "").toLowerCase();
       } catch {
         return "";
       }
@@ -2766,7 +2766,7 @@ function DashboardWorkspace() {
                 <div className="lead-selection-toolbar">
                   <span>{selectedLeadIds.length ? selectedLeadIds.length + " prospect(s) selected" : "Select prospects using the checkboxes."}</span>
                   <div>
-                    <small>Up to 100 selected</small>
+                    <small>Up to 100 selected · Hunter search: max 25</small>
                     {selectedLeadIds.length > 0 && (
                       <>
                         <button
@@ -2776,7 +2776,7 @@ function DashboardWorkspace() {
                           disabled={
                             enrichingHunterSelection || enrichingHunter || enrichingHunterLeadId !== null ||
                             enrichingDecisionMakers || enrichingDecisionMakerLeadId !== null || running || !!activeJob ||
-                            health !== "online" ||
+                            health !== "online" || selectedLeadIds.length > 25 ||
                             !providers.some((provider) => provider.name === "Hunter.io" && provider.implemented && provider.configured)
                           }
                           title="Search Hunter.io for only the selected companies. Cached domains are reused."

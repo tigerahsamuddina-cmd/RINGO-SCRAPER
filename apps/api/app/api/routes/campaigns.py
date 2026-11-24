@@ -999,8 +999,8 @@ def enrich_campaign_hunter_emails(
         raise HTTPException(422, "Use either lead_id or lead_ids, not both.")
     if lead_ids is not None:
         selected_ids = list(dict.fromkeys(lead_ids))
-        if not selected_ids or len(selected_ids) > 100 or any(value < 1 for value in selected_ids):
-            raise HTTPException(422, "Select between 1 and 100 valid company IDs.")
+        if not selected_ids or len(selected_ids) > 25 or any(value < 1 for value in selected_ids):
+            raise HTTPException(422, "Select between 1 and 25 valid company IDs.")
         lead_query = lead_query.where(Lead.id.in_(selected_ids)).order_by(
             Lead.score.desc(), Lead.company_name.asc()
         )
