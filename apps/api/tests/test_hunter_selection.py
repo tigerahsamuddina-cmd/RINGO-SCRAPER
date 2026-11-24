@@ -108,6 +108,7 @@ def test_hunter_email_finder_attaches_email_to_only_the_matching_person(monkeypa
                 "lead_id": lead_ids[0],
                 "person_name": "Alex Smith",
                 "person_title": "Owner",
+                "provider": "hunter",
                 "linkedin_url": "https://www.linkedin.com/in/alex-smith",
             },
         )
@@ -164,11 +165,11 @@ def test_hunter_person_email_finder_caches_empty_results(monkeypatch):
     with TestClient(app) as client:
         first = client.post(
             f"/api/campaigns/{campaign_id}/hunter-email-finder",
-            params={"lead_id": lead_ids[0], "person_name": "Alex Smith", "person_title": "Owner"},
+            params={"lead_id": lead_ids[0], "person_name": "Alex Smith", "person_title": "Owner", "provider": "hunter"},
         )
         second = client.post(
             f"/api/campaigns/{campaign_id}/hunter-email-finder",
-            params={"lead_id": lead_ids[0], "person_name": "Alex Smith", "person_title": "Owner"},
+            params={"lead_id": lead_ids[0], "person_name": "Alex Smith", "person_title": "Owner", "provider": "hunter"},
         )
 
     assert first.status_code == 200, first.text
@@ -196,6 +197,7 @@ def test_hunter_email_finder_rejects_person_not_in_company_and_other_campaign(mo
                 "lead_id": lead_ids[0],
                 "person_name": "Someone Else",
                 "person_title": "Owner",
+                "provider": "hunter",
             },
         )
         wrong_campaign = client.post(
@@ -204,6 +206,7 @@ def test_hunter_email_finder_rejects_person_not_in_company_and_other_campaign(mo
                 "lead_id": other_ids[0],
                 "person_name": "Alex Smith",
                 "person_title": "Owner",
+                "provider": "hunter",
             },
         )
 
