@@ -532,9 +532,10 @@ def find_person_work_email(
     *,
     pending_tasks: list[dict] | None = None,
     prior_attempts: list[dict] | None = None,
+    provider_slugs: list[str] | None = None,
     hunter_provider_cls=HunterProvider,
 ) -> dict:
-    """Try every configured email finder in order; fail over on no-match, quota, or provider errors."""
+    """Find one person's work email, optionally restricted to explicitly selected providers."""
     normalized_domain = normalize_domain(domain)
     normalized_name = " ".join(str(full_name or "").split())
     if not normalized_domain or len(normalized_name.split()) < 2:
@@ -558,7 +559,13 @@ def find_person_work_email(
     attempts: list[dict] = []
     estimated_credits = 0
     estimated_credits_max = 0
-    for slug in configured_provider_slugs():
+    available_slugs = configured_provider_slugs()
+    if provider_slugs is None:
+        selected_slugs = available_slugs
+    else:
+        requested_slugs = {str(slug).strip().casefold() for slug in provider_slugs}
+        selected_slugs = [slug for slug in available_slugs if slug in requested_slugs]
+    for slug in selected_slugs:
         label = PROVIDER_LABELS[slug]
         pending_task = pending_by_provider.get(slug)
         prior_attempt = prior_by_provider.get(label)
