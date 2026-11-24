@@ -13,7 +13,7 @@ import {
   Search, ShieldCheck, Sparkles, Target, Users,
   X, XCircle, Zap, Phone, TrendingUp, ExternalLink, BriefcaseBusiness, Copy,
   SlidersHorizontal, Network, CalendarDays, Layers3, LogOut,
-  Moon, Sun, Trash2, Settings, Type, Palette, Pencil,
+  Moon, Sun, Trash2, Settings, Type, Palette, Pencil, Ban,
 } from "lucide-react";
 import { RingoAuthGate, useRingoAuth, ringoApi, ringoDownload, AccessManagement } from "./ringo-auth";
 
@@ -587,6 +587,7 @@ function DashboardWorkspace() {
   const [showCreate, setShowCreate] = useState(false);
   const [editingCampaignId, setEditingCampaignId] = useState<number | null>(null);
   const [saving, setSaving] = useState(false);
+  const [cancellingJobId, setCancellingJobId] = useState<number | null>(null);
   const [running, setRunning] = useState(false);
   const [enrichingDecisionMakers, setEnrichingDecisionMakers] = useState(false);
   const [decisionMakerMessage, setDecisionMakerMessage] = useState("");
@@ -763,6 +764,26 @@ function DashboardWorkspace() {
       setError(err instanceof Error ? err.message : "Could not connect to the API.");
     }
   }, []);
+
+  async function cancelDiscoveryRun(job: Job) {
+    if (!activeId || cancellingJobId !== null) return;
+    const confirmed = window.confirm(
+      `Cancel discovery run #${job.id}? Any leads already saved will remain in the campaign.`
+    );
+    if (!confirmed) return;
+    setCancellingJobId(job.id);
+    setError("");
+    try {
+      await api<Job>(`/campaigns/${activeId}/jobs/${job.id}/cancel`, {
+        method: "POST",
+      });
+      await refreshCampaign(activeId);
+    } catch (err) {
+      setError(err instanceof Error ? err.message : "Could not cancel this discovery run.");
+    } finally {
+      setCancellingJobId(null);
+    }
+  }
 
   const refreshCampaign = useCallback(async (id: number) => {
     try {
@@ -2226,6 +2247,21 @@ function DashboardWorkspace() {
                           <div className={`job-icon ${job.status}`}><Activity size={16} /></div>
                           <div className="job-copy"><strong>Discovery run #{job.id}</strong><span>{job.discovered_count} companies · {formatDate(job.created_at)}</span></div>
                           <Badge tone={statusTone(job.status)}>{job.status}</Badge>
+                        {(job.status === "running" || job.status === "queued") && (
+                          <button
+                            type="button"
+                            className="button button-secondary"
+                            onClick={() => void cancelDiscoveryRun(job)}
+                            disabled={cancellingJobId !== null}
+                            title="Stop this discovery run after its current provider request finishes"
+                          >
+                            {cancellingJobId === job.id
+                              ? <LoaderCircle size={14} className="spin" />
+                              : <Ban size={14} />}
+                            {cancellingJobId === job.id ? "Cancelling…" : "Cancel run"}
+                          </button>
+                        )}
+                        {job.status === "cancelling" && <Badge tone="warning">Cancelling…</Badge>}
                         </div>
                       ))}
                     </div>
