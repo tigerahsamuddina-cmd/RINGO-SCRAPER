@@ -979,6 +979,7 @@ def save_campaign_apify_actor_config(
 def enrich_campaign_hunter_emails(
     campaign_id: int,
     limit: int = Query(default=25, ge=1, le=100),
+    lead_id: int | None = Query(default=None, ge=1),
     db: Session = Depends(get_db),
 ):
     """Search existing campaign domains for public business email evidence.
@@ -992,10 +993,14 @@ def enrich_campaign_hunter_emails(
     if not campaign:
         raise HTTPException(404, "Campaign not found")
 
-    leads = list(db.scalars(
-        select(Lead).where(Lead.campaign_id == campaign_id)
-        .order_by(Lead.score.desc(), Lead.company_name.asc()).limit(limit)
-    ).all())
+    lead_query = select(Lead).where(Lead.campaign_id == campaign_id)
+    if lead_id is not None:
+        lead_query = lead_query.where(Lead.id == lead_id)
+    else:
+        lead_query = lead_query.order_by(Lead.score.desc(), Lead.company_name.asc()).limit(limit)
+    leads = list(db.scalars(lead_query).all())
+    if lead_id is not None and not leads:
+        raise HTTPException(404, "Company not found in this campaign.")
     report = {
         "campaign_id": campaign_id, "companies_considered": len(leads),
         "domains_searched": 0, "cache_hits": 0, "domains_with_emails": 0,

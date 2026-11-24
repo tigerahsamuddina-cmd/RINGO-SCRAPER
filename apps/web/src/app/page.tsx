@@ -616,6 +616,8 @@ function DashboardWorkspace() {
   }>>([]);
   const [enrichingHunter, setEnrichingHunter] = useState(false);
   const [hunterMessage, setHunterMessage] = useState("");
+  const [enrichingHunterLeadId, setEnrichingHunterLeadId] = useState<number | null>(null);
+  const [hunterLeadMessages, setHunterLeadMessages] = useState<Record<number, string>>({});
   const [refreshing, setRefreshing] = useState(false);
   const [exporting, setExporting] = useState(false);
   const [mobileMenu, setMobileMenu] = useState(false);
@@ -1702,6 +1704,27 @@ function DashboardWorkspace() {
     }
   }
 
+  async function findHunterEmailsForLead(lead: Lead) {
+    const campaignId = activeId;
+    if (campaignId === null || !lead.id || !lead.website) return;
+    if (enrichingHunter || enrichingHunterLeadId !== null || enrichingDecisionMakers || enrichingDecisionMakerLeadId !== null || running || activeJob) return;
+    if (!window.confirm(`Search Hunter.io for business emails at ${lead.company_name} only? This will not search other companies. Cached results are reused; an uncached domain returning 1–10 emails may use one Hunter credit.`)) return;
+    setEnrichingHunterLeadId(lead.id);
+    setHunterLeadMessages((current) => ({ ...current, [lead.id]: "" }));
+    setError("");
+    try {
+      const result = await api<{domains_searched:number;cache_hits:number;emails_found:number;emails_added:number;estimated_credits:number;errors:number}>(
+        `/campaigns/${campaignId}/hunter-domain-search?lead_id=${lead.id}`, { method: "POST" }
+      );
+      await Promise.all([refreshCampaign(campaignId), refreshOverview()]);
+      setHunterLeadMessages((current) => ({ ...current, [lead.id]: `Hunter checked ${result.domains_searched} new domain(s), reused ${result.cache_hits} cached result(s), found ${result.emails_found} email(s), and added ${result.emails_added}. Estimated credits: ${result.estimated_credits}.${result.errors ? ` Errors: ${result.errors}.` : ""}` }));
+    } catch (err) {
+      setHunterLeadMessages((current) => ({ ...current, [lead.id]: err instanceof Error ? err.message : "Hunter email search failed." }));
+    } finally {
+      setEnrichingHunterLeadId(null);
+    }
+  }
+
   async function findDecisionMakersForLead(lead: Lead) {
     const campaignId = activeId;
     if (!campaignId || !lead.id || !lead.website) return;
@@ -2693,6 +2716,10 @@ function DashboardWorkspace() {
                         onOpenLead={() => setSelectedLead(lead.id)}
                         onFindDecisionMakers={() => void findDecisionMakersForLead(lead)}
                         findingDecisionMakers={enrichingDecisionMakerLeadId === lead.id}
+                        onFindEmails={() => void findHunterEmailsForLead(lead)}
+                        findingEmails={enrichingHunterLeadId === lead.id}
+                        emailActionDisabled={!providers.some((p) => p.name === "Hunter.io" && p.implemented && p.configured) || enrichingHunter || enrichingHunterLeadId !== null || enrichingDecisionMakers || enrichingDecisionMakerLeadId !== null || running || !!activeJob || health !== "online"}
+                        emailActionMessage={hunterLeadMessages[lead.id] || ""}
                         decisionMakerActionDisabled={
                           !providers.some((p) => p.name === "GetProspect People Search" && p.implemented && p.configured) ||
                           enrichingDecisionMakers ||
@@ -4131,6 +4158,10 @@ function FragmentLead({
   onOpenLead,
   onFindDecisionMakers,
   findingDecisionMakers,
+  onFindEmails,
+  findingEmails,
+  emailActionDisabled,
+  emailActionMessage,
   decisionMakerActionDisabled,
   decisionMakerActionMessage,
 }: {
@@ -4143,6 +4174,10 @@ function FragmentLead({
   onOpenLead: () => void;
   onFindDecisionMakers: () => void;
   findingDecisionMakers: boolean;
+  onFindEmails: () => void;
+  findingEmails: boolean;
+  emailActionDisabled: boolean;
+  emailActionMessage: string;
   decisionMakerActionDisabled: boolean;
   decisionMakerActionMessage: string;
 }) {
@@ -4212,11 +4247,16 @@ function FragmentLead({
                 {findingDecisionMakers ? "Searching this company..." : "Find for this company"}
               </button>
             </div>
+            <button type="button" className="button button-secondary decision-maker-single-button" onClick={onFindEmails} disabled={emailActionDisabled || !lead.website} title={!lead.website ? "Add a company website before searching for emails." : emailActionDisabled ? "Hunter must be configured and no other enrichment or discovery job can be running." : "Search this company only. Other campaign leads will not be searched."}>
+              {findingEmails ? <LoaderCircle size={14} className="spin" /> : <Mail size={14} />}
+              {findingEmails ? "Finding emails…" : "Find emails for this company"}
+            </button>
             {decisionMakerActionMessage && (
               <p className="decision-maker-single-message" role="status" aria-live="polite">
                 {decisionMakerActionMessage}
               </p>
             )}
+            {emailActionMessage && <p className="decision-maker-single-message" role="status" aria-live="polite">{emailActionMessage}</p>}
             {people.length ? people.map((person, index) => (
               <div className="decision-maker-dropdown-person" key={(person.name || "contact") + "-" + index}>
                 <div className="person-avatar">{initials(person.name || "Unknown")}</div>
