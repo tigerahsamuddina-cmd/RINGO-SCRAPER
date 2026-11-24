@@ -1264,6 +1264,8 @@ def find_hunter_email_for_decision_maker(
         + expected_name[:160]
         + ":"
         + expected_title[:100]
+        + ":"
+        + (expected_linkedin.casefold()[:100] if expected_linkedin else "no-linkedin")
     )
     now = datetime.now(timezone.utc)
     try:
@@ -1308,6 +1310,10 @@ def find_hunter_email_for_decision_maker(
                 str(person.get("name") or person_name),
                 person.get("linkedin_url") or linkedin_url,
                 pending_tasks=pending_tasks,
+                prior_attempts=(
+                    list(cached_result.get("provider_attempts") or [])
+                    if isinstance(cached_result, dict) else []
+                ),
                 hunter_provider_cls=HunterProvider,
             )
         except EmailFinderOptOut as exc:
