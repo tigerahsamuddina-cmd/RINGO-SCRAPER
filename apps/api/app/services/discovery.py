@@ -571,12 +571,19 @@ def run_discovery_job(
     db: Session = session_factory()
 
     try:
-        job = db.get(DiscoveryJob, job_id)
+        job = db.scalar(
+            select(DiscoveryJob)
+            .where(DiscoveryJob.id == job_id)
+            .with_for_update()
+        )
 
         if not job:
             return
 
-        if _finalize_discovery_cancellation(db, job_id):
+        if job.status in {"cancelling", "cancelled"}:
+            job.status = "cancelled"
+            job.finished_at = datetime.now(timezone.utc)
+            db.commit()
             return
 
         campaign = db.get(Campaign, job.campaign_id)
