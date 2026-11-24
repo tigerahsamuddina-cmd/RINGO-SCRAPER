@@ -2378,7 +2378,7 @@ function DashboardWorkspace() {
                 <div style={{ display: "grid", gridTemplateColumns: "repeat(auto-fit, minmax(220px, 1fr))", gap: 14, marginTop: 14 }}>
                   <div>
                     <strong>Website availability</strong>
-                    <p style={{ margin: "6px 0" }}>RINGO checks the listed URL directly, follows safe redirects, and retries transient failures. A 403, bot challenge, or unverified dead listing URL is never treated as proof that the company's official website is broken.</p>
+                    <p style={{ margin: "6px 0" }}>RINGO checks the listed URL directly, follows safe redirects, and retries transient failures. A 403, bot challenge, or unverified dead listing URL is never treated as proof that the company&apos;s official website is broken.</p>
                   </div>
                   <div>
                     <strong>Independent status check</strong>
