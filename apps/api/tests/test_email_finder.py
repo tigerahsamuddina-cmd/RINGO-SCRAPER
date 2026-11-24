@@ -213,7 +213,9 @@ def test_user_selected_provider_does_not_fall_through_to_other_providers(monkeyp
     monkeypatch.setattr(settings, "snov_client_id", "")
     monkeypatch.setattr(settings, "snov_client_secret", "")
     monkeypatch.setattr(settings, "apollo_api_key", "")
-    monkeypatch.setattr(settings, "email_finder_provider_order", "hunter,prospeo")
+    # The preferred legacy order lists only Hunter, but an explicitly
+    # selected, configured Prospeo adapter must remain manually available.
+    monkeypatch.setattr(settings, "email_finder_provider_order", "hunter")
 
     calls = []
 
