@@ -1765,11 +1765,11 @@ function DashboardWorkspace() {
       activeJob
     ) return;
 
-    const hunterReady = providers.some(
-      (provider) => provider.name === "Hunter.io" && provider.implemented && provider.configured
+    const emailProviders = providers.filter(
+      (provider) => provider.category === "Email discovery" && provider.implemented && provider.configured
     );
-    if (!hunterReady) {
-      setHunterPersonMessages((current) => ({ ...current, [uiKey]: "Hunter is not configured on the RINGO backend." }));
+    if (!emailProviders.length) {
+      setHunterPersonMessages((current) => ({ ...current, [uiKey]: "No email finder provider is configured on the RINGO backend." }));
       return;
     }
     if (person.email) {
@@ -1777,7 +1777,7 @@ function DashboardWorkspace() {
       return;
     }
     if (!window.confirm(
-      `Find a work email for ${person.name} at ${lead.company_name} using Hunter Email Finder? Hunter charges one search credit only when it finds an email. RINGO reuses saved results when caching is enabled. Continue?`
+`Find a work email for ${person.name} at ${lead.company_name}? RINGO will try the configured providers in order: ${emailProviders.map((provider) => provider.name).join(" → ")}. It skips providers that report exhausted credits or rate limits and stops at the first valid company-domain match. No mobile lookup is requested. Apollo may use more than one credit for returned contact data. Continue?`
     )) return;
 
     setFindingHunterPersonKey(uiKey);
@@ -1795,7 +1795,12 @@ function DashboardWorkspace() {
         verification_status?: string;
         provenance?: string | null;
         confidence?: number;
+        provider?: string | null;
+        provider_attempts?: Array<{provider: string; status: string; message?: string}>;
+        status?: string;
+        pending?: boolean;
         estimated_credits: number;
+        estimated_credits_max?: number;
         cached?: boolean;
         rejection_reason?: string;
       }>(`/campaigns/${campaignId}/hunter-email-finder?${params.toString()}`, { method: "POST" });
@@ -1803,12 +1808,14 @@ function DashboardWorkspace() {
       if (result.email_found && result.email) {
         setHunterPersonMessages((current) => ({
           ...current,
-          [uiKey]: `Hunter found ${result.email} · ${(result.verification_status || "unknown").toUpperCase()} · ${result.provenance || "unknown"} result · ${result.estimated_credits} estimated credit(s).`,
+          [uiKey]: `${result.provider || "An enabled provider"} found ${result.email} · ${(result.verification_status || "unknown").toUpperCase()} · ${result.provenance || "unknown"} result · estimated credits: ${result.estimated_credits}${result.estimated_credits_max && result.estimated_credits_max > result.estimated_credits ? `–${result.estimated_credits_max}` : ""}.`,
         }));
       } else {
         setHunterPersonMessages((current) => ({
           ...current,
-          [uiKey]: result.rejection_reason || "Hunter did not find a matching work email. No search credit was charged.",
+          [uiKey]: result.pending
+            ? `${result.provider || "An email provider"} is still processing this lookup. Click Find work email again later to resume it without starting a duplicate task.`
+            : `No matching work email was returned. Attempts: ${(result.provider_attempts || []).map((attempt) => `${attempt.provider}: ${attempt.status}`).join(" · ") || "No provider results"}.${result.rejection_reason ? ` ${result.rejection_reason}` : ""}`,
         }));
       }
     } catch (err) {
@@ -3022,6 +3029,7 @@ function DashboardWorkspace() {
                         findingHunterPersonKey={findingHunterPersonKey}
                         hunterPersonMessages={hunterPersonMessages}
                         emailActionDisabled={!providers.some((p) => p.name === "Hunter.io" && p.implemented && p.configured) || findingHunterPersonKey !== null || enrichingHunter || enrichingHunterLeadId !== null || enrichingHunterSelection || enrichingDecisionMakers || enrichingDecisionMakerLeadId !== null || enrichingDecisionMakerSelection || running || !!activeJob || health !== "online"}
+                        personEmailActionDisabled={!providers.some((p) => p.category === "Email discovery" && p.implemented && p.configured) || findingHunterPersonKey !== null || enrichingHunter || enrichingHunterLeadId !== null || enrichingHunterSelection || enrichingDecisionMakers || enrichingDecisionMakerLeadId !== null || enrichingDecisionMakerSelection || running || !!activeJob || health !== "online"}
                         emailActionMessage={hunterLeadMessages[lead.id] || ""}
                         decisionMakerActionDisabled={
                           findingHunterPersonKey !== null ||
@@ -4470,6 +4478,7 @@ function FragmentLead({
   findingHunterPersonKey,
   hunterPersonMessages,
   emailActionDisabled,
+  personEmailActionDisabled,
   emailActionMessage,
   decisionMakerActionDisabled,
   decisionMakerActionMessage,
@@ -4489,6 +4498,7 @@ function FragmentLead({
   findingHunterPersonKey: string | null;
   hunterPersonMessages: Record<string, string>;
   emailActionDisabled: boolean;
+  personEmailActionDisabled: boolean;
   emailActionMessage: string;
   decisionMakerActionDisabled: boolean;
   decisionMakerActionMessage: string;
@@ -4580,7 +4590,7 @@ function FragmentLead({
                     <strong>{person.name || "Unknown contact"}</strong>
                     <span>{person.title || "Title not available"}</span>
                     {person.location && <small>{person.location}</small>}
-                    {person.email && <small className="person-work-email"><Mail size={12} /> {person.email} <Badge tone={badgeTone}>{verification.toUpperCase()} · {(person.email_provenance || "unknown").toUpperCase()}</Badge></small>}
+                    {person.email && <small className="person-work-email"><Mail size={12} /> {person.email} <Badge tone={badgeTone}>{verification.toUpperCase()} · {(person.email_provenance || "unknown").toUpperCase()}</Badge>{person.email_provider && <Badge>{person.email_provider}</Badge>}</small>}
                     {hunterPersonMessages[personKey] && <small className="decision-maker-single-message" role="status">{hunterPersonMessages[personKey]}</small>}
                   </div>
                   <div className="decision-maker-person-actions">
@@ -4590,8 +4600,8 @@ function FragmentLead({
                         type="button"
                         className="button button-secondary decision-maker-single-button"
                         onClick={() => onFindPersonEmail(person)}
-                        disabled={emailActionDisabled || !lead.website}
-                        title={!lead.website ? "Add a company domain before searching this person." : emailActionDisabled ? "Wait for other enrichment to finish." : "Find a work email for this decision-maker only."}
+                        disabled={personEmailActionDisabled || !lead.website}
+                        title={!lead.website ? "Add a company domain before searching this person." : personEmailActionDisabled ? "Configure an email finder and wait for other enrichment to finish." : "Try the configured email-finder providers for this decision-maker only."}
                       >
                         {findingHunterPersonKey === personKey ? <LoaderCircle size={13} className="spin" /> : <Mail size={13} />}
                         {findingHunterPersonKey === personKey ? "Searching…" : "Find work email"}
