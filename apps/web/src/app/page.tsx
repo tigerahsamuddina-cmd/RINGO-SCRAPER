@@ -1346,6 +1346,22 @@ function DashboardWorkspace() {
     (job) => job.status === "running" || job.status === "queued" || job.status === "cancelling"
   ) || null;
 
+  const geoapifySupportedIndustries = new Set([
+    "electrician",
+    "electrical",
+    "it services",
+    "information technology",
+  ]);
+  const geoapifyUnsupportedIndustries = Array.from(new Set([
+    activeCampaign?.industry,
+    ...(activeCampaign?.targeting?.industries || []),
+    ...(activeCampaign?.targeting?.sub_industries || []),
+  ].filter((industry): industry is string => (
+    !!industry && !["general", "other"].includes(industry.trim().toLowerCase())
+  )))).filter((industry) => (
+    !geoapifySupportedIndustries.has(industry.trim().toLowerCase())
+  ));
+
   useEffect(() => {
     setSelectedLeadIds([]);
     setSelectedLead(null);
@@ -2449,6 +2465,17 @@ function DashboardWorkspace() {
                       </label>;
                     })}
                   </div>
+                  {selectedDiscoveryProviders.includes("Geoapify") && geoapifyUnsupportedIndustries.length > 0 && (
+                    <div className="discovery-provider-warning" role="note">
+                      <strong>Geoapify category coverage is limited.</strong>
+                      <span>
+                        It does not have dedicated Places categories for {geoapifyUnsupportedIndustries.slice(0, 4).join(", ")}
+                        {geoapifyUnsupportedIndustries.length > 4 ? " and other selected trades" : ""}.
+                        RINGO will skip those Geoapify searches instead of scanning unrelated services.
+                        For these trades, select Overture Maps or configured Foursquare Places as well.
+                      </span>
+                    </div>
+                  )}
                   {discoveryLimit > 200 && (
                     <div className="builder-help" style={{ marginTop: 12, padding: "10px 12px", border: "1px solid var(--border)", borderRadius: 10 }}>
                       {selectedDiscoveryProviders.includes("Overture Maps") || selectedDiscoveryProviders.includes("Geoapify")
@@ -2705,7 +2732,13 @@ function DashboardWorkspace() {
               {activeJob && (
                 <div className={`discovery-live-banner ${activeJob.status === "cancelling" ? "is-cancelling" : ""}`} role="status" aria-live="polite">
                   <div className="discovery-live-art" aria-hidden="true">
-                    <span className="discovery-live-orbit discovery-live-orbit-outer" />
+                    <span className="discovery-live-orbit discovery-live-orbit-outer">
+                      <span className="discovery-live-satellite">
+                        <span className="discovery-live-satellite-wing satellite-wing-left" />
+                        <span className="discovery-live-satellite-core" />
+                        <span className="discovery-live-satellite-wing satellite-wing-right" />
+                      </span>
+                    </span>
                     <span className="discovery-live-orbit discovery-live-orbit-inner" />
                     <Image src="/ringo-logo.png" alt="" width={62} height={62} />
                   </div>
