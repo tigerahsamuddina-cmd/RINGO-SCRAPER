@@ -3,6 +3,9 @@ from __future__ import annotations
 import csv
 import io
 import json
+import re
+from html.parser import HTMLParser
+from urllib.parse import urlparse
 from datetime import datetime, timedelta, timezone
 
 from fastapi import APIRouter, BackgroundTasks, Depends, HTTPException, Query, Response
@@ -1707,6 +1710,136 @@ def validate_campaign_leads(
     return report
 
 
+
+
+
+class _CompanyPageParser(HTMLParser):
+    """Extract visible page text and JSON-LD blocks without executing page content."""
+
+    def __init__(self):
+        super().__init__(convert_charrefs=True)
+        self.title_parts = []
+        self.text_parts = []
+        self.json_ld_parts = []
+        self._in_title = False
+        self._in_json_ld = False
+        self._skip_depth = 0
+
+    def handle_starttag(self, tag, attrs):
+        attrs = dict(attrs)
+        if tag.lower() in {"script", "style", "noscript"}:
+            if tag.lower() == "script" and "ld+json" in (attrs.get("type") or "").lower():
+                self._in_json_ld = True
+            else:
+                self._skip_depth += 1
+        elif tag.lower() == "title":
+            self._in_title = True
+
+    def handle_endtag(self, tag):
+        if tag.lower() == "title":
+            self._in_title = False
+        elif tag.lower() == "script" and self._in_json_ld:
+            self._in_json_ld = False
+        elif tag.lower() in {"script", "style", "noscript"} and self._skip_depth:
+            self._skip_depth -= 1
+
+    def handle_data(self, data):
+        value = (data or "").strip()
+        if not value:
+            return
+        if self._in_json_ld:
+            self.json_ld_parts.append(value)
+        elif self._in_title:
+            self.title_parts.append(value)
+        elif not self._skip_depth:
+            self.text_parts.append(value)
+
+
+def _verify_company_domain_identity(lead, html, final_url):
+    """Require a company-name match plus corroborating public signals."""
+    parser = _CompanyPageParser()
+    try:
+        parser.feed(html or "")
+    except Exception:
+        pass
+
+    page_text = " ".join(parser.title_parts + parser.text_parts)
+    page_norm = re.sub(r"[^a-z0-9]+", " ", page_text.lower())
+    company = (getattr(lead, "company_name", None) or "").strip()
+    company_tokens = [t for t in re.findall(r"[a-z0-9]+", company.lower()) if len(t) > 2]
+    name_match = bool(company_tokens) and (
+        re.sub(r"[^a-z0-9]+", " ", company.lower()).strip() in page_norm
+        or sum(1 for token in company_tokens if token in page_norm) >= max(1, (len(company_tokens) + 1) // 2)
+    )
+
+    schema_names = []
+    schema_phones = []
+    schema_emails = []
+
+    def collect_schema(value):
+        if isinstance(value, list):
+            for item in value:
+                collect_schema(item)
+        elif isinstance(value, dict):
+            name = value.get("name")
+            if isinstance(name, str) and name.strip():
+                schema_names.append(name.strip())
+            telephone = value.get("telephone")
+            if isinstance(telephone, str):
+                schema_phones.append(re.sub(r"\D", "", telephone))
+            email = value.get("email")
+            if isinstance(email, str):
+                schema_emails.append(email.lower().replace("mailto:", "").strip())
+            for key, child in value.items():
+                if key in {"@graph", "mainEntity", "publisher", "provider"}:
+                    collect_schema(child)
+
+    for block in parser.json_ld_parts:
+        try:
+            collect_schema(json.loads(block))
+        except (TypeError, ValueError):
+            continue
+
+    lead_phone = re.sub(r"\D", "", str(getattr(lead, "phone", "") or ""))
+    phone_match = bool(lead_phone and len(lead_phone) >= 7 and any(
+        lead_phone[-10:] in phone or phone[-10:] in lead_phone
+        for phone in schema_phones if len(phone) >= 7
+    ))
+    lead_email = str(getattr(lead, "email", "") or "").lower().strip()
+    email_domain = lead_email.rsplit("@", 1)[-1] if "@" in lead_email else ""
+    email_match = bool(email_domain and "." in email_domain and (
+        email_domain in (urlparse(final_url).hostname or "").lower()
+        or any(email_domain in email for email in schema_emails)
+    ))
+
+    location_values = [
+        getattr(lead, "city", None),
+        getattr(lead, "state", None),
+        getattr(lead, "address", None),
+    ]
+    location_terms = [str(v).strip().lower() for v in location_values if v and len(str(v).strip()) > 2]
+    location_match = any(term in page_norm for term in location_terms)
+
+    score = (55 if name_match else 0) + (25 if phone_match else 0) + (15 if email_match else 0) + (10 if location_match else 0)
+    verified = bool(name_match and score >= 65)
+    return {
+        "status": "verified" if verified else "unverified",
+        "confidence": min(score, 100),
+        "matched_tokens": [token for token in company_tokens if token in page_norm],
+        "signals": {
+            "company_name": name_match,
+            "phone": phone_match,
+            "email_domain": email_match,
+            "location": location_match,
+        },
+        "schema_org_names": schema_names[:10],
+        "checked_url": final_url,
+        "note": (
+            "Company name matched with corroborating public business signals."
+            if verified else
+            "The page responded, but RINGO could not confirm that this domain belongs to the listed company."
+        ),
+    }
 
 
 @router.post("/{campaign_id}/website-opportunities/check")
