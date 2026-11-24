@@ -46,6 +46,27 @@ TRADE_TAGS: dict[str, list[tuple[str, str]]] = {
     "it services": [("office", "it"), ("craft", "computer"), ("shop", "computer")],
     "information technology": [("office", "it"), ("craft", "computer"), ("shop", "computer")],
 }
+TRADE_TAGS.update({
+    "hvac service": HVAC_TAGS,
+    "hvac services": HVAC_TAGS,
+    "heating contractors": HVAC_TAGS,
+    "air conditioning contractors": HVAC_TAGS,
+    "mechanical contractors": HVAC_TAGS,
+    "ventilation contractor": HVAC_TAGS,
+    "ventilation contractors": HVAC_TAGS,
+    "commercial heating": HVAC_TAGS,
+    "residential heating": HVAC_TAGS,
+    "plumbing contractor": [("craft", "plumber"), ("service", "plumber")],
+    "plumbing contractors": [("craft", "plumber"), ("service", "plumber")],
+    "general plumbing contractor": [("craft", "plumber"), ("service", "plumber")],
+    "general plumbing contractors": [("craft", "plumber"), ("service", "plumber")],
+    "roofers": ROOFING_TAGS,
+    "roofing service": ROOFING_TAGS,
+    "roofing services": ROOFING_TAGS,
+    "roof installation": ROOFING_TAGS,
+    "home services": [],
+    "construction": [],
+})
 
 
 class OpenStreetMapTransientError(RuntimeError):
@@ -66,7 +87,8 @@ class OpenStreetMapProvider:
 
     @classmethod
     def supports_industry(cls, industry: str) -> bool:
-        return bool(str(industry or "").strip())
+        normalized = str(industry or "").casefold().strip()
+        return bool(TRADE_TAGS.get(normalized))
 
     @classmethod
     def industry_search_key(cls, industry: str):
@@ -409,6 +431,10 @@ class OpenStreetMapProvider:
         return results
 
     def search(self, industry: str, location: str, limit: int) -> list[DiscoveryResult]:
+        normalized = str(industry or "").casefold().strip()
+        if not TRADE_TAGS.get(normalized):
+            return []
+
         headers = {"User-Agent": settings.osm_user_agent, "Accept": "application/json"}
         timeout = httpx.Timeout(min(settings.provider_timeout_seconds, 12.0))
         with httpx.Client(headers=headers, timeout=timeout, follow_redirects=False) as client:

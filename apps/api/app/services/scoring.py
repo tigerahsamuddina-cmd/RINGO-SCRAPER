@@ -52,9 +52,9 @@ def assess_industry_match(
             target_value = str(value).strip()
             key = target_value.casefold()
             if any(term in key for term in (
-                "hvac", "air conditioning", "heating", "plumbing",
-                "plumber", "roofing", "roofer", "electrical",
-                "electrician",
+                "hvac", "air conditioning", "heating", "ventilation",
+                "mechanical", "cooling", "refrigeration", "plumbing",
+                "plumber", "roofing", "roofer", "electrical", "electrician",
             )):
                 supported_targets.append(target_value)
         if supported_targets:
@@ -108,7 +108,11 @@ def assess_industry_match(
     if (
         "hvac" in target_words
         or "air conditioning" in target
-        or ("heating" in target and "cooling" in target)
+        or "heating" in target
+        or "ventilation" in target
+        or "mechanical" in target
+        or "cooling" in target
+        or "refrigeration" in target
     ):
         industry_key = "hvac"
     elif "plumbing" in target or "plumber" in target_words:
@@ -165,10 +169,21 @@ def assess_industry_match(
                 "hvac_service",
                 "air conditioning contractor",
                 "heating, ventilating and air conditioning contractor",
+                "heating contractor",
+                "heating contractors",
+                "air conditioning contractor",
+                "air conditioning contractors",
                 "mechanical contractor",
+                "mechanical contractors",
+                "ventilation contractor",
+                "ventilation contractors",
+                "refrigeration contractor",
             ),
             "service": (
                 "hvac",
+                "heating",
+                "cooling",
+                "ventilation",
                 "air conditioning",
                 "air conditioner repair",
                 "ac repair",
@@ -178,6 +193,9 @@ def assess_industry_match(
                 "furnace repair",
                 "heat pump",
                 "duct cleaning",
+                "mechanical services",
+                "ventilation services",
+                "refrigeration services",
             ),
         },
         "plumbing": {

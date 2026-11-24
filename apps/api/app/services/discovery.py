@@ -30,6 +30,10 @@ from app.services.providers import (
     OvertureProvider,
 )
 from app.services.providers.osm import OpenStreetMapTransientError
+from app.services.providers.foursquare import (
+    FoursquareAuthenticationError,
+    FoursquareTransientError,
+)
 
 
 def _merge_unique(old: list | None, new: list | None) -> list:
@@ -782,8 +786,7 @@ def run_discovery_job(
                         db, job, logs, collected, providers_used
                     )
 
-                    if is_osm_provider:
-                        provider_search_count += 1
+                    provider_search_count += 1
 
                     try:
                         items = provider.search(
@@ -915,24 +918,44 @@ def run_discovery_job(
                         if is_osm_provider and isinstance(
                             exc, OpenStreetMapTransientError
                         ):
-                            remaining = max(
-                                0,
-                                search_combinations - provider_search_count,
+                            remaining = max(0, search_combinations - provider_search_count)
+                            logs.append({
+                                "provider": provider.name,
+                                "status": "skipped",
+                                "found": 0,
+                                "message": (
+                                    "Stopped the remaining OpenStreetMap searches after an "
+                                    "upstream timeout or rate limit. "
+                                    f"{remaining} additional combinations were not sent."
+                                ),
+                            })
+                            _persist_job_progress(db, job, logs, collected, providers_used)
+                            stop_provider = True
+                            break
+
+                        if isinstance(exc, (FoursquareAuthenticationError, FoursquareTransientError)):
+                            remaining = max(0, search_combinations - provider_search_count)
+                            reason = (
+                                "an invalid or expired API credential"
+                                if isinstance(exc, FoursquareAuthenticationError)
+                                else "repeated upstream connection failures"
                             )
                             logs.append({
                                 "provider": provider.name,
                                 "status": "skipped",
                                 "found": 0,
                                 "message": (
-                                    "Stopped the remaining OpenStreetMap searches "
-                                    "after an upstream timeout or rate limit. "
-                                    f"{remaining} additional combinations were not "
-                                    "sent, to avoid repeatedly hitting the public endpoint."
+                                    f"Stopped the remaining Foursquare searches after {reason}. "
+                                    f"{remaining} additional combinations were not sent. "
+                                    + (
+                                        "Replace FOURSQUARE_API_KEY in Railway with a valid "
+                                        "Foursquare Places Service API Key."
+                                        if isinstance(exc, FoursquareAuthenticationError)
+                                        else "Foursquare will be tried again on the next discovery run."
+                                    )
                                 ),
                             })
-                            _persist_job_progress(
-                                db, job, logs, collected, providers_used
-                            )
+                            _persist_job_progress(db, job, logs, collected, providers_used)
                             stop_provider = True
                             break
 

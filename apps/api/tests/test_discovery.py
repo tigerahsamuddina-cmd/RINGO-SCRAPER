@@ -8,6 +8,7 @@ from app.models.entities import WebsiteEnrichmentCache
 import app.services.enrichment as website_enrichment
 from app.models import Campaign, DiscoveryJob, Lead
 from app.services.providers.base import DiscoveryResult
+from app.services.providers.foursquare import FoursquareAuthenticationError
 from app.services.providers.overture import OvertureProvider
 import app.services.discovery as discovery
 
@@ -282,6 +283,75 @@ def test_discovery_searches_multiple_locations(monkeypatch):
             log["location"] in MultiLocationProvider.calls
             for log in job.provider_logs
             if log.get("location")
+        )
+
+
+
+def test_foursquare_auth_failure_stops_remaining_campaign_searches(monkeypatch):
+    calls = []
+
+    class UnauthorizedFoursquare(FakeProvider):
+        name = "Foursquare Places"
+
+        @classmethod
+        def supports_industry(cls, industry):
+            return True
+
+        @classmethod
+        def industry_search_key(cls, industry):
+            return industry.casefold().strip()
+
+        def search(self, industry, location, limit):
+            calls.append((industry, location))
+            raise FoursquareAuthenticationError(
+                "Foursquare Places rejected FOURSQUARE_API_KEY (HTTP 401)."
+            )
+
+    monkeypatch.setattr(discovery.settings, "geoapify_api_key", "")
+    monkeypatch.setattr(discovery.settings, "foursquare_api_key", "configured-but-invalid")
+    monkeypatch.setattr(discovery, "FoursquareProvider", UnauthorizedFoursquare)
+
+    with SessionLocal() as db:
+        campaign = Campaign(
+            name="Foursquare credential circuit breaker",
+            industry="Home Services",
+            location="Houston, Texas",
+            targeting={
+                "industries": [
+                    "HVAC Contractors", "Heating Contractors",
+                    "Roofing Contractors", "Plumbing Contractors",
+                ],
+                "cities": ["Houston", "Dallas", "Austin"],
+                "states": ["Texas"],
+                "country": "United States",
+            },
+        )
+        db.add(campaign)
+        db.flush()
+        job = DiscoveryJob(campaign_id=campaign.id, requested_limit=50)
+        db.add(job)
+        db.commit()
+        job_id = job.id
+
+    discovery.run_discovery_job(
+        job_id,
+        SessionLocal,
+        selected_providers=["Foursquare Places"],
+    )
+
+    with SessionLocal() as db:
+        job = db.get(DiscoveryJob, job_id)
+        assert len(calls) == 1
+        assert job.status == "failed"
+        assert any(
+            log.get("status") == "error"
+            and "HTTP 401" in log.get("message", "")
+            for log in job.provider_logs
+        )
+        assert any(
+            log.get("status") == "skipped"
+            and "Replace FOURSQUARE_API_KEY" in log.get("message", "")
+            for log in job.provider_logs
         )
 
 

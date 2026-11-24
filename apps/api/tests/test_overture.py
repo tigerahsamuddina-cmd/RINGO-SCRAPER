@@ -81,6 +81,19 @@ def prepare_search(monkeypatch, provider, rows, place):
         ("Unknown Industry", set()),
     ],
 )
+@pytest.mark.parametrize(
+    "industry",
+    [
+        "Heating Contractors", "Air Conditioning Contractors",
+        "Mechanical Contractors", "Ventilation Contractors",
+        "Commercial HVAC", "Residential HVAC", "Roofing Contractors",
+        "Metal Roofing", "General Contractors", "Construction Companies",
+    ],
+)
+def test_campaign_alias_industries_have_overture_taxonomy(industry):
+    assert OvertureProvider.supports_industry(industry)
+
+
 def test_industry_categories(industry, expected):
     assert OvertureProvider._categories(industry) == expected
 
@@ -404,6 +417,15 @@ def test_search_rejects_excessively_broad_bounding_box(monkeypatch):
 )
 def test_supports_industry(industry, expected):
     assert OvertureProvider.supports_industry(industry) is expected
+
+
+def test_hvac_subtrade_aliases_share_overture_category_key():
+    aliases = (
+        "HVAC Contractors", "Heating Contractors", "Air Conditioning Contractors",
+        "Mechanical Contractors", "Ventilation Contractors",
+        "Commercial HVAC", "Residential HVAC",
+    )
+    assert len({OvertureProvider.industry_search_key(value) for value in aliases}) == 1
 
 
 def test_industry_search_key_groups_category_aliases():

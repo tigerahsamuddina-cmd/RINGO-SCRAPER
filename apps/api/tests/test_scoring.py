@@ -1,4 +1,6 @@
-from app.services.scoring import score_lead
+import pytest
+
+from app.services.scoring import assess_industry_match, score_lead
 
 
 def test_general_manager_matches_executive_department_for_home_services():
@@ -159,3 +161,19 @@ def test_top_candidates_respect_zero_and_invalid_limits():
     assert select_top_candidates(
         candidates, "HVAC", "Houston", "invalid"
     ) == {}
+
+
+
+@pytest.mark.parametrize("target", [
+    "Heating Contractors", "Air Conditioning Contractors",
+    "Mechanical Contractors", "Ventilation Contractors",
+    "Commercial HVAC", "Residential HVAC",
+])
+def test_hvac_campaign_aliases_match_overture_hvac_category(target):
+    lead = {
+        "company_name": "Northside Climate Systems",
+        "industry": "hvac_service",
+        "description": "",
+        "industry_match": True,
+    }
+    assert assess_industry_match(lead, target) is True

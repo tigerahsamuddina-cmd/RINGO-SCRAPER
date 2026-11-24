@@ -245,3 +245,31 @@ def test_trade_aliases_share_precise_osm_search_tags():
     roofing_query = provider._query(30.2672, -97.7431, "Commercial Roofing Contractor", 50)
     assert '["craft"="hvac"]' in hvac_query
     assert '["craft"="roofer"]' in roofing_query
+
+
+
+def test_campaign_trade_aliases_are_supported_and_broad_aliases_are_not():
+    provider = OpenStreetMapProvider()
+
+    for label in (
+        "HVAC Contractors", "Heating Contractors",
+        "Air Conditioning Contractors", "Mechanical Contractors",
+        "Ventilation Contractors", "Commercial HVAC", "Residential HVAC",
+        "Roofing Contractors", "General Plumbing Contractors",
+    ):
+        assert provider.supports_industry(label), label
+
+    assert not provider.supports_industry("Home Services")
+    assert not provider.supports_industry("Construction")
+    assert not provider.supports_industry("Unknown Industry")
+
+
+def test_osm_skips_unsupported_industries_before_geocoding(monkeypatch):
+    provider = OpenStreetMapProvider()
+
+    def unexpected(*args, **kwargs):
+        pytest.fail("Unsupported categories must not trigger public requests.")
+
+    monkeypatch.setattr(provider, "_geocode", unexpected)
+    assert provider.search("Home Services", "Houston, Texas, USA", 50) == []
+    assert provider.search("Construction", "Houston, Texas, USA", 50) == []

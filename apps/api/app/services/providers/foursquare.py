@@ -7,21 +7,57 @@ from app.core.config import settings
 from app.services.providers.base import DiscoveryResult
 from app.services.normalization import normalize_company
 
-HVAC_QUERIES = ("hvac", "heating and air conditioning", "air conditioning contractor", "heating contractor", "mechanical contractor")
-ROOFING_QUERIES = ("roofing contractor", "roofer", "commercial roofing", "residential roofing", "roof repair")
+HVAC_QUERIES = (
+    "hvac", "heating and air conditioning", "air conditioning contractor",
+    "heating contractor", "mechanical contractor",
+)
+ROOFING_QUERIES = (
+    "roofing contractor", "roofer", "commercial roofing",
+    "residential roofing", "roof repair",
+)
+HOME_SERVICES_QUERIES = (
+    "home services", "home improvement contractor", "home repair contractor",
+    "handyman service", "general contractor",
+)
+CONSTRUCTION_QUERIES = (
+    "construction company", "general contractor", "building contractor",
+    "commercial contractor", "residential contractor",
+)
+
 INDUSTRY_QUERY_GROUPS = {
     **{label: HVAC_QUERIES for label in (
-        "hvac", "hvac contractor", "hvac contractors", "commercial hvac",
-        "residential hvac", "commercial hvac contractor", "residential hvac contractor",
-        "heating", "heating contractor", "heating and air conditioning",
-        "air conditioning", "air conditioning contractor", "mechanical contractor"
+        "hvac", "hvac service", "hvac services", "hvac contractor", "hvac contractors",
+        "commercial hvac", "residential hvac", "commercial hvac contractor",
+        "commercial hvac contractors", "residential hvac contractor",
+        "residential hvac contractors", "heating", "heating contractor",
+        "heating contractors", "heating and air conditioning", "air conditioning",
+        "air conditioning contractor", "air conditioning contractors",
+        "mechanical contractor", "mechanical contractors", "ventilation contractor",
+        "ventilation contractors"
     )},
     **{label: ROOFING_QUERIES for label in (
-        "roofing", "roofing contractor", "roofing contractors", "roofer",
+        "roofing", "roofing contractor", "roofing contractors", "roofer", "roofers",
         "commercial roofing", "residential roofing", "commercial roofing contractor",
-        "residential roofing contractor", "metal roofing", "roof repair", "roof installation"
+        "residential roofing contractor", "metal roofing", "roof repair",
+        "roof installation", "roofing services"
+    )},
+    **{label: HOME_SERVICES_QUERIES for label in (
+        "home services", "home service", "home repair", "home improvement"
+    )},
+    **{label: CONSTRUCTION_QUERIES for label in (
+        "construction", "construction company", "construction companies",
+        "general contractor", "general contractors", "building contractor",
+        "building contractors"
     )},
 }
+
+
+class FoursquareAuthenticationError(RuntimeError):
+    """Foursquare rejected the configured Places service credential."""
+
+
+class FoursquareTransientError(RuntimeError):
+    """Foursquare remained unavailable after bounded transient retries."""
 
 
 class FoursquareProvider:
@@ -29,6 +65,7 @@ class FoursquareProvider:
     endpoint = "https://places-api.foursquare.com/places/search"
     api_version = "2025-06-17"
     max_attempts = 3
+    retryable_status_codes = {408, 429, 500, 502, 503, 504}
 
     @classmethod
     def _query_terms(cls, industry: str) -> tuple[str, ...]:
@@ -47,7 +84,14 @@ class FoursquareProvider:
         for attempt in range(self.max_attempts):
             try:
                 response = client.get(self.endpoint, params=params)
-                if response.status_code in {429, 500, 502, 503, 504} and attempt < self.max_attempts - 1:
+
+                if response.status_code in {401, 403}:
+                    raise FoursquareAuthenticationError(
+                        f"Foursquare Places rejected FOURSQUARE_API_KEY (HTTP {response.status_code}). "
+                        "Use a valid Foursquare Places Service API Key."
+                    )
+
+                if response.status_code in self.retryable_status_codes and attempt < self.max_attempts - 1:
                     retry_after = response.headers.get("Retry-After")
                     try:
                         delay = float(retry_after) if retry_after else 2 ** attempt
@@ -55,16 +99,28 @@ class FoursquareProvider:
                         delay = 2 ** attempt
                     time.sleep(min(max(delay, 0), 5))
                     continue
+
                 response.raise_for_status()
                 return response.json()
-            except (httpx.TimeoutException, httpx.NetworkError) as exc:
+
+            except FoursquareAuthenticationError:
+                raise
+            except httpx.TransportError as exc:
                 if attempt < self.max_attempts - 1:
                     time.sleep(min(2 ** attempt, 4))
                     continue
-                raise RuntimeError(f"Foursquare Places request failed after retries ({type(exc).__name__}).") from None
+                raise FoursquareTransientError(
+                    f"Foursquare Places connection failed after retries ({type(exc).__name__})."
+                ) from None
             except httpx.HTTPStatusError as exc:
-                raise RuntimeError(f"Foursquare Places returned HTTP {exc.response.status_code}.") from None
-        raise RuntimeError("Foursquare Places request failed after retries.")
+                status = exc.response.status_code
+                if status in self.retryable_status_codes:
+                    raise FoursquareTransientError(
+                        f"Foursquare Places returned HTTP {status} after retries."
+                    ) from None
+                raise RuntimeError(f"Foursquare Places returned HTTP {status}.") from None
+
+        raise FoursquareTransientError("Foursquare Places request failed after retries.")
 
     def search(self, industry: str, location: str, limit: int) -> list[DiscoveryResult]:
         self.last_warning = None
@@ -95,6 +151,8 @@ class FoursquareProvider:
                 }
                 try:
                     payload = self._request(client, params)
+                except (FoursquareAuthenticationError, FoursquareTransientError):
+                    raise
                 except RuntimeError as exc:
                     errors.append(f"{query}: {exc}")
                     continue
