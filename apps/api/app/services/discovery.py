@@ -545,6 +545,23 @@ def _persist_new_discovery_leads(
     return saved_keys
 
 
+def _finalize_discovery_cancellation(db: Session, job_id: int) -> bool:
+    """Refresh cancellation state and finalize without discarding saved leads."""
+    job = db.scalar(
+        select(DiscoveryJob)
+        .where(DiscoveryJob.id == job_id)
+        .execution_options(populate_existing=True)
+    )
+    if job is None:
+        return True
+    if job.status not in {"cancelling", "cancelled"}:
+        return False
+    job.status = "cancelled"
+    job.finished_at = datetime.now(timezone.utc)
+    db.commit()
+    return True
+
+
 def run_discovery_job(
     job_id: int,
     session_factory,
@@ -557,6 +574,9 @@ def run_discovery_job(
         job = db.get(DiscoveryJob, job_id)
 
         if not job:
+            return
+
+        if _finalize_discovery_cancellation(db, job_id):
             return
 
         campaign = db.get(Campaign, job.campaign_id)
@@ -680,6 +700,8 @@ def run_discovery_job(
                     break
 
                 for location in locations:
+                    if _finalize_discovery_cancellation(db, job_id):
+                        return
                     if (
                         is_osm_provider
                         and provider_search_count >= osm_search_budget
@@ -876,6 +898,8 @@ def run_discovery_job(
                         _persist_job_progress(
                             db, job, logs, collected, providers_used
                         )
+                        if _finalize_discovery_cancellation(db, job_id):
+                            return
 
                     except Exception as exc:
                         progress_entry.update({
@@ -913,6 +937,9 @@ def run_discovery_job(
                 if stop_provider:
                     break
 
+            if _finalize_discovery_cancellation(db, job_id):
+                return
+
             # Commit this provider's discoveries before starting the next
             # provider. The final selection is reconciled after all providers.
             incremental_candidates = select_top_candidates(
@@ -929,6 +956,9 @@ def run_discovery_job(
                     incremental_candidates,
                     saved_during_discovery,
                 )
+
+        if _finalize_discovery_cancellation(db, job_id):
+            return
 
         if any(filter_counts.values()):
             logs.append({
@@ -1238,6 +1268,8 @@ def run_discovery_job(
         db.commit()
 
         # Update discovery job statistics.
+        if _finalize_discovery_cancellation(db, job_id):
+            return
         job = db.get(DiscoveryJob, job_id)
 
         # A successful provider response is a completed run,
