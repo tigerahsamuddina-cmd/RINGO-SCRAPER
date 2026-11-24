@@ -169,7 +169,7 @@ PERSON_NAME_PATTERN = re.compile(
     r"|de|van|von|del|da|dos)){1,3}$"
 )
 
-MAX_PAGE_BYTES = 1_000_000
+MAX_PAGE_BYTES = 2_000_000
 MAX_EMAILS = 10
 MAX_PHONES = 5
 MAX_DECISION_MAKERS = 10
@@ -1366,11 +1366,20 @@ def _fetch_html_with_final_url(client, url, diagnostics=None):
                                 "rate_limited" if status == 429
                                 else "http_server_error" if status >= 500
                                 else "http_timeout" if status in (408, 425)
+                                else "access_denied" if status in (401, 403)
+                                else "website_not_found" if status in (404, 410)
                                 else "http_error"
+                            )
+                            detail = (
+                                "The website denied this request. RINGO will not retry or attempt to bypass the site's access controls."
+                                if status in (401, 403)
+                                else "The requested website page was not found. Check whether the prospect's website URL is outdated."
+                                if status in (404, 410)
+                                else f"Website returned HTTP {status}."
                             )
                             return fail(
                                 category,
-                                f"Website returned HTTP {status}."
+                                detail
                                 + (" Retries were exhausted." if transient else ""),
                                 status=status,
                                 retries_exhausted=transient,
