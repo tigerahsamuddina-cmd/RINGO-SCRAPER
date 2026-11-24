@@ -476,6 +476,15 @@ const PERSONAL_EMAIL_DOMAINS = new Set([
   "protonmail.com", "gmx.com", "mail.com", "yandex.com", "fastmail.com",
 ]);
 
+const EMAIL_FINDER_PROVIDER_SLUGS: Record<string, string> = {
+  "Hunter.io": "hunter",
+  "Prospeo": "prospeo",
+  "Findymail": "findymail",
+  "Dropcontact": "dropcontact",
+  "Snov.io": "snov",
+  "Apollo": "apollo",
+};
+
 function isPersonalEmail(value: string) {
   const domain = value.trim().toLowerCase().split("@").pop() || "";
   return PERSONAL_EMAIL_DOMAINS.has(domain);
@@ -631,6 +640,7 @@ function DashboardWorkspace() {
   const [hunterSelectionMessage, setHunterSelectionMessage] = useState("");
   const [findingHunterPersonKey, setFindingHunterPersonKey] = useState<string | null>(null);
   const [hunterPersonMessages, setHunterPersonMessages] = useState<Record<string, string>>({});
+  const [selectedEmailFinderProviders, setSelectedEmailFinderProviders] = useState<Record<string, string>>({});
   const [refreshing, setRefreshing] = useState(false);
   const [exporting, setExporting] = useState(false);
   const [mobileMenu, setMobileMenu] = useState(false);
@@ -1750,7 +1760,7 @@ function DashboardWorkspace() {
     }
   }
 
-  async function findHunterEmailForPerson(lead: Lead, person: Person) {
+  async function findHunterEmailForPerson(lead: Lead, person: Person, providerName: string) {
     const campaignId = activeId;
     const uiKey = `${lead.id}:${(person.linkedin_url || `${person.name || ""}|${person.title || ""}`).toLowerCase()}`;
     if (!campaignId || !person.name || !lead.website) return;
@@ -1769,8 +1779,13 @@ function DashboardWorkspace() {
     const emailProviders = providers.filter(
       (provider) => provider.category === "Email discovery" && provider.implemented && provider.configured
     );
-    if (!emailProviders.length) {
-      setHunterPersonMessages((current) => ({ ...current, [uiKey]: "No email finder provider is configured on the RINGO backend." }));
+    const selectedProvider = emailProviders.find((provider) => provider.name === providerName);
+    const selectedProviderSlug = EMAIL_FINDER_PROVIDER_SLUGS[providerName];
+    if (!selectedProvider || !selectedProviderSlug) {
+      setHunterPersonMessages((current) => ({
+        ...current,
+        [uiKey]: "Choose one configured email provider before searching.",
+      }));
       return;
     }
     if (person.email) {
@@ -1778,7 +1793,7 @@ function DashboardWorkspace() {
       return;
     }
     if (!window.confirm(
-`Find a work email for ${person.name} at ${lead.company_name}? RINGO will try the configured providers in order: ${emailProviders.map((provider) => provider.name).join(" → ")}. It skips providers that report exhausted credits or rate limits and stops at the first valid company-domain match. No mobile lookup is requested. Apollo may use more than one credit for returned contact data. Continue?`
+`Find a work email for ${person.name} at ${lead.company_name} using ${selectedProvider.name} only? RINGO will not call another provider automatically. If this provider does not find an email, choose a different provider and try again. No mobile lookup is requested. Apollo may use more than one credit for returned contact data. Continue?`
     )) return;
 
     setFindingHunterPersonKey(uiKey);
@@ -1790,6 +1805,7 @@ function DashboardWorkspace() {
         person_title: person.title || "",
       });
       if (person.linkedin_url) params.set("linkedin_url", person.linkedin_url);
+      params.set("provider", selectedProviderSlug);
       const result = await api<{
         email_found: boolean;
         email: string | null;
@@ -3026,7 +3042,13 @@ function DashboardWorkspace() {
                         findingDecisionMakers={enrichingDecisionMakerLeadId === lead.id}
                         onFindEmails={() => void findHunterEmailsForLead(lead)}
                         findingEmails={enrichingHunterLeadId === lead.id}
-                        onFindPersonEmail={(person) => void findHunterEmailForPerson(lead, person)}
+                        onFindPersonEmail={(person, providerName) => void findHunterEmailForPerson(lead, person, providerName)}
+                        emailFinderProviders={providers.filter((provider) => provider.category === "Email discovery" && provider.implemented && provider.configured)}
+                        selectedEmailFinderProviders={selectedEmailFinderProviders}
+                        onSelectPersonEmailProvider={(person, providerName) => {
+                          const personKey = `${lead.id}:${(person.linkedin_url || `${person.name || ""}|${person.title || ""}`).toLowerCase()}`;
+                          setSelectedEmailFinderProviders((current) => ({ ...current, [personKey]: providerName }));
+                        }}
                         findingHunterPersonKey={findingHunterPersonKey}
                         hunterPersonMessages={hunterPersonMessages}
                         emailActionDisabled={!providers.some((p) => p.name === "Hunter.io" && p.implemented && p.configured) || findingHunterPersonKey !== null || enrichingHunter || enrichingHunterLeadId !== null || enrichingHunterSelection || enrichingDecisionMakers || enrichingDecisionMakerLeadId !== null || enrichingDecisionMakerSelection || running || !!activeJob || health !== "online"}
@@ -4476,6 +4498,9 @@ function FragmentLead({
   onFindEmails,
   findingEmails,
   onFindPersonEmail,
+  emailFinderProviders,
+  selectedEmailFinderProviders,
+  onSelectPersonEmailProvider,
   findingHunterPersonKey,
   hunterPersonMessages,
   emailActionDisabled,
@@ -4495,7 +4520,10 @@ function FragmentLead({
   findingDecisionMakers: boolean;
   onFindEmails: () => void;
   findingEmails: boolean;
-  onFindPersonEmail: (person: Person) => void;
+  onFindPersonEmail: (person: Person, providerName: string) => void;
+  emailFinderProviders: Provider[];
+  selectedEmailFinderProviders: Record<string, string>;
+  onSelectPersonEmailProvider: (person: Person, providerName: string) => void;
   findingHunterPersonKey: string | null;
   hunterPersonMessages: Record<string, string>;
   emailActionDisabled: boolean;
@@ -4582,6 +4610,7 @@ function FragmentLead({
             {emailActionMessage && <p className="decision-maker-single-message" role="status" aria-live="polite">{emailActionMessage}</p>}
             {people.length ? people.map((person, index) => {
               const personKey = `${lead.id}:${(person.linkedin_url || `${person.name || ""}|${person.title || ""}`).toLowerCase()}`;
+              const selectedProviderName = selectedEmailFinderProviders[personKey] || "";
               const verification = (person.email_verification_status || "unknown").toLowerCase();
               const badgeTone = verification === "valid" ? "green" : verification === "accept_all" ? "amber" : "neutral";
               return (
@@ -4597,16 +4626,38 @@ function FragmentLead({
                   <div className="decision-maker-person-actions">
                     {person.linkedin_url && <a href={person.linkedin_url} target="_blank" rel="noreferrer">LinkedIn <ExternalLink size={12} /></a>}
                     {!person.email && (
-                      <button
-                        type="button"
-                        className="button button-secondary decision-maker-single-button"
-                        onClick={() => onFindPersonEmail(person)}
-                        disabled={personEmailActionDisabled || !lead.website}
-                        title={!lead.website ? "Add a company domain before searching this person." : personEmailActionDisabled ? "Configure an email finder and wait for other enrichment to finish." : "Try the configured email-finder providers for this decision-maker only."}
-                      >
-                        {findingHunterPersonKey === personKey ? <LoaderCircle size={13} className="spin" /> : <Mail size={13} />}
-                        {findingHunterPersonKey === personKey ? "Searching…" : "Find work email"}
-                      </button>
+                      <>
+                        <select
+                          className="decision-maker-provider-select"
+                          aria-label={`Choose email provider for ${person.name || "this person"}`}
+                          value={selectedProviderName}
+                          disabled={personEmailActionDisabled || emailFinderProviders.length === 0}
+                          onChange={(event) => onSelectPersonEmailProvider(person, event.target.value)}
+                        >
+                          <option value="">Choose provider</option>
+                          {emailFinderProviders.map((provider) => (
+                            <option key={provider.name} value={provider.name}>{provider.name}</option>
+                          ))}
+                        </select>
+                        <button
+                          type="button"
+                          className="button button-secondary decision-maker-single-button"
+                          onClick={() => onFindPersonEmail(person, selectedProviderName)}
+                          disabled={personEmailActionDisabled || !lead.website || !selectedProviderName}
+                          title={
+                            !lead.website
+                              ? "Add a company domain before searching this person."
+                              : !selectedProviderName
+                                ? "Choose which email provider to use first."
+                                : personEmailActionDisabled
+                                  ? "Wait for other enrichment or discovery to finish."
+                                  : `Use ${selectedProviderName} only. RINGO will not call another provider automatically.`
+                          }
+                        >
+                          {findingHunterPersonKey === personKey ? <LoaderCircle size={13} className="spin" /> : <Mail size={13} />}
+                          {findingHunterPersonKey === personKey ? "Searching…" : "Find work email"}
+                        </button>
+                      </>
                     )}
                   </div>
                 </div>
