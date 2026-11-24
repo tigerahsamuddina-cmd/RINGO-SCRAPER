@@ -1815,7 +1815,7 @@ function DashboardWorkspace() {
           ...current,
           [uiKey]: result.pending
             ? `${result.provider || "An email provider"} is still processing this lookup. Click Find work email again later to resume it without starting a duplicate task.`
-            : `No matching work email was returned. Attempts: ${(result.provider_attempts || []).map((attempt) => `${attempt.provider}: ${attempt.status}`).join(" · ") || "No provider results"}.${result.rejection_reason ? ` ${result.rejection_reason}` : ""}`,
+            : `No matching work email was returned. Attempts: ${(result.provider_attempts || []).map((attempt) => `${attempt.provider}: ${attempt.status}`).join(" · ") || "No provider results"}. Estimated credits used: ${result.estimated_credits}${result.estimated_credits_max && result.estimated_credits_max > result.estimated_credits ? `–${result.estimated_credits_max}` : ""}.${result.rejection_reason ? ` ${result.rejection_reason}` : ""}`,
         }));
       }
     } catch (err) {
