@@ -233,8 +233,12 @@ a { color: inherit; }
 .campaign-card-meta { display: flex; flex-direction: column; gap: 9px; margin: 17px 0; padding: 13px 0; border-top: 1px solid #eff2f6; border-bottom: 1px solid #eff2f6; }
 .campaign-card-meta span { display: flex; align-items: center; gap: 7px; color: #77869d; font-size: 9px; }
 .campaign-card-meta svg { color: #9ca9bc; }
-.campaign-card-bottom { display: flex; align-items: center; justify-content: space-between; gap: 5px; color: #98a4b4; font-size: 8px; }
-.campaign-card-bottom button { display: flex; align-items: center; gap: 5px; padding: 0; border: 0; background: transparent; color: #5070df; font-size: 9px; font-weight: 700; }
+.campaign-card-bottom { display: flex; align-items: center; justify-content: space-between; gap: 10px; flex-wrap: wrap; color: #98a4b4; font-size: 8px; }
+.campaign-card-actions { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
+.campaign-card-bottom .campaign-card-edit { display: inline-flex; align-items: center; justify-content: center; gap: 6px; min-height: 30px; padding: 6px 10px; border: 1px solid #d8e0f2; border-radius: 8px; background: #f5f7ff; color: #405fc6; font-size: 10px; font-weight: 800; cursor: pointer; }
+.campaign-card-bottom .campaign-card-edit:hover { background: #eaf0ff; border-color: #b9c9f8; }
+.campaign-card-bottom .campaign-card-open { display: inline-flex; align-items: center; gap: 5px; padding: 6px 0; border: 0; background: transparent; color: #5070df; font-size: 9px; font-weight: 700; cursor: pointer; }
+.campaign-card-bottom .campaign-card-open:hover { color: #294bc0; }
 .large-empty { display: flex; min-height: 250px; flex-direction: column; align-items: center; justify-content: center; text-align: center; padding: 30px; border: 1px dashed #dce4ef; border-radius: 12px; background: #fbfcfe; }
 .large-empty .empty-visual { margin-bottom: 12px; }
 .large-empty h3 { margin: 0; color: #42526b; font: 800 13px var(--ringo-font-display); }

@@ -2450,11 +2450,21 @@ function DashboardWorkspace() {
                         <div className="campaign-card-meta"><span><BriefcaseBusiness size={14} /> {campaign.industry}</span><span><MapPin size={14} /> {campaign.location}</span></div>
                         <div className="campaign-card-bottom">
                           <span>{campaign.id === activeId ? leads.length : "—"} prospects in selected view</span>
-                          <div style={{ display: "flex", alignItems: "center", gap: 14 }}>
-                            <button type="button" className="text-link" onClick={() => openEditCampaign(campaign)}>
-                              <Pencil size={14} /> Edit
+                          <div className="campaign-card-actions">
+                            <button
+                              type="button"
+                              className="campaign-card-edit"
+                              aria-label={`Edit ${campaign.name}`}
+                              onClick={() => openEditCampaign(campaign)}
+                            >
+                              <Pencil size={14} />
+                              <span>Edit campaign</span>
                             </button>
-                            <button onClick={() => { setActiveId(campaign.id); setActiveView("leads"); }}>
+                            <button
+                              type="button"
+                              className="campaign-card-open"
+                              onClick={() => { setActiveId(campaign.id); setActiveView("leads"); }}
+                            >
                               Open campaign <ArrowRight size={14} />
                             </button>
                           </div>
