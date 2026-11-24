@@ -296,8 +296,17 @@ def provider_activity(
             ), else_=0)).label("no_match"),
             func.sum(case((EmailFinderLookup.outcome == "pending", 1), else_=0)).label("pending"),
             func.sum(case((EmailFinderLookup.outcome == "error", 1), else_=0)).label("errors"),
-            func.sum(EmailFinderLookup.estimated_credits).label("estimated_credits"),
-            func.sum(EmailFinderLookup.estimated_credits_max).label("estimated_credits_max"),
+            func.sum(case((
+                EmailFinderLookup.outcome != "pending",
+                EmailFinderLookup.estimated_credits,
+            ), else_=0)).label("estimated_credits"),
+            func.sum(case((
+                EmailFinderLookup.outcome != "pending",
+                EmailFinderLookup.estimated_credits_max,
+            ), else_=0)).label("estimated_credits_max"),
+            func.sum(case((EmailFinderLookup.outcome == "pending", 1), else_=0)).label(
+                "pending_credit_lookups"
+            ),
             func.max(EmailFinderLookup.created_at).label("last_used_at"),
         )
         .where(EmailFinderLookup.created_at >= since)
@@ -323,6 +332,7 @@ def provider_activity(
             "cache_hits": int(row.cache_hits or 0) if row else 0,
             "estimated_credits": int(row.estimated_credits or 0) if row else 0,
             "estimated_credits_max": int(row.estimated_credits_max or 0) if row else 0,
+            "pending_credit_lookups": int(row.pending_credit_lookups or 0) if row else 0,
             "last_used_at": row.last_used_at.isoformat() if row and hasattr(row.last_used_at, "isoformat") else (
                 row.last_used_at if row else None
             ),
@@ -340,8 +350,8 @@ def provider_activity(
         "domain": item.domain,
         "outcome": item.outcome,
         "cached": bool(item.cached),
-        "estimated_credits": int(item.estimated_credits or 0),
-        "estimated_credits_max": int(item.estimated_credits_max or 0),
+        "estimated_credits": None if item.outcome == "pending" else int(item.estimated_credits or 0),
+        "estimated_credits_max": None if item.outcome == "pending" else int(item.estimated_credits_max or 0),
         "duration_ms": int(item.duration_ms or 0),
         "created_at": item.created_at.isoformat() if item.created_at else None,
     } for item in recent_rows]
@@ -351,6 +361,7 @@ def provider_activity(
         for key in (
             "lookups", "api_calls", "found", "no_match", "pending",
             "errors", "cache_hits", "estimated_credits", "estimated_credits_max",
+            "pending_credit_lookups",
         )
     }
     return {
@@ -361,9 +372,11 @@ def provider_activity(
         "recent": recent,
         "note": (
             "RINGO records only lookups initiated from this workspace. Credit figures are adapter estimates, "
-            "not vendor billing statements or live balances. Cached results are separated from provider API calls. "
-            "Check each provider's own dashboard for authoritative usage and remaining credits. Credentials present "
-            "means the required variables exist; it does not prove that a live API request has succeeded."
+            "not vendor billing statements or live balances. Pending asynchronous lookups are excluded from credit "
+            "totals and shown as unknown until a final provider result is returned; this does not mean zero credits. "
+            "Pending counts are recorded attempts, not deduplicated open tasks. Cached results are separated from "
+            "provider API calls. Check each provider's own dashboard for authoritative usage and remaining credits. "
+            "Credentials present means the required variables exist; it does not prove that a live API request has succeeded."
         ),
     }
 

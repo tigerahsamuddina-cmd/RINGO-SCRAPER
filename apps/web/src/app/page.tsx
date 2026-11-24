@@ -429,6 +429,7 @@ type ProviderActivityItem = {
   cache_hits: number;
   estimated_credits: number;
   estimated_credits_max: number;
+  pending_credit_lookups: number;
   last_used_at: string | null;
 };
 
@@ -445,6 +446,7 @@ type ProviderActivity = {
     cache_hits: number;
     estimated_credits: number;
     estimated_credits_max: number;
+    pending_credit_lookups: number;
   };
   providers: ProviderActivityItem[];
   recent: Array<{
@@ -453,8 +455,8 @@ type ProviderActivity = {
     domain: string;
     outcome: string;
     cached: boolean;
-    estimated_credits: number;
-    estimated_credits_max: number;
+    estimated_credits: number | null;
+    estimated_credits_max: number | null;
     duration_ms: number;
     created_at: string | null;
   }>;
@@ -3967,7 +3969,7 @@ function DashboardWorkspace() {
                 <div className="provider-activity-metrics">
                   <div><span>Provider API calls</span><strong>{providerActivity?.totals.api_calls ?? "—"}</strong><small>{providerActivity?.totals.cache_hits ?? 0} cached lookups excluded</small></div>
                   <div><span>Work emails found</span><strong>{providerActivity?.totals.found ?? "—"}</strong><small>From user-selected providers</small></div>
-                  <div><span>Estimated credits</span><strong>{providerActivity ? providerActivity.totals.estimated_credits + (providerActivity.totals.estimated_credits_max > providerActivity.totals.estimated_credits ? "–" + providerActivity.totals.estimated_credits_max : "") : "—"}</strong><small>Provider estimates, not invoices</small></div>
+                  <div><span>Estimated credits</span><strong>{providerActivity ? providerActivity.totals.estimated_credits + (providerActivity.totals.estimated_credits_max > providerActivity.totals.estimated_credits ? "–" + providerActivity.totals.estimated_credits_max : "") : "—"}</strong><small>{providerActivity ? providerActivity.totals.pending_credit_lookups + " pending · credit cost unknown, excluded" : "Provider estimates, not invoices"}</small></div>
                   <div><span>No match / rejected</span><strong>{providerActivity?.totals.no_match ?? "—"}</strong><small>Does not mean the person has no email</small></div>
                 </div>
                 <div className="provider-activity-provider-list">
@@ -3985,7 +3987,7 @@ function DashboardWorkspace() {
                         <span><b>{item.errors}</b> errors</span>
                       </div>
                       <div className="provider-activity-provider-foot">
-                        <span>Estimated credits: {item.estimated_credits}{item.estimated_credits_max > item.estimated_credits ? "–" + item.estimated_credits_max : ""}</span>
+                        <span>Estimated credits: {item.estimated_credits}{item.estimated_credits_max > item.estimated_credits ? "–" + item.estimated_credits_max : ""}{item.pending_credit_lookups > 0 ? " · " + item.pending_credit_lookups + " pending excluded" : ""}</span>
                         <span>Last used: {item.last_used_at ? formatDate(item.last_used_at) : "No recorded use"}</span>
                       </div>
                     </article>
@@ -4002,7 +4004,7 @@ function DashboardWorkspace() {
                             <td>{item.provider_name}</td>
                             <td><code>{item.domain}</code></td>
                             <td><Badge tone={item.outcome === "found" ? "green" : item.outcome === "error" ? "red" : item.outcome === "pending" ? "blue" : "amber"}>{item.cached ? item.outcome + " · cached" : item.outcome.replaceAll("_", " ")}</Badge></td>
-                            <td>{item.estimated_credits}{item.estimated_credits_max > item.estimated_credits ? "–" + item.estimated_credits_max : ""}</td>
+                            <td>{item.outcome === "pending" ? <span title="The provider has not returned a final result, so the credit cost is not yet known.">Unknown · pending</span> : item.cached ? "0 · cached" : (item.estimated_credits ?? 0) + ((item.estimated_credits_max ?? 0) > (item.estimated_credits ?? 0) ? "–" + item.estimated_credits_max : "")}</td>
                             <td>{item.created_at ? formatDate(item.created_at) : "—"}</td>
                           </tr>
                         ))}</tbody>

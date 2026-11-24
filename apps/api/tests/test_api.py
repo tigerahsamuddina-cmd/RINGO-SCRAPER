@@ -218,6 +218,18 @@ def test_provider_activity_tracks_api_calls_cache_hits_and_estimates():
                     duration_ms=2,
                     created_at=now - timedelta(minutes=1),
                 ),
+                EmailFinderLookup(
+                    provider="dropcontact",
+                    campaign_id=campaign.id,
+                    lead_id=lead.id,
+                    domain="provider-activity.example",
+                    outcome="pending",
+                    cached=False,
+                    estimated_credits=0,
+                    estimated_credits_max=0,
+                    duration_ms=160,
+                    created_at=now - timedelta(seconds=30),
+                ),
             ])
             db.commit()
 
@@ -225,13 +237,20 @@ def test_provider_activity_tracks_api_calls_cache_hits_and_estimates():
 
     assert response.status_code == 200
     payload = response.json()
-    assert payload["totals"]["lookups"] == 2
-    assert payload["totals"]["api_calls"] == 1
+    assert payload["totals"]["lookups"] == 3
+    assert payload["totals"]["api_calls"] == 2
     assert payload["totals"]["cache_hits"] == 1
     assert payload["totals"]["found"] == 1
     assert payload["totals"]["no_match"] == 1
+    assert payload["totals"]["pending"] == 1
+    assert payload["totals"]["pending_credit_lookups"] == 1
     assert payload["totals"]["estimated_credits"] == 1
     hunter = next(item for item in payload["providers"] if item["slug"] == "hunter")
     assert hunter["found"] == 1
     assert hunter["api_calls"] == 1
+    dropcontact = next(item for item in payload["providers"] if item["slug"] == "dropcontact")
+    assert dropcontact["pending_credit_lookups"] == 1
+    pending = next(item for item in payload["recent"] if item["outcome"] == "pending")
+    assert pending["estimated_credits"] is None
+    assert pending["estimated_credits_max"] is None
     assert all("email" not in item and "person_name" not in item for item in payload["recent"])
