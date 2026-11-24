@@ -70,14 +70,14 @@ function websiteDomainIdentitySummary(evidence: Record<string, unknown>): string
   if (discovery?.status === "verified") {
     const candidateUrl = typeof discovery.candidate_url === "string" ? discovery.candidate_url : "";
     let host = candidateUrl;
-    try { host = candidateUrl ? new URL(candidateUrl).hostname.replace(/^www\\./, "") : ""; } catch {}
+    try { host = candidateUrl ? new URL(candidateUrl).hostname.replace(/^www\./, "") : ""; } catch {}
     return host ? `Official domain discovered · ${host}` : "Official domain discovered and verified";
   }
 
   if (discovery?.status === "candidate_needs_review") {
     const candidateUrl = typeof discovery.candidate_url === "string" ? discovery.candidate_url : "";
     let host = candidateUrl;
-    try { host = candidateUrl ? new URL(candidateUrl).hostname.replace(/^www\\./, "") : ""; } catch {}
+    try { host = candidateUrl ? new URL(candidateUrl).hostname.replace(/^www\./, "") : ""; } catch {}
     return host ? `Possible official domain · ${host} (not verified)` : "Possible official domain found · not verified";
   }
 
