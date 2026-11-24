@@ -59,6 +59,19 @@ def prepare_search(monkeypatch, provider, rows, place):
 
 
 @pytest.mark.parametrize(
+    "industry",
+    [
+        "Heating Contractors", "Air Conditioning Contractors",
+        "Mechanical Contractors", "Ventilation Contractors",
+        "Commercial HVAC", "Residential HVAC", "Roofing Contractors",
+        "Metal Roofing", "General Contractors", "Construction Companies",
+    ],
+)
+def test_campaign_alias_industries_have_overture_taxonomy(industry):
+    assert OvertureProvider.supports_industry(industry)
+
+
+@pytest.mark.parametrize(
     ("industry", "expected"),
     [
         ("HVAC", {"hvac_service"}),
@@ -81,19 +94,6 @@ def prepare_search(monkeypatch, provider, rows, place):
         ("Unknown Industry", set()),
     ],
 )
-@pytest.mark.parametrize(
-    "industry",
-    [
-        "Heating Contractors", "Air Conditioning Contractors",
-        "Mechanical Contractors", "Ventilation Contractors",
-        "Commercial HVAC", "Residential HVAC", "Roofing Contractors",
-        "Metal Roofing", "General Contractors", "Construction Companies",
-    ],
-)
-def test_campaign_alias_industries_have_overture_taxonomy(industry):
-    assert OvertureProvider.supports_industry(industry)
-
-
 def test_industry_categories(industry, expected):
     assert OvertureProvider._categories(industry) == expected
 
