@@ -618,6 +618,8 @@ function DashboardWorkspace() {
   const [hunterMessage, setHunterMessage] = useState("");
   const [enrichingHunterLeadId, setEnrichingHunterLeadId] = useState<number | null>(null);
   const [hunterLeadMessages, setHunterLeadMessages] = useState<Record<number, string>>({});
+  const [enrichingHunterSelection, setEnrichingHunterSelection] = useState(false);
+  const [hunterSelectionMessage, setHunterSelectionMessage] = useState("");
   const [refreshing, setRefreshing] = useState(false);
   const [exporting, setExporting] = useState(false);
   const [mobileMenu, setMobileMenu] = useState(false);
@@ -1432,7 +1434,7 @@ function DashboardWorkspace() {
   function toggleLeadSelection(leadId: number) {
     const alreadySelected = selectedLeadIds.includes(leadId);
     if (!alreadySelected && selectedLeadIds.length >= 100) {
-      setError("You can select up to 100 prospects per deletion. Clear some selections first.");
+      setError("You can select up to 100 prospects per bulk action. Clear some selections first.");
       return;
     }
     setSelectedLeadIds((current) => alreadySelected
@@ -1722,6 +1724,73 @@ function DashboardWorkspace() {
       setHunterLeadMessages((current) => ({ ...current, [lead.id]: err instanceof Error ? err.message : "Hunter email search failed." }));
     } finally {
       setEnrichingHunterLeadId(null);
+    }
+  }
+
+  async function findHunterEmailsForSelectedLeads() {
+    const campaignId = activeId;
+    if (campaignId === null || selectedLeadIds.length === 0 || enrichingHunterSelection) return;
+    if (enrichingHunter || enrichingHunterLeadId !== null || enrichingDecisionMakers || enrichingDecisionMakerLeadId !== null || running || activeJob) return;
+
+    const hunterReady = providers.some(
+      (provider) => provider.name === "Hunter.io" && provider.implemented && provider.configured
+    );
+    if (!hunterReady) {
+      setHunterSelectionMessage("Hunter is not configured on the RINGO backend.");
+      return;
+    }
+
+    const selectedLeads = selectedLeadIds
+      .map((id) => leads.find((lead) => lead.id === id))
+      .filter((lead): lead is Lead => Boolean(lead));
+    if (selectedLeads.length !== selectedLeadIds.length) {
+      setHunterSelectionMessage("Some selected prospects are no longer in this campaign. Clear the selection and try again.");
+      return;
+    }
+
+    const withWebsite = selectedLeads.filter((lead) => Boolean(lead.website));
+    const domains = new Set(withWebsite.map((lead) => {
+      try {
+        const raw = lead.website!.startsWith("http") ? lead.website! : `https://${lead.website}`;
+        return new URL(raw).hostname.replace(/^www\\./i, "").toLowerCase();
+      } catch {
+        return "";
+      }
+    }).filter(Boolean));
+    if (domains.size === 0) {
+      setHunterSelectionMessage("None of the selected companies has a usable website domain to search.");
+      return;
+    }
+
+    const confirmed = window.confirm(
+      `Search Hunter.io for ${selectedLeads.length} selected companies? ${withWebsite.length} have websites across ${domains.size} unique domains. Cached results are reused. Each uncached domain returning 1–10 emails may use one Hunter credit. Continue?`
+    );
+    if (!confirmed) return;
+
+    setEnrichingHunterSelection(true);
+    setHunterSelectionMessage("");
+    setError("");
+    try {
+      const leadQuery = selectedLeadIds.map((id) => `lead_ids=${encodeURIComponent(id)}`).join("&");
+      const result = await api<{
+        companies_considered: number;
+        domains_searched: number;
+        cache_hits: number;
+        emails_found: number;
+        emails_added: number;
+        estimated_credits: number;
+        errors: number;
+        skipped: number;
+      }>(`/campaigns/${campaignId}/hunter-domain-search?${leadQuery}`, { method: "POST" });
+
+      await Promise.all([refreshCampaign(campaignId), refreshOverview()]);
+      setHunterSelectionMessage(
+        `Hunter processed ${result.companies_considered} selected companies: ${result.domains_searched} new domains searched, ${result.cache_hits} cached results reused, ${result.emails_found} emails found and ${result.emails_added} added. Estimated credits: ${result.estimated_credits}. Skipped: ${result.skipped}. Errors: ${result.errors}.`
+      );
+    } catch (err) {
+      setHunterSelectionMessage(err instanceof Error ? err.message : "Hunter could not search the selected companies.");
+    } finally {
+      setEnrichingHunterSelection(false);
     }
   }
 
@@ -2697,16 +2766,34 @@ function DashboardWorkspace() {
                 <div className="lead-selection-toolbar">
                   <span>{selectedLeadIds.length ? selectedLeadIds.length + " prospect(s) selected" : "Select prospects using the checkboxes."}</span>
                   <div>
-                    <small>Up to 100 per delete</small>
+                    <small>Up to 100 selected</small>
                     {selectedLeadIds.length > 0 && (
-                      <button className="button button-danger" type="button" onClick={() => void deleteSelectedLeads()} disabled={deletingLeads || !!activeJob}>
-                        {deletingLeads ? <LoaderCircle size={15} className="spin" /> : <Trash2 size={15} />}
-                        {deletingLeads ? "Deleting…" : "Delete selected (" + selectedLeadIds.length + ")"}
-                      </button>
+                      <>
+                        <button
+                          className="button button-secondary"
+                          type="button"
+                          onClick={() => void findHunterEmailsForSelectedLeads()}
+                          disabled={
+                            enrichingHunterSelection || enrichingHunter || enrichingHunterLeadId !== null ||
+                            enrichingDecisionMakers || enrichingDecisionMakerLeadId !== null || running || !!activeJob ||
+                            health !== "online" ||
+                            !providers.some((provider) => provider.name === "Hunter.io" && provider.implemented && provider.configured)
+                          }
+                          title="Search Hunter.io for only the selected companies. Cached domains are reused."
+                        >
+                          {enrichingHunterSelection ? <LoaderCircle size={15} className="spin" /> : <Mail size={15} />}
+                          {enrichingHunterSelection ? "Searching selected…" : "Find emails for selected (" + selectedLeadIds.length + ")"}
+                        </button>
+                        <button className="button button-danger" type="button" onClick={() => void deleteSelectedLeads()} disabled={deletingLeads || !!activeJob || enrichingHunterSelection}>
+                          {deletingLeads ? <LoaderCircle size={15} className="spin" /> : <Trash2 size={15} />}
+                          {deletingLeads ? "Deleting…" : "Delete selected (" + selectedLeadIds.length + ")"}
+                        </button>
+                      </>
                     )}
                   </div>
                 </div>
               )}
+              {hunterSelectionMessage && <div className="inline-progress decision-maker-result" role="status" aria-live="polite"><Mail size={15} />{hunterSelectionMessage}</div>}
               {deleteMessage && <div className="inline-progress decision-maker-result" role="status"><CheckCircle2 size={15} />{deleteMessage}</div>}
               <div className="table-wrap">
                 <table className={`lead-table ${user.role === "owner" ? "lead-table-selectable" : ""}`}>
