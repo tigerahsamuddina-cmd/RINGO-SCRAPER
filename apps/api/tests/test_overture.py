@@ -230,7 +230,7 @@ def test_search_maps_overture_records(monkeypatch):
         30.5,
         0.70,
         "hvac_service",
-        200,
+        999,
     ]
 
     assert "confidence >= ?" in connection.query
@@ -400,3 +400,22 @@ def test_industry_search_key_groups_category_aliases():
         OvertureProvider.industry_search_key("Roofing")
         == OvertureProvider.industry_search_key("Residential Roofing")
     )
+
+
+def test_search_supports_large_result_limits_and_caps_at_one_thousand(monkeypatch):
+    provider = OvertureProvider()
+    connection = prepare_search(
+        monkeypatch,
+        provider,
+        [],
+        {
+            "boundingbox": ["30.1", "30.5", "-97.9", "-97.5"],
+        },
+    )
+
+    assert provider.search("HVAC", "Austin, Texas, USA", 1000) == []
+    assert connection.parameters[-1] == 1000
+
+    assert provider.search("HVAC", "Austin, Texas, USA", 5000) == []
+    assert connection.parameters[-1] == 1000
+
