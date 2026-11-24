@@ -38,6 +38,7 @@ from app.services import enrichment as website_enrichment
 import httpx
 from app.services.open_data_enrichment import enrich_public_company_data
 from app.services.website_intelligence import analyze_website_external_signals
+from app.services.official_domain_discovery import discover_official_domains
 
 
 router = APIRouter(
@@ -2167,6 +2168,41 @@ def check_website_opportunities(
             "No-website status requires independent official-domain discovery; "
             "this check does not infer it from a missing directory URL."
         ),
+    }
+
+
+@router.post("/{campaign_id}/website-opportunities/discover-domains")
+def discover_campaign_official_domains(
+    campaign_id: int,
+    limit: int = Query(default=100, ge=1, le=500),
+    db: Session = Depends(get_db),
+):
+    """Discover and verify alternate company domains from public business records.
+
+    Candidate domains are never saved as official until the fetched website passes
+    RINGO's company identity verifier. Search-engine scraping and anti-bot bypasses
+    are intentionally excluded.
+    """
+    campaign = db.get(Campaign, campaign_id)
+    if campaign is None:
+        raise HTTPException(404, "Campaign not found")
+
+    leads = list(db.scalars(
+        select(Lead)
+        .where(Lead.campaign_id == campaign_id)
+        .order_by(Lead.score.desc(), Lead.company_name.asc())
+        .limit(limit)
+    ).all())
+
+    report = discover_official_domains(
+        leads,
+        verify_identity=_verify_company_domain_identity,
+        fallback_location=campaign.location,
+    )
+    db.commit()
+    return {
+        "campaign_id": campaign_id,
+        **report,
     }
 
 
