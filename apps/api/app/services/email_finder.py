@@ -143,7 +143,7 @@ def _verification(value) -> str:
         return "valid"
     if status in {"accept_all", "acceptall", "catch_all", "catchall"}:
         return "accept_all"
-    if status in {"invalid", "undeliverable", "bad", "disposable"}:
+    if status in {"invalid", "not_valid", "undeliverable", "bad", "disposable"}:
         return "invalid"
     return "unknown"
 
@@ -167,6 +167,8 @@ def _candidate(
     verification = _verification(verification_value or nested_status or person.get("email_status"))
     if not email:
         return {"status": "not_found", "reason": "No email returned."}
+    if verification == "invalid":
+        return {"status": "rejected", "reason": "Provider marked the email as invalid or undeliverable."}
     if not is_valid_business_email(email):
         return {"status": "rejected", "reason": "Provider returned an invalid or personal email address."}
 
@@ -283,7 +285,7 @@ def _prospeo_find(domain: str, full_name: str, linkedin_url: str | None) -> dict
     status, payload = _request(
         "POST", PROSPEO_URL,
         headers={"X-KEY": settings.prospeo_api_key.strip(), "Accept": "application/json"},
-        json={"data": data},
+        json={"data": data, "only_verified_email": True},
     )
     if status >= 400 or payload.get("error") is True:
         return _error_outcome("prospeo", status, payload)
