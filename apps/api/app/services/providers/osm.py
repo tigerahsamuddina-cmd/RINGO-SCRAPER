@@ -10,6 +10,7 @@ from threading import Lock
 import httpx
 from app.core.config import settings
 from app.services.providers.base import DiscoveryResult
+from app.services.normalization import normalize_company
 
 
 TRADE_TAGS: dict[str, list[tuple[str, str]]] = {
@@ -212,6 +213,170 @@ class OpenStreetMapProvider:
                 ])
         selector_block = "\n".join(selectors)
         return f"[out:json][timeout:25];({selector_block});out center tags {min(limit, 200)};"
+
+    @staticmethod
+    def _domain_lookup_variants(company_name: str) -> list[str]:
+        """Build conservative exact-name variants for public business listings."""
+        raw = re.sub(r"\s+", " ", str(company_name or "")).strip()
+        if not raw:
+            return []
+        variants = [raw]
+        core = re.sub(
+            r"\s+(?:incorporated|inc|llc|ltd|limited|corp|corporation|company|co)\.?$",
+            "",
+            raw,
+            flags=re.IGNORECASE,
+        ).strip()
+        if core and core.casefold() != raw.casefold():
+            variants.append(core)
+        if " - " in raw:
+            prefix = raw.split(" - ", 1)[0].strip()
+            if prefix:
+                variants.append(prefix)
+        result = []
+        seen = set()
+        for value in variants:
+            key = normalize_company(value)
+            if key and key not in seen:
+                result.append(value)
+                seen.add(key)
+        return result
+
+    def lookup_company_domains(
+        self,
+        company_names: list[str],
+        location: str,
+        limit: int = 100,
+    ) -> list[dict]:
+        """Look up exact business-name matches with published website tags.
+
+        This uses the public Overpass dataset, not a search-engine result scraper.
+        Queries are bounded to one geocoded locality and use the provider's
+        shared request pacing to protect community infrastructure.
+        """
+        aliases = []
+        alias_to_key = {}
+        for company_name in company_names or []:
+            key = normalize_company(company_name)
+            if not key:
+                continue
+            for alias in self._domain_lookup_variants(company_name):
+                alias_key = normalize_company(alias)
+                if alias_key and alias_key not in alias_to_key:
+                    aliases.append(alias)
+                    alias_to_key[alias_key] = key
+
+        if not aliases:
+            return []
+
+        # Keep one request bounded even for large campaigns.
+        aliases = aliases[:40]
+        escaped = [
+            re.escape(alias).replace('"', r'\"')
+            for alias in aliases
+        ]
+        pattern = "^(?:" + "|".join(escaped) + ")$"
+        ql_pattern = pattern.replace("\\", "\\\\").replace('"', '\\"')
+        headers = {
+            "User-Agent": settings.osm_user_agent,
+            "Accept": "application/json",
+        }
+        timeout = httpx.Timeout(min(settings.provider_timeout_seconds, 12.0))
+
+        with httpx.Client(
+            headers=headers,
+            timeout=timeout,
+            follow_redirects=False,
+        ) as client:
+            place = self._geocode(client, location)
+            addresstype = str(place.get("addresstype", "")).lower()
+            if (
+                addresstype in {"country", "state", "county", "region"}
+                or (
+                    place.get("class") == "boundary"
+                    and place.get("type") == "administrative"
+                )
+            ):
+                return []
+
+            lat, lon = float(place["lat"]), float(place["lon"])
+            radius = 18000
+            selectors = []
+            for key in ("name", "brand"):
+                selectors.append(
+                    f'nwr["{key}"~"{ql_pattern}",i](around:{radius},{lat},{lon});'
+                )
+            query = (
+                "[out:json][timeout:25];("
+                + "".join(selectors)
+                + f");out center tags {min(max(int(limit), 1), 200)};"
+            )
+
+            self._wait_for_overpass_slot()
+            response = self._request(
+                client,
+                "POST",
+                settings.overpass_url,
+                data={"data": query},
+                timeout=httpx.Timeout(
+                    max(1.0, min(float(settings.overpass_request_timeout_seconds), 45.0))
+                ),
+            )
+            payload = response.json()
+
+        results = []
+        seen = set()
+        fallback_address = place.get("address") or {}
+        for element in payload.get("elements", []):
+            tags = element.get("tags") or {}
+            matched_name = None
+            for field in ("name", "brand"):
+                value = str(tags.get(field) or "").strip()
+                if value and normalize_company(value) in alias_to_key:
+                    matched_name = value
+                    break
+            if not matched_name:
+                continue
+
+            website = tags.get("contact:website") or tags.get("website")
+            if not website:
+                continue
+
+            key = (normalize_company(matched_name), str(website).casefold().strip())
+            if key in seen:
+                continue
+            seen.add(key)
+
+            center = element.get("center") or element
+            address_parts = [
+                tags.get("addr:housenumber"),
+                tags.get("addr:street"),
+                tags.get("addr:city"),
+                tags.get("addr:state"),
+                tags.get("addr:postcode"),
+            ]
+            results.append({
+                "company_name": matched_name,
+                "website": website,
+                "city": tags.get("addr:city") or place.get("name"),
+                "region": tags.get("addr:state") or fallback_address.get("state"),
+                "country": tags.get("addr:country") or fallback_address.get("country"),
+                "address": ", ".join(part for part in address_parts if part) or None,
+                "phones": [
+                    value for value in [
+                        tags.get("contact:phone"), tags.get("phone")
+                    ] if value
+                ],
+                "emails": [
+                    value for value in [
+                        tags.get("contact:email"), tags.get("email")
+                    ] if value
+                ],
+                "source_name": self.name,
+                "source_url": f"https://www.openstreetmap.org/{element.get('type')}/{element.get('id')}",
+                "match_field": "name" if tags.get("name") else "brand",
+            })
+        return results
 
     def search(self, industry: str, location: str, limit: int) -> list[DiscoveryResult]:
         headers = {"User-Agent": settings.osm_user_agent, "Accept": "application/json"}
