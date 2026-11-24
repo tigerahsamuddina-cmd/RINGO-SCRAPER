@@ -133,6 +133,53 @@ def test_hunter_email_finder_attaches_email_to_only_the_matching_person(monkeypa
         assert other.emails == []
 
 
+class FakeHunterNoEmailProvider:
+    calls = 0
+
+    def email_finder(self, domain: str, full_name: str, linkedin_url: str | None = None):
+        type(self).calls += 1
+        return {
+            "email": None,
+            "verification_status": "not_found",
+            "provenance": None,
+            "confidence": 0,
+            "source_urls": [],
+        }
+
+
+def test_hunter_person_email_finder_caches_empty_results(monkeypatch):
+    campaign_id, lead_ids = create_campaign_and_leads()
+    with SessionLocal() as db:
+        lead = db.get(Lead, lead_ids[0])
+        lead.decision_makers = [{"name": "Alex Smith", "title": "Owner"}]
+        db.commit()
+
+    monkeypatch.setattr(settings, "hunter_api_key", "unit-test-key")
+    monkeypatch.setattr(settings, "hunter_cache_ttl_days", 14)
+    FakeHunterNoEmailProvider.calls = 0
+    monkeypatch.setattr(campaigns, "HunterProvider", FakeHunterNoEmailProvider)
+
+    with TestClient(app) as client:
+        first = client.post(
+            f"/api/campaigns/{campaign_id}/hunter-email-finder",
+            params={"lead_id": lead_ids[0], "person_name": "Alex Smith", "person_title": "Owner"},
+        )
+        second = client.post(
+            f"/api/campaigns/{campaign_id}/hunter-email-finder",
+            params={"lead_id": lead_ids[0], "person_name": "Alex Smith", "person_title": "Owner"},
+        )
+
+    assert first.status_code == 200, first.text
+    assert second.status_code == 200, second.text
+    assert first.json()["email_found"] is False
+    assert first.json()["estimated_credits"] == 0
+    assert first.json()["cached"] is False
+    assert second.json()["email_found"] is False
+    assert second.json()["cached"] is True
+    assert second.json()["estimated_credits"] == 0
+    assert FakeHunterNoEmailProvider.calls == 1
+
+
 def test_hunter_email_finder_rejects_person_not_in_company_and_other_campaign(monkeypatch):
     campaign_id, lead_ids = create_campaign_and_leads()
     other_campaign_id, other_ids = create_campaign_and_leads()

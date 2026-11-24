@@ -1298,8 +1298,13 @@ def find_hunter_email_for_decision_maker(
                     cache.fetched_at = now
                     cache.expires_at = expires
     except HunterProviderError as exc:
+        status_code = (
+            429 if exc.status_code == 429
+            else 422 if exc.status_code == 451
+            else 502
+        )
         raise HTTPException(
-            status_code=502 if exc.status_code is None else 422,
+            status_code=status_code,
             detail=str(exc),
         ) from exc
 

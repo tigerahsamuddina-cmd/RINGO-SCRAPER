@@ -2603,6 +2603,9 @@ html[data-theme="night"] .lead-drawer-section,html[data-theme="night"] .lead-dra
 .decision-maker-dropdown-info{display:flex;flex:1;flex-direction:column;gap:3px;min-width:0}
 .decision-maker-dropdown-info strong{color:var(--text-primary,#26364b);font-size:11px}
 .decision-maker-dropdown-info span,.decision-maker-dropdown-info small{color:var(--text-muted,#78869a);font-size:10px}
+.person-work-email{display:flex;align-items:center;gap:6px;flex-wrap:wrap}
+.decision-maker-person-actions{display:flex;flex-direction:column;align-items:flex-end;gap:7px;flex-shrink:0}
+.decision-maker-person-actions>a{display:inline-flex;align-items:center;gap:4px;color:var(--accent,#a0783e);font-size:10px;font-weight:700}
 .decision-maker-dropdown-person>a{display:inline-flex;align-items:center;gap:4px;color:var(--accent,#a0783e);font-size:10px;font-weight:700}
 html:is([data-theme="dark"],[data-theme="night"]) .decision-maker-dropdown-row>td{background:#101d2d}
 html:is([data-theme="dark"],[data-theme="night"]) .decision-maker-dropdown{border-color:#34465b;background:#132238}

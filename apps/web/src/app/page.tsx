@@ -1740,7 +1740,7 @@ function DashboardWorkspace() {
 
   async function findHunterEmailForPerson(lead: Lead, person: Person, index: number) {
     const campaignId = activeId;
-    const uiKey = `${lead.id}:${index}`;
+    const uiKey = `${lead.id}:${(person.linkedin_url || `${person.name || ""}|${person.title || ""}`).toLowerCase()}`;
     if (!campaignId || !person.name || !lead.website) return;
     if (
       findingHunterPersonKey !== null ||
@@ -4559,7 +4559,7 @@ function FragmentLead({
             )}
             {emailActionMessage && <p className="decision-maker-single-message" role="status" aria-live="polite">{emailActionMessage}</p>}
             {people.length ? people.map((person, index) => {
-              const personKey = `${lead.id}:${index}`;
+              const personKey = `${lead.id}:${(person.linkedin_url || `${person.name || ""}|${person.title || ""}`).toLowerCase()}`;
               const verification = (person.email_verification_status || "unknown").toLowerCase();
               const badgeTone = verification === "valid" ? "green" : verification === "accept_all" ? "amber" : "neutral";
               return (
