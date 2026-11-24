@@ -1,0 +1,205 @@
+from __future__ import annotations
+
+import httpx
+
+from app.core.config import settings
+from app.services import email_finder
+
+
+class EmptyHunter:
+    def email_finder(self, domain: str, full_name: str, linkedin_url: str | None = None):
+        return {
+            "domain": domain,
+            "requested_name": full_name,
+            "email": None,
+            "verification_status": "not_found",
+            "provenance": None,
+            "confidence": 0,
+            "source_urls": [],
+        }
+
+
+def test_waterfall_skips_exhausted_prospeo_and_uses_findymail(monkeypatch):
+    monkeypatch.setattr(settings, "hunter_api_key", "hunter-test-key")
+    monkeypatch.setattr(settings, "prospeo_api_key", "prospeo-test-key")
+    monkeypatch.setattr(settings, "findymail_api_key", "findymail-test-key")
+    monkeypatch.setattr(settings, "dropcontact_api_key", "")
+    monkeypatch.setattr(settings, "snov_client_id", "")
+    monkeypatch.setattr(settings, "snov_client_secret", "")
+    monkeypatch.setattr(settings, "apollo_api_key", "")
+    monkeypatch.setattr(
+        settings,
+        "email_finder_provider_order",
+        "hunter,prospeo,findymail,dropcontact,snov,apollo",
+    )
+
+    calls = []
+
+    def handler(request):
+        calls.append(request)
+        if request.url.host == "api.prospeo.io":
+            assert request.method == "POST"
+            assert request.headers["x-key"] == "prospeo-test-key"
+            return httpx.Response(
+                400,
+                json={"error": True, "error_code": "INSUFFICIENT_CREDITS"},
+                request=request,
+            )
+        if request.url.host == "app.findymail.com":
+            assert request.method == "POST"
+            assert request.headers["authorization"] == "Bearer findymail-test-key"
+            assert request.url.path == "/api/search/name"
+            return httpx.Response(
+                200,
+                json={
+                    "contact": {
+                        "name": "Alex Smith",
+                        "domain": "acme.example",
+                        "email": "alex.smith@acme.example",
+                    }
+                },
+                request=request,
+            )
+        raise AssertionError(f"Unexpected provider request: {request.url}")
+
+    real_client = httpx.Client
+
+    def mock_client(*args, **kwargs):
+        kwargs["transport"] = httpx.MockTransport(handler)
+        return real_client(*args, **kwargs)
+
+    monkeypatch.setattr(email_finder.httpx, "Client", mock_client)
+
+    result = email_finder.find_person_work_email(
+        "https://www.acme.example/about",
+        "Alex Smith",
+        hunter_provider_cls=EmptyHunter,
+    )
+
+    assert result["email"] == "alex.smith@acme.example"
+    assert result["provider"] == "Findymail"
+    assert [item["provider"] for item in result["provider_attempts"]] == [
+        "Hunter.io",
+        "Prospeo",
+        "Findymail",
+    ]
+    assert [item["status"] for item in result["provider_attempts"]] == [
+        "not_found",
+        "exhausted",
+        "found",
+    ]
+    assert result["estimated_credits"] == 1
+    assert len(calls) == 2
+
+
+def test_waterfall_resumes_dropcontact_task_without_submitting_duplicate(monkeypatch):
+    monkeypatch.setattr(settings, "hunter_api_key", "")
+    monkeypatch.setattr(settings, "prospeo_api_key", "")
+    monkeypatch.setattr(settings, "findymail_api_key", "")
+    monkeypatch.setattr(settings, "dropcontact_api_key", "dropcontact-test-key")
+    monkeypatch.setattr(settings, "snov_client_id", "")
+    monkeypatch.setattr(settings, "snov_client_secret", "")
+    monkeypatch.setattr(settings, "apollo_api_key", "")
+    monkeypatch.setattr(settings, "email_finder_provider_order", "dropcontact")
+
+    calls = []
+
+    def handler(request):
+        calls.append(request)
+        assert request.method == "GET"
+        assert request.url.path.endswith("/request-123")
+        assert request.headers["x-access-token"] == "dropcontact-test-key"
+        return httpx.Response(
+            200,
+            json={
+                "success": True,
+                "error": False,
+                "data": [{
+                    "full_name": "Alex Smith",
+                    "first_name": "Alex",
+                    "last_name": "Smith",
+                    "email": [{
+                        "email": "alex.smith@acme.example",
+                        "qualification": "nominative@pro",
+                    }],
+                }],
+            },
+            request=request,
+        )
+
+    real_client = httpx.Client
+
+    def mock_client(*args, **kwargs):
+        kwargs["transport"] = httpx.MockTransport(handler)
+        return real_client(*args, **kwargs)
+
+    monkeypatch.setattr(email_finder.httpx, "Client", mock_client)
+
+    result = email_finder.find_person_work_email(
+        "acme.example",
+        "Alex Smith",
+        pending_tasks=[{"provider": "dropcontact", "request_id": "request-123"}],
+    )
+
+    assert result["email"] == "alex.smith@acme.example"
+    assert result["provider"] == "Dropcontact"
+    assert result["verification_status"] == "valid"
+    assert len(calls) == 1
+
+
+def test_person_email_validation_rejects_foreign_domain_and_wrong_name(monkeypatch):
+    monkeypatch.setattr(settings, "hunter_api_key", "")
+    monkeypatch.setattr(settings, "prospeo_api_key", "prospeo-test-key")
+    monkeypatch.setattr(settings, "findymail_api_key", "")
+    monkeypatch.setattr(settings, "dropcontact_api_key", "")
+    monkeypatch.setattr(settings, "snov_client_id", "")
+    monkeypatch.setattr(settings, "snov_client_secret", "")
+    monkeypatch.setattr(settings, "apollo_api_key", "")
+    monkeypatch.setattr(settings, "email_finder_provider_order", "prospeo")
+
+    def handler(request):
+        return httpx.Response(
+            200,
+            json={
+                "error": False,
+                "person": {
+                    "full_name": "Alex Other",
+                    "email": {
+                        "email": "alex@outside.example",
+                        "status": "VERIFIED",
+                    },
+                },
+                "company": {"domain": "acme.example"},
+            },
+            request=request,
+        )
+
+    real_client = httpx.Client
+
+    def mock_client(*args, **kwargs):
+        kwargs["transport"] = httpx.MockTransport(handler)
+        return real_client(*args, **kwargs)
+
+    monkeypatch.setattr(email_finder.httpx, "Client", mock_client)
+    result = email_finder.find_person_work_email("acme.example", "Alex Smith")
+
+    assert result["email"] is None
+    assert result["status"] == "not_found"
+    assert result["provider_attempts"][0]["status"] == "rejected"
+
+
+def test_provider_order_lists_only_configured_integrations(monkeypatch):
+    monkeypatch.setattr(settings, "hunter_api_key", "")
+    monkeypatch.setattr(settings, "prospeo_api_key", "prospeo-test-key")
+    monkeypatch.setattr(settings, "findymail_api_key", "")
+    monkeypatch.setattr(settings, "dropcontact_api_key", "dropcontact-test-key")
+    monkeypatch.setattr(settings, "snov_client_id", "snov-client")
+    monkeypatch.setattr(settings, "snov_client_secret", "snov-secret")
+    monkeypatch.setattr(settings, "apollo_api_key", "")
+    monkeypatch.setattr(settings, "email_finder_provider_order", "hunter,prospeo,findymail,dropcontact,snov,apollo")
+
+    assert email_finder.configured_email_provider_names() == [
+        "Prospeo",
+        "Dropcontact",
+        "Snov.io",
+    ]
