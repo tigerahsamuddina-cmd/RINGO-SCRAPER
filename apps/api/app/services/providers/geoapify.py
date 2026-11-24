@@ -13,6 +13,9 @@ from app.services.providers.base import DiscoveryResult
 GEOAPIFY_CATEGORIES = {
     "electrician": "service.electrician",
     "electrical": "service.electrician",
+    "electrical contractor": "service.electrician",
+    "electrical contractors": "service.electrician",
+    "service.electrician": "service.electrician",
     "it services": "office.it",
     "information technology": "office.it",
 }
@@ -20,6 +23,9 @@ GEOAPIFY_CATEGORIES = {
 INDUSTRY_TERMS = {
     "electrician": ("electric", "electrician"),
     "electrical": ("electric", "electrician"),
+    "electrical contractor": ("electric", "electrician", "electrical contractor", "electrical contractors"),
+    "electrical contractors": ("electric", "electrician", "electrical contractor", "electrical contractors"),
+    "service.electrician": ("electric", "electrician", "electrical contractor", "electrical contractors"),
     "it services": ("office.it", "information technology", "computer", "software", "it services", "it support"),
     "information technology": ("office.it", "information technology", "computer", "software", "it services", "it support"),
 }
