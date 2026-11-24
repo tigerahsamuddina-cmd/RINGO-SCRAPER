@@ -502,6 +502,8 @@ function DashboardWorkspace() {
   const [websiteFilter, setWebsiteFilter] = useState("all");
   const [checkingWebsites, setCheckingWebsites] = useState(false);
   const [websiteCheckMessage, setWebsiteCheckMessage] = useState("");
+  const [analyzingWebsiteQuality, setAnalyzingWebsiteQuality] = useState(false);
+  const [websiteQualityMessage, setWebsiteQualityMessage] = useState("");
   const [selectedLead, setSelectedLead] = useState<number | null>(null);
   const [expandedDecisionMakersLead, setExpandedDecisionMakersLead] = useState<number | null>(null);
   const [copiedLeadValue, setCopiedLeadValue] = useState<string | null>(null);
@@ -1365,6 +1367,26 @@ function DashboardWorkspace() {
       setError(err instanceof Error ? err.message : "Website checks could not be completed.");
     } finally {
       setCheckingWebsites(false);
+    }
+  }
+
+  async function runWebsiteQualityAnalysis() {
+    if (activeId === null || analyzingWebsiteQuality) return;
+    setAnalyzingWebsiteQuality(true);
+    setWebsiteQualityMessage("");
+    setError("");
+    try {
+      const result = await api<{ checked: number; counts: Record<string, number>; note: string }>(
+        `/campaigns/${activeId}/website-opportunities/analyze`, { method: "POST" }
+      );
+      setWebsiteQualityMessage(
+        `Analyzed ${result.checked} websites: ${result.counts.needs_improvement || 0} with measurable improvement signals, ${result.counts.no_major_issue_detected || 0} with no major Lighthouse signal, ${result.counts.pending || 0} pending.`
+      );
+      await refreshCampaign(activeId);
+    } catch (err) {
+      setError(err instanceof Error ? err.message : "Website quality analysis could not be completed.");
+    } finally {
+      setAnalyzingWebsiteQuality(false);
     }
   }
 
@@ -2302,13 +2324,41 @@ function DashboardWorkspace() {
                 <div className="search-box"><Search size={16} /><input placeholder="Search companies, people or job titles..." value={search} onChange={(event) => setSearch(event.target.value)} /></div>
                 <div className="toolbar-controls">
                   <div className="filter-box"><SlidersHorizontal size={15} /><select value={statusFilter} onChange={(event) => setStatusFilter(event.target.value)}><option value="active">Active prospects</option><option value="all">All statuses</option><option value="qualified">Qualified</option><option value="needs_review">Needs review</option><option value="company_only">Company only</option></select><ChevronDown size={14} /></div>
-                  <div className="filter-box"><Globe2 size={15} /><select aria-label="Website development filter" value={websiteFilter} onChange={(event) => setWebsiteFilter(event.target.value)}><option value="all">All website statuses</option><option value="broken_website">Confirmed broken website</option><option value="verification_pending">Verification pending</option><option value="no_website_listed">No website listed (verify)</option><option value="has_website">Working website</option></select><ChevronDown size={14} /></div>
+                  <div className="filter-box"><Globe2 size={15} /><select aria-label="Website development filter" value={websiteFilter} onChange={(event) => setWebsiteFilter(event.target.value)}><option value="all">All website statuses</option><option value="broken_website">Confirmed broken website</option><option value="verification_pending">Verification pending</option><option value="no_website_listed">No website listed (verify)</option><option value="has_website">Working website</option><option value="needs_improvement">Needs improvement</option></select><ChevronDown size={14} /></div>
                   <button className="button button-secondary" type="button" onClick={() => void runWebsiteOpportunityCheck()} disabled={checkingWebsites || !!activeJob}>{checkingWebsites ? <LoaderCircle size={15} className="spin" /> : <Globe2 size={15} />}{checkingWebsites ? "Checking…" : "Check websites"}</button>
+                  <button className="button button-secondary" type="button" onClick={() => void runWebsiteQualityAnalysis()} disabled={analyzingWebsiteQuality || !!activeJob}>{analyzingWebsiteQuality ? <LoaderCircle size={15} className="spin" /> : <Gauge size={15} />}{analyzingWebsiteQuality ? "Analyzing…" : "Analyze site quality"}</button>
                   <span className="result-count">{filteredLeads.length} results</span>
                 </div>
               </div>
 
               {websiteCheckMessage && <div className="inline-progress decision-maker-result" role="status"><CheckCircle2 size={15} />{websiteCheckMessage}</div>}
+              {websiteQualityMessage && <div className="inline-progress decision-maker-result" role="status"><CheckCircle2 size={15} />{websiteQualityMessage}</div>}
+              <details style={{ margin: "12px 0 16px", padding: "12px 14px", border: "1px solid var(--border)", borderRadius: 12, background: "var(--surface)" }}>
+                <summary style={{ cursor: "pointer", fontWeight: 650 }}>Free external website tools and verifiers</summary>
+                <div style={{ display: "grid", gridTemplateColumns: "repeat(auto-fit, minmax(220px, 1fr))", gap: 14, marginTop: 14 }}>
+                  <div>
+                    <strong>Find businesses without websites</strong>
+                    <p style={{ margin: "6px 0" }}><a href="https://hygo.ai/tools/businesses-without-websites" target="_blank" rel="noopener noreferrer">Hygo <ExternalLink size={11} /></a></p>
+                    <p style={{ margin: "6px 0" }}><a href="https://gmapscrawl.com/tools/businesses-without-websites" target="_blank" rel="noopener noreferrer">G Maps Crawl <ExternalLink size={11} /></a></p>
+                    <p style={{ margin: "6px 0" }}><a href="https://www.margoleads.io/tools" target="_blank" rel="noopener noreferrer">Margo Leads <ExternalLink size={11} /></a></p>
+                    <small>Use these to find directory listings with no website linked. Confirm the official domain independently before labeling a company as having no website.</small>
+                  </div>
+                  <div>
+                    <strong>Check uptime, HTTP, SSL and DNS</strong>
+                    <p style={{ margin: "6px 0" }}><a href="https://quickstatus.dev/tools/" target="_blank" rel="noopener noreferrer">QuickStatus <ExternalLink size={11} /></a></p>
+                    <p style={{ margin: "6px 0" }}><a href="https://upcheck.so/tools/http-status-checker" target="_blank" rel="noopener noreferrer">Upcheck <ExternalLink size={11} /></a></p>
+                    <p style={{ margin: "6px 0" }}><a href="https://monitor.siops.app/" target="_blank" rel="noopener noreferrer">SIOPS <ExternalLink size={11} /></a></p>
+                    <small>These free public checkers provide additional manual cross-checks. A 403 or bot challenge is not proof that a site is broken.</small>
+                  </div>
+                  <div>
+                    <strong>Check mobile site quality</strong>
+                    <p style={{ margin: "6px 0" }}><a href="https://pagespeed.web.dev/" target="_blank" rel="noopener noreferrer">Google PageSpeed Insights <ExternalLink size={11} /></a></p>
+                    <p style={{ margin: "6px 0" }}><a href="https://domainee.dev/free-apis/website-status-checker" target="_blank" rel="noopener noreferrer">Domainee status API <ExternalLink size={11} /></a> <Badge tone="success">Integrated</Badge></p>
+                    <small>RINGO also runs PageSpeed mobile analysis and a Domainee independent status check from the Analyze site quality button.</small>
+                  </div>
+                </div>
+                <small style={{ display: "block", marginTop: 12, opacity: 0.78 }}>The other providers are opened as external tools because their public free pages do not expose an anonymous bulk-verification API suitable for RINGO. No paid API keys or subscriptions are required for RINGO's built-in checks.</small>
+              </details>
               {user.role === "owner" && (
                 <div className="lead-selection-toolbar">
                   <span>{selectedLeadIds.length ? selectedLeadIds.length + " prospect(s) selected" : "Select prospects using the checkboxes."}</span>

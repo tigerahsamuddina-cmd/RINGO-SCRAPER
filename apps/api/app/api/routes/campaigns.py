@@ -34,6 +34,7 @@ from app.services.enrichment import is_valid_business_email, enrich_candidates
 from app.services import enrichment as website_enrichment
 import httpx
 from app.services.open_data_enrichment import enrich_public_company_data
+from app.services.website_intelligence import analyze_website_external_signals
 
 
 router = APIRouter(
@@ -1848,6 +1849,144 @@ def check_website_opportunities(
         "note": (
             "No-website status requires independent official-domain discovery; "
             "this check does not infer it from a missing directory URL."
+        ),
+    }
+
+
+@router.post("/{campaign_id}/website-opportunities/analyze")
+def analyze_website_opportunities(
+    campaign_id: int,
+    limit: int = Query(default=5, ge=1, le=5),
+    db: Session = Depends(get_db),
+):
+    """Add independent uptime and mobile-quality evidence to existing website leads.
+
+    Only public URLs that pass the same SSRF/public-network guard are sent to
+    external checkers. These provider results never turn a 403 or other
+    inconclusive response into a confirmed broken-site classification.
+    """
+    campaign = db.get(Campaign, campaign_id)
+    if campaign is None:
+        raise HTTPException(404, "Campaign not found")
+
+    leads = list(db.scalars(
+        select(Lead)
+        .where(
+            Lead.campaign_id == campaign_id,
+            Lead.website.is_not(None),
+        )
+        .order_by(Lead.company_name.asc())
+    ).all())
+    if not leads:
+        return {
+            "campaign_id": campaign_id,
+            "checked": 0,
+            "counts": {"needs_improvement": 0, "no_major_issue_detected": 0, "pending": 0},
+            "note": "No prospects with a listed website were available for external analysis.",
+        }
+
+    # Analyze never-checked sites first; after the campaign is covered, refresh
+    # the oldest checks so repeated runs continue to provide value.
+    def has_external_analysis(lead):
+        evidence = lead.website_evidence if isinstance(lead.website_evidence, dict) else {}
+        return bool(evidence.get("external_verification"))
+
+    unchecked = [lead for lead in leads if not has_external_analysis(lead)]
+    selected = (unchecked or leads)[:limit]
+
+    from concurrent.futures import ThreadPoolExecutor, as_completed
+
+    outcomes = {}
+    skipped = 0
+    for lead in selected:
+        normalized = website_enrichment._normalize_website(lead.website or "")
+        if not normalized or not website_enrichment._is_public_url(normalized):
+            outcomes[lead.id] = {
+                "checked_at": datetime.now(timezone.utc).isoformat(),
+                "checked_url": None,
+                "quality_status": "not_analyzed",
+                "providers": {
+                    "domainee": {"provider": "Domainee", "status": "skipped", "reason": "invalid_or_non_public_url"},
+                    "pagespeed": {"provider": "Google PageSpeed Insights", "status": "skipped", "reason": "invalid_or_non_public_url"},
+                },
+            }
+            skipped += 1
+            continue
+        outcomes[lead.id] = {"_future_url": normalized}
+
+    pending = {
+        lead_id: data["_future_url"]
+        for lead_id, data in outcomes.items()
+        if "_future_url" in data
+    }
+    with ThreadPoolExecutor(max_workers=5) as executor:
+        futures = {
+            executor.submit(
+                analyze_website_external_signals,
+                url,
+                timeout_seconds=15.0,
+                pagespeed_api_key=settings.pagespeed_api_key,
+            ): lead_id
+            for lead_id, url in pending.items()
+        }
+        for future in as_completed(futures):
+            lead_id = futures[future]
+            try:
+                outcomes[lead_id] = future.result()
+            except Exception as exc:
+                outcomes[lead_id] = {
+                    "checked_at": datetime.now(timezone.utc).isoformat(),
+                    "quality_status": "not_analyzed",
+                    "providers": {},
+                    "error": type(exc).__name__,
+                }
+
+    counts = {"needs_improvement": 0, "no_major_issue_detected": 0, "pending": skipped}
+    for lead in selected:
+        report = outcomes.get(lead.id, {})
+        evidence = lead.website_evidence if isinstance(lead.website_evidence, dict) else {}
+        evidence["external_verification"] = report
+        lead.website_evidence = evidence
+
+        quality_status = report.get("quality_status")
+        if quality_status == "needs_improvement":
+            lead.website_status = "needs_improvement"
+            scores = (
+                report.get("providers", {})
+                .get("pagespeed", {})
+                .get("scores", {})
+            )
+            low_scores = [
+                f"{name.replace('-', ' ').title()} {score}/100"
+                for name, score in (scores or {}).items()
+                if isinstance(score, int) and score < 60
+            ]
+            lead.website_status_reason = (
+                "Google PageSpeed Insights mobile audit found measurable issues: "
+                + ", ".join(low_scores[:4])
+                + "."
+            )
+            counts["needs_improvement"] += 1
+        elif quality_status == "no_major_issue_detected":
+            if lead.website_status == "needs_improvement":
+                lead.website_status = "has_website"
+            lead.website_status_reason = (
+                "The latest mobile Lighthouse category scores were all 60/100 or higher. "
+                "This does not mean the site has no other issues."
+            )
+            counts["no_major_issue_detected"] += 1
+        else:
+            counts["pending"] += 1
+
+    db.commit()
+    return {
+        "campaign_id": campaign_id,
+        "checked": len(selected),
+        "counts": counts,
+        "note": (
+            "RINGO used Domainee as an independent uptime/HTTP signal and Google PageSpeed "
+            "Insights for mobile performance, accessibility, best-practices and SEO. "
+            "Third-party checker websites without a suitable public bulk API are available as external links in the UI."
         ),
     }
 

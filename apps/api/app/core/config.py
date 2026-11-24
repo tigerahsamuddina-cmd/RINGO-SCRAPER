@@ -35,6 +35,8 @@ class Settings(BaseSettings):
     website_enrichment_timeout_seconds: float = 8.0
     website_enrichment_user_agent: str = "Mozilla/5.0 (compatible; RINGO-SCRAPER/1.0)"
     website_enrichment_cache_ttl_days: int = 30
+    # Optional key increases Google PageSpeed Insights API request allowance.
+    pagespeed_api_key: str = ""
     # Public open-data sources: no subscriptions, paid credits, or API keys.
     open_data_enrichment_enabled: bool = True
     open_data_enrichment_max_leads: int = 50
