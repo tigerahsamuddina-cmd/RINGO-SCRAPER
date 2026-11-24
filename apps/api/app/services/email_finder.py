@@ -225,6 +225,10 @@ def _error_outcome(provider: str, status_code: int, payload: dict) -> dict:
     combined = f"{code} {message}".casefold()
     if status_code == 451 or "opted out" in combined or "opt-out" in combined:
         raise EmailFinderOptOut("This person has opted out of email discovery. RINGO stopped all further provider lookups.")
+    credit_limit_reported = "credit" in combined and any(
+        marker in combined
+        for marker in ("exhausted", "limit", "not enough", "insufficient", "reached", "balance")
+    )
     if (
         status_code == 402
         or status_code == 423
@@ -233,6 +237,7 @@ def _error_outcome(provider: str, status_code: int, payload: dict) -> dict:
         or "not enough credit" in combined
         or "credit balance" in combined
         or "subscription is paused" in combined
+        or credit_limit_reported
     ):
         return {"status": "exhausted", "reason": "Credits are exhausted or the provider subscription is paused."}
     if status_code == 429:
@@ -464,7 +469,7 @@ def _dropcontact_extract(payload: dict, full_name: str, domain: str) -> dict:
                 "dropcontact", full_name, domain,
                 person={"full_name": returned_name or full_name, "email": email},
                 email_value=email,
-                verification_value=("valid" if "pro" in str(qualification or "").casefold() else qualification),
+                verification_value=qualification,
                 source_values=obj.get("sources"),
             )
             if result.get("status") == "found":
