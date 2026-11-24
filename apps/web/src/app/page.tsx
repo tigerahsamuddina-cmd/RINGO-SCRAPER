@@ -53,14 +53,38 @@ type Person = {
 };
 
 function websiteDomainIdentitySummary(evidence: Record<string, unknown>): string | null {
-  const raw = evidence.official_domain_verification;
-  if (!raw || typeof raw !== "object") return null;
-  const verification = raw as Record<string, unknown>;
-  if (verification.status === "verified") {
-    const confidence = typeof verification.confidence === "number" ? ` · ${verification.confidence}% match` : "";
-    return `Company domain verified${confidence}`;
+  const rawVerification = evidence.official_domain_verification;
+  const verification = rawVerification && typeof rawVerification === "object"
+    ? rawVerification as Record<string, unknown>
+    : null;
+  const rawDiscovery = evidence.official_domain_discovery;
+  const discovery = rawDiscovery && typeof rawDiscovery === "object"
+    ? rawDiscovery as Record<string, unknown>
+    : null;
+
+  if (verification?.status === "verified") {
+    const score = typeof verification.confidence === "number" ? ` · evidence score ${verification.confidence}/100` : "";
+    return `Company domain verified${score}`;
   }
-  return "Company domain not yet verified";
+
+  if (discovery?.status === "verified") {
+    const candidateUrl = typeof discovery.candidate_url === "string" ? discovery.candidate_url : "";
+    let host = candidateUrl;
+    try { host = candidateUrl ? new URL(candidateUrl).hostname.replace(/^www\\./, "") : ""; } catch {}
+    return host ? `Official domain discovered · ${host}` : "Official domain discovered and verified";
+  }
+
+  if (discovery?.status === "candidate_needs_review") {
+    const candidateUrl = typeof discovery.candidate_url === "string" ? discovery.candidate_url : "";
+    let host = candidateUrl;
+    try { host = candidateUrl ? new URL(candidateUrl).hostname.replace(/^www\\./, "") : ""; } catch {}
+    return host ? `Possible official domain · ${host} (not verified)` : "Possible official domain found · not verified";
+  }
+
+  if (discovery?.status === "no_match") return "No exact match in public business listings";
+  if (discovery?.status === "provider_unavailable") return "Official-domain lookup temporarily unavailable";
+  if (verification || discovery) return "Company domain not yet verified";
+  return null;
 }
 
 function websiteExternalVerificationSummary(evidence: Record<string, unknown>): string | null {
@@ -553,6 +577,8 @@ function DashboardWorkspace() {
   const [websiteFilter, setWebsiteFilter] = useState("all");
   const [checkingWebsites, setCheckingWebsites] = useState(false);
   const [websiteCheckMessage, setWebsiteCheckMessage] = useState("");
+  const [discoveringDomains, setDiscoveringDomains] = useState(false);
+  const [domainDiscoveryMessage, setDomainDiscoveryMessage] = useState("");
   const [analyzingWebsiteQuality, setAnalyzingWebsiteQuality] = useState(false);
   const [websiteQualityMessage, setWebsiteQualityMessage] = useState("");
   const [selectedLead, setSelectedLead] = useState<number | null>(null);
@@ -1418,6 +1444,29 @@ function DashboardWorkspace() {
       setError(err instanceof Error ? err.message : "Website checks could not be completed.");
     } finally {
       setCheckingWebsites(false);
+    }
+  }
+
+  async function runOfficialDomainDiscovery() {
+    if (activeId === null || discoveringDomains) return;
+    setDiscoveringDomains(true);
+    setDomainDiscoveryMessage("");
+    setError("");
+    try {
+      const result = await api<{
+        checked: number;
+        counts: Record<string, number>;
+        note: string;
+      }>(`/campaigns/${activeId}/website-opportunities/discover-domains`, { method: "POST" });
+      const counts = result.counts || {};
+      setDomainDiscoveryMessage(
+        `Searched ${result.checked} prospects: ${counts.discovered || 0} official domains verified, ${counts.candidate_needs_review || 0} candidates need review, ${counts.no_match || 0} no public-listing match, ${counts.provider_unavailable || 0} lookups unavailable, ${counts.skipped_verified || 0} already verified.`
+      );
+      await refreshCampaign(activeId);
+    } catch (err) {
+      setError(err instanceof Error ? err.message : "Official-domain discovery could not be completed.");
+    } finally {
+      setDiscoveringDomains(false);
     }
   }
 
@@ -2376,13 +2425,15 @@ function DashboardWorkspace() {
                 <div className="toolbar-controls">
                   <div className="filter-box"><SlidersHorizontal size={15} /><select value={statusFilter} onChange={(event) => setStatusFilter(event.target.value)}><option value="active">Active prospects</option><option value="all">All statuses</option><option value="qualified">Qualified</option><option value="needs_review">Needs review</option><option value="company_only">Company only</option></select><ChevronDown size={14} /></div>
                   <div className="filter-box"><Globe2 size={15} /><select aria-label="Website development filter" value={websiteFilter} onChange={(event) => setWebsiteFilter(event.target.value)}><option value="all">All website statuses</option><option value="broken_website">Verified official website broken</option><option value="listed_url_unavailable">Listed URL unavailable (verify official domain)</option><option value="verification_pending">Verification pending</option><option value="no_website_listed">No website listed (verify)</option><option value="has_website">Working website</option><option value="needs_improvement">Needs improvement</option></select><ChevronDown size={14} /></div>
-                  <button className="button button-secondary" type="button" onClick={() => void runWebsiteOpportunityCheck()} disabled={checkingWebsites || !!activeJob}>{checkingWebsites ? <LoaderCircle size={15} className="spin" /> : <Globe2 size={15} />}{checkingWebsites ? "Checking…" : "Check websites"}</button>
-                  <button className="button button-secondary" type="button" onClick={() => void runWebsiteQualityAnalysis()} disabled={analyzingWebsiteQuality || !!activeJob}>{analyzingWebsiteQuality ? <LoaderCircle size={15} className="spin" /> : <Gauge size={15} />}{analyzingWebsiteQuality ? "Analyzing…" : "Analyze site quality"}</button>
+                  <button className="button button-secondary" type="button" onClick={() => void runWebsiteOpportunityCheck()} disabled={checkingWebsites || discoveringDomains || !!activeJob}>{checkingWebsites ? <LoaderCircle size={15} className="spin" /> : <Globe2 size={15} />}{checkingWebsites ? "Checking…" : "Check websites"}</button>
+                  <button className="button button-secondary" type="button" onClick={() => void runOfficialDomainDiscovery()} disabled={discoveringDomains || checkingWebsites || !!activeJob}>{discoveringDomains ? <LoaderCircle size={15} className="spin" /> : <Search size={15} />}{discoveringDomains ? "Finding domains…" : "Find official domains"}</button>
+                  <button className="button button-secondary" type="button" onClick={() => void runWebsiteQualityAnalysis()} disabled={analyzingWebsiteQuality || discoveringDomains || !!activeJob}>{analyzingWebsiteQuality ? <LoaderCircle size={15} className="spin" /> : <Gauge size={15} />}{analyzingWebsiteQuality ? "Analyzing…" : "Analyze site quality"}</button>
                   <span className="result-count">{filteredLeads.length} results</span>
                 </div>
               </div>
 
               {websiteCheckMessage && <div className="inline-progress decision-maker-result" role="status"><CheckCircle2 size={15} />{websiteCheckMessage}</div>}
+              {domainDiscoveryMessage && <div className="inline-progress decision-maker-result" role="status"><CheckCircle2 size={15} />{domainDiscoveryMessage}</div>}
               {websiteQualityMessage && <div className="inline-progress decision-maker-result" role="status"><CheckCircle2 size={15} />{websiteQualityMessage}</div>}
               <details style={{ margin: "12px 0 16px", padding: "12px 14px", border: "1px solid var(--border)", borderRadius: 12, background: "var(--surface)" }}>
                 <summary style={{ cursor: "pointer", fontWeight: 650 }}>Website checks running inside RINGO</summary>
@@ -2390,6 +2441,10 @@ function DashboardWorkspace() {
                   <div>
                     <strong>Website availability</strong>
                     <p style={{ margin: "6px 0" }}>RINGO checks the listed URL directly, follows safe redirects, and retries transient failures. A 403, bot challenge, or unverified dead listing URL is never treated as proof that the company&apos;s official website is broken.</p>
+                  </div>
+                  <div>
+                    <strong>Official-domain discovery</strong>
+                    <p style={{ margin: "6px 0" }}>Use Find official domains to compare exact company names and city-level locations against OpenStreetMap and Overture Maps business listings. RINGO only replaces a prospect&apos;s website after the live page independently matches the company.</p>
                   </div>
                   <div>
                     <strong>Independent status check</strong>
@@ -3821,7 +3876,7 @@ function FragmentLead({
               {website ? <a href={website} target="_blank" rel="noreferrer">{website.replace(/^https?:\/\//, "").replace(/^www\./, "")} <ExternalLink size={11} /></a> : <span>Website not listed</span>}
               <small className={`website-opportunity-status ${lead.website_status}`}>{lead.website_status.replaceAll("_", " ")}</small>
               {lead.website_status_reason && <small title={lead.website_status_reason}>{lead.website_status_reason}</small>}
-              {websiteDomainIdentitySummary(lead.website_evidence) && <small title="RINGO compares homepage company identity with public business details such as company name, phone, email domain and location.">{websiteDomainIdentitySummary(lead.website_evidence)}</small>}
+              {websiteDomainIdentitySummary(lead.website_evidence) && <small title="A verified label requires company-identity evidence. Public-listing candidates remain unverified until the live site is checked.">{websiteDomainIdentitySummary(lead.website_evidence)}</small>}
               {websiteExternalVerificationSummary(lead.website_evidence) && <small title="Independent uptime and mobile quality provider results for this listed URL.">External checks: {websiteExternalVerificationSummary(lead.website_evidence)}</small>}
             </div>
           </div>
