@@ -2736,69 +2736,30 @@ function DashboardWorkspace() {
               {activeJob && (
                 <div className={`discovery-live-banner ${activeJob.status === "cancelling" ? "is-cancelling" : ""}`} role="status" aria-live="polite">
                   <div className="discovery-live-art" aria-hidden="true">
-                    <span className="discovery-live-orbit-plane discovery-live-orbit-plane--primary">
-                      <span className="discovery-live-orbit-spinner discovery-live-orbit-spinner--primary">
-                        <span className="discovery-live-beacon discovery-live-beacon--primary" aria-hidden="true">
-                          <span className="discovery-live-beacon-glow" />
-                          <svg viewBox="0 0 48 58" focusable="false">
-                            <defs>
-                              <linearGradient id="ringo-beacon-gold" x1="0" y1="0" x2="1" y2="1">
-                                <stop offset="0" stopColor="#fff4cf" />
-                                <stop offset=".28" stopColor="#e6bf68" />
-                                <stop offset=".68" stopColor="#a9792d" />
-                                <stop offset="1" stopColor="#f6dfa0" />
-                              </linearGradient>
-                              <radialGradient id="ringo-beacon-lens" cx=".32" cy=".25" r=".8">
-                                <stop offset="0" stopColor="#fff" />
-                                <stop offset=".32" stopColor="#d8f2ff" />
-                                <stop offset=".72" stopColor="#4f9ac5" />
-                                <stop offset="1" stopColor="#173a5b" />
-                              </radialGradient>
-                            </defs>
-                            <path d="M24 2.6C12.2 2.6 4.2 10.7 4.2 21.2c0 13.6 19.8 34.1 19.8 34.1s19.8-20.5 19.8-34.1C43.8 10.7 35.8 2.6 24 2.6Z" fill="#101d31" opacity=".65" transform="translate(0 1.5)" />
-                            <path d="M24 2C12.5 2 4.5 10 4.5 20.7c0 13 19.5 33.3 19.5 33.3s19.5-20.3 19.5-33.3C43.5 10 35.5 2 24 2Z" fill="url(#ringo-beacon-gold)" stroke="#fff0c4" strokeWidth="1.25" />
-                            <path d="M10.4 16.8C12 9.7 17 6.2 23.3 5.8" fill="none" stroke="#fff" strokeOpacity=".72" strokeWidth="2.2" strokeLinecap="round" />
-                            <circle cx="24" cy="20.6" r="10.4" fill="#8b682f" opacity=".5" />
-                            <circle cx="24" cy="19.5" r="8.6" fill="url(#ringo-beacon-lens)" stroke="#fff1c8" strokeWidth="1.2" />
-                            <circle cx="21.1" cy="16.6" r="2.1" fill="#fff" opacity=".88" />
-                            <circle cx="24" cy="19.5" r="2.1" fill="#153653" />
-                            <path d="M17.2 28.1 24 49.2l6.8-21.1" fill="#8f672d" opacity=".3" />
-                          </svg>
-                        </span>
+                    <span className="discovery-live-solar-rays" />
+                    <span className="discovery-live-orbit-plane discovery-live-orbit-plane--outer">
+                      <span className="discovery-live-orbit-spinner discovery-live-orbit-spinner--outer">
+                        <span className="discovery-live-orbit-star discovery-live-orbit-star--large"><svg viewBox="0 0 24 24"><path d="M12 1.2 14.8 8.4 22.5 9.1 16.6 14.1 18.4 21.7 12 17.5 5.6 21.7 7.4 14.1 1.5 9.1 9.2 8.4Z" /></svg></span>
+                        <span className="discovery-live-orbit-star discovery-live-orbit-star--small discovery-live-orbit-star--outer-second"><svg viewBox="0 0 24 24"><path d="M12 1.2 14.8 8.4 22.5 9.1 16.6 14.1 18.4 21.7 12 17.5 5.6 21.7 7.4 14.1 1.5 9.1 9.2 8.4Z" /></svg></span>
                       </span>
                     </span>
-                    <span className="discovery-live-orbit-plane discovery-live-orbit-plane--secondary">
-                      <span className="discovery-live-orbit-spinner discovery-live-orbit-spinner--secondary">
-                        <span className="discovery-live-beacon discovery-live-beacon--secondary" aria-hidden="true">
-                          <span className="discovery-live-beacon-glow" />
-                          <svg viewBox="0 0 48 58" focusable="false">
-                            <defs>
-                              <linearGradient id="ringo-beacon-blue" x1="0" y1="0" x2="1" y2="1">
-                                <stop offset="0" stopColor="#e6f5ff" />
-                                <stop offset=".34" stopColor="#82b9dc" />
-                                <stop offset=".72" stopColor="#32678e" />
-                                <stop offset="1" stopColor="#b8ddf3" />
-                              </linearGradient>
-                              <radialGradient id="ringo-beacon-blue-lens" cx=".3" cy=".24" r=".82">
-                                <stop offset="0" stopColor="#fff" />
-                                <stop offset=".34" stopColor="#c9edff" />
-                                <stop offset=".74" stopColor="#397da8" />
-                                <stop offset="1" stopColor="#102c49" />
-                              </radialGradient>
-                            </defs>
-                            <path d="M24 2.6C12.2 2.6 4.2 10.7 4.2 21.2c0 13.6 19.8 34.1 19.8 34.1s19.8-20.5 19.8-34.1C43.8 10.7 35.8 2.6 24 2.6Z" fill="#071c2e" opacity=".68" transform="translate(0 1.5)" />
-                            <path d="M24 2C12.5 2 4.5 10 4.5 20.7c0 13 19.5 33.3 19.5 33.3s19.5-20.3 19.5-33.3C43.5 10 35.5 2 24 2Z" fill="url(#ringo-beacon-blue)" stroke="#e2f4ff" strokeWidth="1.25" />
-                            <path d="M10.4 16.8C12 9.7 17 6.2 23.3 5.8" fill="none" stroke="#fff" strokeOpacity=".78" strokeWidth="2.2" strokeLinecap="round" />
-                            <circle cx="24" cy="19.5" r="8.6" fill="url(#ringo-beacon-blue-lens)" stroke="#e4f5ff" strokeWidth="1.2" />
-                            <circle cx="21.1" cy="16.6" r="2.1" fill="#fff" opacity=".9" />
-                            <circle cx="24" cy="19.5" r="2.1" fill="#102f4b" />
-                          </svg>
-                        </span>
+                    <span className="discovery-live-orbit-plane discovery-live-orbit-plane--middle">
+                      <span className="discovery-live-orbit-spinner discovery-live-orbit-spinner--middle">
+                        <span className="discovery-live-orbit-star discovery-live-orbit-star--medium"><svg viewBox="0 0 24 24"><path d="M12 1.2 14.8 8.4 22.5 9.1 16.6 14.1 18.4 21.7 12 17.5 5.6 21.7 7.4 14.1 1.5 9.1 9.2 8.4Z" /></svg></span>
+                        <span className="discovery-live-orbit-star discovery-live-orbit-star--tiny discovery-live-orbit-star--middle-second"><svg viewBox="0 0 24 24"><path d="M12 1.2 14.8 8.4 22.5 9.1 16.6 14.1 18.4 21.7 12 17.5 5.6 21.7 7.4 14.1 1.5 9.1 9.2 8.4Z" /></svg></span>
                       </span>
                     </span>
-                    <span className="discovery-live-star discovery-live-star--one" />
-                    <span className="discovery-live-star discovery-live-star--two" />
-                    <Image src="/ringo-logo.png" alt="" width={62} height={62} />
+                    <span className="discovery-live-orbit-plane discovery-live-orbit-plane--inner">
+                      <span className="discovery-live-orbit-spinner discovery-live-orbit-spinner--inner">
+                        <span className="discovery-live-orbit-star discovery-live-orbit-star--small"><svg viewBox="0 0 24 24"><path d="M12 1.2 14.8 8.4 22.5 9.1 16.6 14.1 18.4 21.7 12 17.5 5.6 21.7 7.4 14.1 1.5 9.1 9.2 8.4Z" /></svg></span>
+                      </span>
+                    </span>
+                    <span className="discovery-live-starfield" />
+                    <span className="discovery-live-medallion">
+                      <Image src="/ringo-logo.png" alt="" width={54} height={54} />
+                    </span>
+                    <span className="discovery-live-glint discovery-live-glint--one" />
+                    <span className="discovery-live-glint discovery-live-glint--two" />
                   </div>
                   <div className="discovery-live-copy">
                     <span className="discovery-live-kicker">
