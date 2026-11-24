@@ -2718,6 +2718,21 @@ function DashboardWorkspace() {
                         <div className={`history-icon ${job.status}`}><Activity size={18} /></div>
                         <div className="history-title"><strong>Discovery run #{job.id}</strong><span><CalendarDays size={13} /> {formatDate(job.created_at)}</span></div>
                         <Badge tone={statusTone(job.status)}>{job.status}</Badge>
+                        {(job.status === "running" || job.status === "queued") && (
+                          <button
+                            type="button"
+                            className="button button-secondary"
+                            onClick={() => void cancelDiscoveryRun(job)}
+                            disabled={cancellingJobId !== null}
+                            title="Stop this discovery run after its current provider request finishes"
+                          >
+                            {cancellingJobId === job.id
+                              ? <LoaderCircle size={14} className="spin" />
+                              : <Ban size={14} />}
+                            {cancellingJobId === job.id ? "Cancelling…" : "Cancel run"}
+                          </button>
+                        )}
+                        {job.status === "cancelling" && <Badge tone="warning">Cancelling…</Badge>}
                       </div>
                       <div className="history-stats">
                         <div><span>Discovered</span><strong>{job.discovered_count}</strong></div>
