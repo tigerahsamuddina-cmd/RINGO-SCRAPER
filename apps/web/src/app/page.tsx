@@ -1349,6 +1349,9 @@ function DashboardWorkspace() {
   const geoapifySupportedIndustries = new Set([
     "electrician",
     "electrical",
+    "electrical contractor",
+    "electrical contractors",
+    "service.electrician",
     "it services",
     "information technology",
   ]);
