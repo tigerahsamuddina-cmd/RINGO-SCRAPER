@@ -2375,7 +2375,7 @@ function DashboardWorkspace() {
               )}
               {deleteMessage && <div className="inline-progress decision-maker-result" role="status"><CheckCircle2 size={15} />{deleteMessage}</div>}
               <div className="table-wrap">
-                <table className="lead-table">
+                <table className={`lead-table ${user.role === "owner" ? "lead-table-selectable" : ""}`}>
                   <thead><tr>{user.role === "owner" && <th className="lead-selection-column"><input type="checkbox" aria-label="Select all visible prospects" checked={allVisibleLeadsSelected} onChange={toggleVisibleLeadSelection} disabled={!filteredLeads.length || filteredLeads.length > 100 || deletingLeads || !!activeJob} /></th>}<th>COMPANY</th><th>LOCATION</th><th>COMPANY SIZE</th><th>DECISION-MAKERS</th><th>CONTACT INFO</th><th>SCORE</th><th>STATUS</th></tr></thead>
                   <tbody>
                     {filteredLeads.length === 0 ? (

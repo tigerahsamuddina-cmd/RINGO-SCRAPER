@@ -2704,3 +2704,166 @@ html[data-theme="night"] .decision-maker-dropdown-person{border-color:#292929}
   font-weight: 800;
   color: #36704f;
 }
+
+
+/* Keep the full prospect table visible without a large horizontal pan on desktop. */
+.leads-surface,
+.table-wrap {
+  min-width: 0;
+  max-width: 100%;
+}
+.table-wrap {
+  overflow-x: hidden;
+}
+.lead-table {
+  width: 100%;
+  min-width: 0;
+  table-layout: fixed;
+  white-space: normal;
+}
+.lead-table th,
+.lead-table td {
+  min-width: 0;
+  padding-right: 8px;
+  padding-left: 8px;
+  vertical-align: middle;
+  overflow-wrap: anywhere;
+}
+.lead-table th {
+  white-space: normal;
+  line-height: 1.35;
+  letter-spacing: .45px;
+  font-size: 7px;
+}
+.lead-table td {
+  overflow: hidden;
+}
+.lead-table:not(.lead-table-selectable) th:nth-child(1),
+.lead-table:not(.lead-table-selectable) td:nth-child(1) { width: 19%; }
+.lead-table:not(.lead-table-selectable) th:nth-child(2),
+.lead-table:not(.lead-table-selectable) td:nth-child(2) { width: 12%; }
+.lead-table:not(.lead-table-selectable) th:nth-child(3),
+.lead-table:not(.lead-table-selectable) td:nth-child(3) { width: 10%; }
+.lead-table:not(.lead-table-selectable) th:nth-child(4),
+.lead-table:not(.lead-table-selectable) td:nth-child(4) { width: 18%; }
+.lead-table:not(.lead-table-selectable) th:nth-child(5),
+.lead-table:not(.lead-table-selectable) td:nth-child(5) { width: 22%; }
+.lead-table:not(.lead-table-selectable) th:nth-child(6),
+.lead-table:not(.lead-table-selectable) td:nth-child(6) { width: 8%; }
+.lead-table:not(.lead-table-selectable) th:nth-child(7),
+.lead-table:not(.lead-table-selectable) td:nth-child(7) { width: 11%; }
+
+.lead-table-selectable th:nth-child(1),
+.lead-table-selectable td:nth-child(1) { width: 3%; }
+.lead-table-selectable th:nth-child(2),
+.lead-table-selectable td:nth-child(2) { width: 18%; }
+.lead-table-selectable th:nth-child(3),
+.lead-table-selectable td:nth-child(3) { width: 12%; }
+.lead-table-selectable th:nth-child(4),
+.lead-table-selectable td:nth-child(4) { width: 10%; }
+.lead-table-selectable th:nth-child(5),
+.lead-table-selectable td:nth-child(5) { width: 18%; }
+.lead-table-selectable th:nth-child(6),
+.lead-table-selectable td:nth-child(6) { width: 22%; }
+.lead-table-selectable th:nth-child(7),
+.lead-table-selectable td:nth-child(7) { width: 8%; }
+.lead-table-selectable th:nth-child(8),
+.lead-table-selectable td:nth-child(8) { width: 9%; }
+
+.lead-table .company-cell {
+  width: 100%;
+  min-width: 0;
+  gap: 7px;
+}
+.lead-table .company-copy {
+  flex: 1 1 0;
+  min-width: 0;
+}
+.lead-table .company-name-button {
+  display: block;
+  width: 100%;
+  max-width: 100%;
+  white-space: normal;
+  text-align: left;
+  overflow-wrap: anywhere;
+}
+.lead-table .company-copy > a {
+  display: block;
+  width: 100%;
+  max-width: 100%;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+}
+.lead-table .company-size-cell {
+  min-width: 0;
+  width: 100%;
+}
+.lead-table .company-size-cell strong,
+.lead-table .company-size-cell small {
+  overflow-wrap: anywhere;
+}
+.lead-table .location-cell {
+  width: 100%;
+  max-width: none;
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+.lead-table .people-count-button {
+  display: flex;
+  width: 100%;
+  max-width: 100%;
+  min-width: 0;
+  overflow: hidden;
+}
+.lead-table .people-preview {
+  flex: 1 1 0;
+  min-width: 0;
+  max-width: 100%;
+}
+.lead-table .people-preview b,
+.lead-table .people-preview small {
+  display: block;
+  width: 100%;
+  max-width: 100%;
+  overflow: hidden;
+  white-space: normal;
+  overflow-wrap: anywhere;
+}
+.lead-table .contact-cell {
+  width: 100%;
+  max-width: none;
+  min-width: 0;
+}
+.lead-table .contact-cell > span {
+  width: 100%;
+  max-width: 100%;
+  min-width: 0;
+  white-space: nowrap;
+}
+.lead-table .score-cell {
+  min-width: 0;
+  gap: 5px;
+}
+.lead-table .score-track {
+  width: 28px;
+  flex: 0 1 28px;
+}
+.lead-table .badge {
+  max-width: 100%;
+  white-space: normal;
+  overflow-wrap: anywhere;
+}
+@media (max-width: 900px) {
+  .table-wrap {
+    overflow-x: auto;
+  }
+  .lead-table {
+    min-width: 1050px;
+    table-layout: auto;
+    white-space: nowrap;
+  }
+  .lead-table th,
+  .lead-table td {
+    overflow-wrap: normal;
+  }
+}
