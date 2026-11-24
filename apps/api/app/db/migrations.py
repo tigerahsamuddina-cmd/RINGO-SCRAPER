@@ -192,13 +192,16 @@ def run_migrations(engine: Engine) -> None:
             select(Lead).where(Lead.website_status == "broken_website")
         ).all()
         for lead in legacy_broken:
+            evidence = dict(lead.website_evidence or {})
+            verification = evidence.get("official_domain_verification", {})
+            if isinstance(verification, dict) and verification.get("status") == "verified":
+                continue
             lead.website_status = "listed_url_unavailable"
             lead.website_status_reason = (
                 "The listed URL previously returned HTTP 404/410, but RINGO has not "
                 "verified that it is the company's official domain. Treat this as an "
                 "unavailable listed URL, not a confirmed broken company website."
             )
-            evidence = dict(lead.website_evidence or {})
             evidence["classification_review"] = {
                 "previous_status": "broken_website",
                 "new_status": "listed_url_unavailable",

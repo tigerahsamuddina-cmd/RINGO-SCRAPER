@@ -1750,6 +1750,12 @@ def check_website_opportunities(
 
     for lead in leads:
         checked += 1
+        existing_evidence = dict(lead.website_evidence or {})
+        domain_verification = existing_evidence.get("official_domain_verification", {})
+        official_domain_verified = (
+            isinstance(domain_verification, dict)
+            and domain_verification.get("status") == "verified"
+        )
         if not lead.website:
             lead.website_status = "verification_pending"
             lead.website_status_reason = (
@@ -1817,10 +1823,21 @@ def check_website_opportunities(
         if successful:
             lead.website_status = "has_website"
             lead.website_status_reason = (
-                "The listed URL returned valid HTML. RINGO has not yet independently "
-                "verified that this domain belongs to the company."
+                "The verified official company domain returned valid HTML."
+                if official_domain_verified
+                else (
+                    "The listed URL returned valid HTML. RINGO has not yet independently "
+                    "verified that this domain belongs to the company."
+                )
             )
             counts["has_website"] += 1
+        elif confirmed_not_found and official_domain_verified:
+            lead.website_status = "broken_website"
+            lead.website_status_reason = (
+                "The independently verified official company domain returned HTTP 404/410 "
+                "on two homepage checks."
+            )
+            counts["broken_website"] += 1
         elif confirmed_not_found:
             lead.website_status = "listed_url_unavailable"
             lead.website_status_reason = (
@@ -1841,11 +1858,12 @@ def check_website_opportunities(
             counts["verification_pending"] += 1
 
         lead.website_evidence = {
+            **existing_evidence,
             "checked_url": normalized,
             "checks": diagnostics,
-            "confirmed": successful,
-            "listed_url_unavailable": confirmed_not_found,
-            "official_domain_verified": False,
+            "confirmed": successful or (confirmed_not_found and official_domain_verified),
+            "listed_url_unavailable": confirmed_not_found and not official_domain_verified,
+            "official_domain_verified": official_domain_verified,
         }
         lead.website_checked_at = now
 
