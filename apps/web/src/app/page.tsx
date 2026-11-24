@@ -52,6 +52,17 @@ type Person = {
   confidence?: number;
 };
 
+function websiteDomainIdentitySummary(evidence: Record<string, unknown>): string | null {
+  const raw = evidence.official_domain_verification;
+  if (!raw || typeof raw !== "object") return null;
+  const verification = raw as Record<string, unknown>;
+  if (verification.status === "verified") {
+    const confidence = typeof verification.confidence === "number" ? ` · ${verification.confidence}% match` : "";
+    return `Company domain verified${confidence}`;
+  }
+  return "Company domain not yet verified";
+}
+
 function websiteExternalVerificationSummary(evidence: Record<string, unknown>): string | null {
   const rawReport = evidence.external_verification;
   if (!rawReport || typeof rawReport !== "object") return null;
@@ -3810,7 +3821,8 @@ function FragmentLead({
               {website ? <a href={website} target="_blank" rel="noreferrer">{website.replace(/^https?:\/\//, "").replace(/^www\./, "")} <ExternalLink size={11} /></a> : <span>Website not listed</span>}
               <small className={`website-opportunity-status ${lead.website_status}`}>{lead.website_status.replaceAll("_", " ")}</small>
               {lead.website_status_reason && <small title={lead.website_status_reason}>{lead.website_status_reason}</small>}
-              {websiteExternalVerificationSummary(lead.website_evidence) && <small title="These provider results apply to the listed URL and do not independently verify company-domain ownership.">External checks: {websiteExternalVerificationSummary(lead.website_evidence)}</small>}
+              {websiteDomainIdentitySummary(lead.website_evidence) && <small title="RINGO compares homepage company identity with public business details such as company name, phone, email domain and location.">{websiteDomainIdentitySummary(lead.website_evidence)}</small>}
+              {websiteExternalVerificationSummary(lead.website_evidence) && <small title="Independent uptime and mobile quality provider results for this listed URL.">External checks: {websiteExternalVerificationSummary(lead.website_evidence)}</small>}
             </div>
           </div>
         </td>
