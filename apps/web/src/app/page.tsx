@@ -53,6 +53,7 @@ type Person = {
   email?: string | null;
   email_verification_status?: string | null;
   email_provenance?: string | null;
+  email_provider?: string | null;
   email_confidence?: number | null;
   email_source_urls?: string[];
 };
