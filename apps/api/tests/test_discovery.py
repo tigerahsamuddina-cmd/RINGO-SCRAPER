@@ -1431,3 +1431,47 @@ def test_provider_search_identity_falls_back_to_industry_and_location():
         "HVAC",
         " Houston, Texas ",
     ) == ("hvac", "houston, texas")
+
+def test_api_restart_finishes_cancelled_jobs_and_fails_unfinished_jobs():
+    from app.main import recover_interrupted_discovery_jobs
+
+    with SessionLocal() as db:
+        campaign = Campaign(
+            name="Restart cancellation recovery",
+            industry="Electrical",
+            location="Houston, TX",
+        )
+        db.add(campaign)
+        db.flush()
+        cancelled = DiscoveryJob(
+            campaign_id=campaign.id,
+            requested_limit=4,
+            status="cancelling",
+        )
+        running = DiscoveryJob(
+            campaign_id=campaign.id,
+            requested_limit=50,
+            status="running",
+        )
+        queued = DiscoveryJob(
+            campaign_id=campaign.id,
+            requested_limit=10,
+            status="queued",
+        )
+        db.add_all([cancelled, running, queued])
+        db.commit()
+        cancelled_id, running_id, queued_id = (
+            cancelled.id,
+            running.id,
+            queued.id,
+        )
+
+        recover_interrupted_discovery_jobs(db)
+
+        db.expire_all()
+        assert db.get(DiscoveryJob, cancelled_id).status == "cancelled"
+        assert db.get(DiscoveryJob, cancelled_id).error_message is None
+        assert db.get(DiscoveryJob, running_id).status == "failed"
+        assert db.get(DiscoveryJob, queued_id).status == "failed"
+        assert db.get(DiscoveryJob, cancelled_id).finished_at is not None
+
