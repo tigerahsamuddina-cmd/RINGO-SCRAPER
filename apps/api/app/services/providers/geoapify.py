@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 from math import ceil
+import time
 import httpx
 
 from app.core.config import settings
@@ -38,7 +39,7 @@ PLACES_ENDPOINT = "https://api.geoapify.com/v2/places"
 
 PAGE_SIZE = 100
 MIN_PAGE_SIZE = 20
-MAX_PAGES_PER_AREA = 2
+MAX_PAGES_PER_AREA = 4
 MAX_ADMIN_SUBDIVISIONS = 100
 
 
@@ -60,35 +61,30 @@ class GeoapifyProvider:
 
     def _get_json(self, client, endpoint, params):
         endpoint_path = httpx.URL(endpoint).path
-
-        try:
-            response = client.get(endpoint, params=params)
-            response.raise_for_status()
-            return response.json()
-
-        except httpx.HTTPStatusError as exc:
-            raise RuntimeError(
-                f"Geoapify returned HTTP {exc.response.status_code} "
-                f"from {endpoint_path}"
-            ) from None
-
-        except httpx.TimeoutException as exc:
-            raise RuntimeError(
-                f"Geoapify request timed out ({type(exc).__name__}) "
-                f"at {endpoint_path}"
-            ) from None
-
-        except httpx.NetworkError as exc:
-            raise RuntimeError(
-                f"Geoapify connection failed ({type(exc).__name__}) "
-                f"at {endpoint_path}"
-            ) from None
-
-        except httpx.RequestError as exc:
-            raise RuntimeError(
-                f"Geoapify request failed ({type(exc).__name__}) "
-                f"at {endpoint_path}"
-            ) from None
+        last_error = None
+        for attempt in range(3):
+            try:
+                response = client.get(endpoint, params=params)
+                if response.status_code in {500, 502, 503, 504} and attempt < 2:
+                    time.sleep(min(2 ** attempt, 4))
+                    continue
+                response.raise_for_status()
+                return response.json()
+            except httpx.HTTPStatusError as exc:
+                raise RuntimeError(
+                    f"Geoapify returned HTTP {exc.response.status_code} from {endpoint_path}"
+                ) from None
+            except (httpx.TimeoutException, httpx.NetworkError, httpx.RequestError) as exc:
+                last_error = exc
+                if attempt < 2:
+                    time.sleep(min(2 ** attempt, 4))
+                    continue
+                raise RuntimeError(
+                    f"Geoapify request failed at {endpoint_path} after retries ({type(exc).__name__})."
+                ) from None
+        raise RuntimeError(
+            f"Geoapify request failed at {endpoint_path}: {type(last_error).__name__ if last_error else 'unknown error'}"
+        )
 
     def _resolve_areas(self, client, location):
         payload = self._get_json(

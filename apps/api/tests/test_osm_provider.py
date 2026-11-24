@@ -222,3 +222,26 @@ def test_request_stops_immediately_on_overpass_rate_limit(monkeypatch):
         )
 
     assert client.calls == 1
+
+
+
+def test_trade_aliases_share_precise_osm_search_tags():
+    provider = OpenStreetMapProvider()
+    assert provider.supports_industry("Commercial HVAC Contractor")
+    assert provider.supports_industry("Residential HVAC")
+    assert provider.supports_industry("Commercial Roofing Contractor")
+    assert provider.supports_industry("Metal Roofing")
+    assert (
+        provider.industry_search_key("HVAC")
+        == provider.industry_search_key("Commercial HVAC Contractor")
+        == provider.industry_search_key("Heating and Air Conditioning")
+    )
+    assert (
+        provider.industry_search_key("Roofing")
+        == provider.industry_search_key("Commercial Roofing Contractor")
+        == provider.industry_search_key("Metal Roofing")
+    )
+    hvac_query = provider._query(30.2672, -97.7431, "Commercial HVAC Contractor", 50)
+    roofing_query = provider._query(30.2672, -97.7431, "Commercial Roofing Contractor", 50)
+    assert '["craft"="hvac"]' in hvac_query
+    assert '["craft"="roofer"]' in roofing_query

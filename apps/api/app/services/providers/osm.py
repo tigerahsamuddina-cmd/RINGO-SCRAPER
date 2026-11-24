@@ -13,15 +13,35 @@ from app.services.providers.base import DiscoveryResult
 from app.services.normalization import normalize_company
 
 
+HVAC_TAGS = [
+    ("craft", "hvac"), ("service", "hvac"), ("craft", "heating"),
+    ("craft", "air_conditioning"), ("service", "air_conditioning"),
+]
+ROOFING_TAGS = [
+    ("craft", "roofer"), ("service", "roofer"), ("craft", "roofing"),
+]
 TRADE_TAGS: dict[str, list[tuple[str, str]]] = {
     "plumbing": [("craft", "plumber"), ("service", "plumber")],
     "plumber": [("craft", "plumber"), ("service", "plumber")],
-    "roofing": [("craft", "roofer"), ("service", "roofer")],
-    "roofer": [("craft", "roofer"), ("service", "roofer")],
-    "hvac": [("craft", "hvac"), ("service", "hvac"), ("craft", "heating"), ("craft", "air_conditioning")],
-    "heating and air conditioning": [("craft", "hvac"), ("service", "hvac")],
-    "electrician": [("craft", " electrician".strip()), ("service", "electrician")],
-    "electrical": [("craft", " electrician".strip()), ("service", "electrician")],
+    "residential plumbing": [("craft", "plumber"), ("service", "plumber")],
+    "commercial plumbing": [("craft", "plumber"), ("service", "plumber")],
+    "roofing": ROOFING_TAGS, "roofing contractor": ROOFING_TAGS,
+    "roofing contractors": ROOFING_TAGS, "roofer": ROOFING_TAGS,
+    "commercial roofing": ROOFING_TAGS, "residential roofing": ROOFING_TAGS,
+    "commercial roofing contractor": ROOFING_TAGS,
+    "residential roofing contractor": ROOFING_TAGS,
+    "metal roofing": ROOFING_TAGS, "roof repair": ROOFING_TAGS,
+    "hvac": HVAC_TAGS, "hvac contractor": HVAC_TAGS,
+    "hvac contractors": HVAC_TAGS, "commercial hvac": HVAC_TAGS,
+    "residential hvac": HVAC_TAGS, "commercial hvac contractor": HVAC_TAGS,
+    "residential hvac contractor": HVAC_TAGS, "heating": HVAC_TAGS,
+    "heating contractor": HVAC_TAGS, "heating and air conditioning": HVAC_TAGS,
+    "air conditioning": HVAC_TAGS, "air conditioning contractor": HVAC_TAGS,
+    "mechanical contractor": HVAC_TAGS,
+    "electrician": [("craft", "electrician"), ("service", "electrician")],
+    "electrical": [("craft", "electrician"), ("service", "electrician")],
+    "electrical contractor": [("craft", "electrician"), ("service", "electrician")],
+    "electrical contractors": [("craft", "electrician"), ("service", "electrician")],
     "landscaping": [("craft", "landscaper"), ("service", "landscaping")],
     "it services": [("office", "it"), ("craft", "computer"), ("shop", "computer")],
     "information technology": [("office", "it"), ("craft", "computer"), ("shop", "computer")],
@@ -43,6 +63,16 @@ class OpenStreetMapProvider:
     MAX_RETRY_DELAY_SECONDS = 10.0
     _overpass_request_lock = Lock()
     _last_overpass_request = 0.0
+
+    @classmethod
+    def supports_industry(cls, industry: str) -> bool:
+        return bool(str(industry or "").strip())
+
+    @classmethod
+    def industry_search_key(cls, industry: str):
+        normalized = str(industry or "").casefold().strip()
+        tags = TRADE_TAGS.get(normalized)
+        return tuple(sorted(tags)) if tags else ("generic", normalized)
 
     @staticmethod
     def _retry_delay(

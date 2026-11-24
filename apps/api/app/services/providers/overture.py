@@ -16,10 +16,12 @@ class OvertureProvider:
     name = "Overture Maps"
 
     DATABASE_URL = "https://stac.overturemaps.org/latest.ddb"
-    MIN_CONFIDENCE = 0.70
+    # Confidence measures place existence, not business relevance.
+    # Keep a moderate floor and retain valid places with no confidence score.
+    MIN_CONFIDENCE = 0.45
 
-    # Avoid expensive remote scans for state-wide and country-wide areas.
-    MAX_BBOX_AREA_DEGREES = 25.0
+    # Allow state-scale targets while declining country-scale remote scans.
+    MAX_BBOX_AREA_DEGREES = 250.0
 
     INDUSTRY_CATEGORIES = {
         "hvac": {"hvac_service"},
@@ -380,19 +382,23 @@ class OvertureProvider:
                 AND bbox.xmin <= ?
                 AND bbox.ymax >= ?
                 AND bbox.ymin <= ?
-                AND confidence >= ?
+                AND (confidence IS NULL OR confidence >= ?)
                 AND (
                     operating_status IS NULL
                     OR lower(operating_status)
                         NOT IN ('closed', 'permanently_closed')
                 )
-                AND taxonomy.primary IN ({placeholders})
+                AND (
+                    taxonomy.primary IN ({placeholders})
+                    OR list_has_any(taxonomy.alternates, ?)
+                    OR list_has_any(taxonomy.hierarchy, ?)
+                )
             ORDER BY
                 CASE
                     WHEN COALESCE(array_length(websites), 0) > 0 THEN 1
                     ELSE 0
                 END DESC,
-                confidence DESC
+                confidence DESC NULLS LAST
             LIMIT ?
         """
 
@@ -403,6 +409,8 @@ class OvertureProvider:
             north,
             self.MIN_CONFIDENCE,
             *category_list,
+            category_list,
+            category_list,
             min(max(int(limit), 1), 1000),
         ]
 

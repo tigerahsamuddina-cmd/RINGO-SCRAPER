@@ -228,13 +228,17 @@ def test_search_maps_overture_records(monkeypatch):
         -97.5,
         30.1,
         30.5,
-        0.70,
+        0.45,
         "hvac_service",
+        ["hvac_service"],
+        ["hvac_service"],
         999,
     ]
 
-    assert "confidence >= ?" in connection.query
+    assert "(confidence IS NULL OR confidence >= ?)" in connection.query
     assert "taxonomy.primary IN (?)" in connection.query
+    assert "list_has_any(taxonomy.alternates, ?)" in connection.query
+    assert "list_has_any(taxonomy.hierarchy, ?)" in connection.query
     assert "permanently_closed" in connection.query
     assert "ORDER BY" in connection.query
     assert "array_length(websites)" in connection.query
@@ -353,6 +357,18 @@ def test_get_connection_installs_httpfs_when_load_fails(monkeypatch):
     assert "INSTALL httpfs" in statements
     assert "SET threads=2" in statements
 
+
+
+def test_search_allows_state_sized_bounding_box(monkeypatch):
+    provider = OvertureProvider()
+    connection = prepare_search(
+        monkeypatch,
+        provider,
+        [],
+        {"boundingbox": ["25.0", "36.0", "-107.0", "-93.0"]},
+    )
+    assert provider.search("HVAC", "Texas, USA", 50) == []
+    assert connection.query is not None
 
 
 def test_search_rejects_excessively_broad_bounding_box(monkeypatch):

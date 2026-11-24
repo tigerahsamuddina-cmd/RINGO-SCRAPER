@@ -163,6 +163,7 @@ type ProviderLog = {
   provider: string;
   status: string;
   found?: number;
+  accepted?: number;
   attempted?: number;
   enriched?: number;
   companies_matched?: number;
@@ -2735,8 +2736,8 @@ function DashboardWorkspace() {
               {activeJob && (
                 <div className={`discovery-live-banner ${activeJob.status === "cancelling" ? "is-cancelling" : ""}`} role="status" aria-live="polite">
                   <div className="discovery-live-art" aria-hidden="true">
-                    <span className="discovery-live-orbit-plane">
-                      <span className="discovery-live-orbit-spinner">
+                    <span className="discovery-live-orbit-plane discovery-live-orbit-plane--primary">
+                      <span className="discovery-live-orbit-spinner discovery-live-orbit-spinner--primary">
                         <svg className="discovery-live-satellite" viewBox="0 0 100 56" aria-hidden="true" focusable="false">
                           <defs>
                             <linearGradient id="ringo-solar-cell" x1="0" y1="0" x2="1" y2="1">
@@ -2786,6 +2787,31 @@ function DashboardWorkspace() {
                         </svg>
                       </span>
                     </span>
+                    <span className="discovery-live-orbit-plane discovery-live-orbit-plane--secondary">
+                      <span className="discovery-live-orbit-spinner discovery-live-orbit-spinner--secondary">
+                        <svg className="discovery-live-satellite discovery-live-satellite--secondary" viewBox="0 0 80 42" aria-hidden="true" focusable="false">
+                          <defs>
+                            <linearGradient id="ringo-secondary-panel" x1="0" y1="0" x2="1" y2="1">
+                              <stop offset="0" stopColor="#c6e5ff" />
+                              <stop offset="1" stopColor="#244c76" />
+                            </linearGradient>
+                          </defs>
+                          <g stroke="#a8c5df" strokeWidth="1.2" fill="url(#ringo-secondary-panel)">
+                            <path d="M2 10 25 5 25 35 2 30Z" />
+                            <path d="M55 5 78 10 78 30 55 35Z" />
+                          </g>
+                          <g stroke="#d4e7f7" strokeOpacity=".55" strokeWidth=".7" fill="none">
+                            <path d="M9 8v24M17 6.8v26.4M63 6.8v26.4M71 8v24M2 20h23M55 20h23" />
+                          </g>
+                          <path d="M27 14 33 9h14l6 5v14l-6 5H33l-6-5Z" fill="#c4a05a" stroke="#f2dfb5" strokeWidth="1.2" />
+                          <path d="M33 9h14l4 5H29Z" fill="#edf2f4" stroke="#fff4d3" strokeWidth=".8" />
+                          <circle cx="40" cy="21" r="4.2" fill="#456888" stroke="#d8edff" strokeWidth="1" />
+                          <path d="M40 9V3m-3 1q3-4 6 0" stroke="#f0d99d" strokeWidth="1.2" fill="none" />
+                        </svg>
+                      </span>
+                    </span>
+                    <span className="discovery-live-star discovery-live-star--one" />
+                    <span className="discovery-live-star discovery-live-star--two" />
                     <Image src="/ringo-logo.png" alt="" width={62} height={62} />
                   </div>
                   <div className="discovery-live-copy">
@@ -2869,14 +2895,14 @@ function DashboardWorkspace() {
                               <Badge tone={statusTone(log.status)}>{log.status}</Badge>
                               <span className="log-description">
                                 {log.industry || log.location ? `${[log.industry, log.location].filter(Boolean).join(" · ")} — ` : ""}
-                                {(log.status === "error" || log.status === "skipped") && log.message
+                                {(log.status === "error" || log.status === "skipped" || log.status === "no_data") && log.message
                                   ? log.message
                                   : log.provider === "Campaign Target Filters"
-                                    ? `Missing website: ${log.missing_website ?? 0} · Keyword mismatch: ${log.keyword_mismatch ?? 0} · Excluded keyword: ${log.excluded_keyword ?? 0}`
+                                    ? `Missing website: ${log.missing_website ?? 0} · Included phrase misses kept: ${log.keyword_mismatch ?? 0} · Excluded: ${log.excluded_keyword ?? 0}`
                                     : log.people_found !== undefined
                                       ? `${log.people_found} people found`
                                       : log.found !== undefined
-                                        ? `${log.found} companies found`
+                                        ? `${log.found} returned · ${log.accepted ?? log.found} kept${log.message ? ` · ${log.message}` : ''}`
                                         : log.enriched !== undefined
                                           ? `${log.enriched} websites enriched`
                                           : log.message || "Provider completed"}

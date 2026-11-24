@@ -221,26 +221,13 @@ def _campaign_search_industries(campaign) -> list[str]:
 
 
 def _matches_campaign_keywords(candidate: dict, targeting: dict) -> bool:
+    """Included phrases are search hints; explicit exclusions remain strict."""
     evidence = " ".join(
         str(candidate.get(field) or "")
-        for field in (
-            "company_name",
-            "website",
-            "industry",
-            "description",
-        )
+        for field in ("company_name", "website", "industry", "description")
     ).casefold()
-
-    included = _keyword_target_values(targeting.get("keywords"))
     excluded = _keyword_target_values(targeting.get("excluded_keywords"))
-
-    if included and not any(word.casefold() in evidence for word in included):
-        return False
-
-    if any(word.casefold() in evidence for word in excluded):
-        return False
-
-    return True
+    return not any(word.casefold() in evidence for word in excluded)
 
 
 
@@ -648,10 +635,9 @@ def run_discovery_job(
         logs: list[dict] = []
         providers_used: list[str] = []
 
-        # Allocate the requested lead budget across combinations that
-        # this provider can actually search. Unsupported industry labels must
-        # not dilute the per-query limit. OSM remains capped at four requests.
-        osm_search_budget = 4
+        # Give each category/location search a useful minimum allocation.
+        # Public Overpass remains capped because it is shared infrastructure.
+        osm_search_budget = 6
         provider_limits = {}
         for provider_instance in providers:
             supported_keys = _provider_industry_search_keys(
@@ -666,7 +652,7 @@ def run_discovery_job(
                 )
             provider_limits[provider_instance.name] = (
                 max(
-                    1,
+                    10,
                     (job.requested_limit + eligible_combinations - 1)
                     // eligible_combinations,
                 )
@@ -691,8 +677,8 @@ def run_discovery_job(
 
         saved_during_discovery: set[str] = set()
         # Public Overpass is shared community infrastructure. A broad campaign
-        # can expand into dozens of industry/location combinations, so bound
-        # this provider to four requests per run even when it is selected alone.
+        # can expand into many combinations, so cap each run at six paced
+        # requests even when the provider is selected alone.
         for provider in providers:
             is_osm_provider = provider.name.casefold().startswith("openstreetmap")
             industry_search_key = getattr(
@@ -809,10 +795,8 @@ def run_discovery_job(
                         if provider.name not in providers_used:
                             providers_used.append(provider.name)
 
-                        progress_entry.update({
-                            "status": "success",
-                            "found": len(items),
-                        })
+                        progress_entry["found"] = len(items)
+                        accepted_for_search = 0
 
                         for item in items:
                             candidate = _candidate_dict(
@@ -848,8 +832,9 @@ def run_discovery_job(
                                 word.casefold() in evidence
                                 for word in included_keywords
                             ):
+                                # Category-confirmed results remain valid even if
+                                # the provider omits a literal phrase from its snippet.
                                 filter_counts["keyword_mismatch"] += 1
-                                continue
 
                             if any(
                                 word.casefold() in evidence
@@ -858,6 +843,7 @@ def run_discovery_job(
                                 filter_counts["excluded_keyword"] += 1
                                 continue
 
+                            accepted_for_search += 1
                             key = make_dedupe_key(
                                 candidate["company_name"],
                                 candidate["website"],
@@ -902,6 +888,15 @@ def run_discovery_job(
                                     collected[merged_key] = current
                                     del collected[matching_key]
 
+                        progress_entry.update({
+                            "status": "success" if items else "no_data",
+                            "accepted": accepted_for_search,
+                        })
+                        provider_warning = getattr(provider, "last_warning", None)
+                        if provider_warning:
+                            progress_entry["message"] = str(provider_warning)[:500]
+                        elif not items:
+                            progress_entry["message"] = f"No listings returned for {industry} in {location}."
                         _persist_job_progress(
                             db, job, logs, collected, providers_used
                         )
@@ -972,6 +967,10 @@ def run_discovery_job(
                 "provider": "Campaign Target Filters",
                 "status": "success",
                 **filter_counts,
+                "message": (
+                    "Included-keyword phrase misses were retained for provider-category "
+                    "matches; excluded keywords and require-website remain strict."
+                ),
             })
 
         # Rank the complete provider result pool before using enrichment.

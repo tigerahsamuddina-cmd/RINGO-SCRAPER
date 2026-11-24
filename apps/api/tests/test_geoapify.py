@@ -122,7 +122,7 @@ def test_geoapify_caps_pagination_when_no_matching_places_exist(monkeypatch):
     monkeypatch.setattr(provider, "_get_json", fake_get_json)
 
     assert provider.search("Electrical", "Houston, TX, USA", 1) == []
-    assert calls == [(0, 20), (20, 20)]
+    assert calls == [(0, 20), (20, 20), (40, 20), (60, 20)]
 
 
 def test_geoapify_only_claims_supported_industries():

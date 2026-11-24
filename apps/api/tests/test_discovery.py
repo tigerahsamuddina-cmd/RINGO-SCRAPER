@@ -323,7 +323,7 @@ def test_successful_empty_provider_completes_run_despite_fallback_errors(monkeyp
         assert job.status == "completed"
         assert job.discovered_count == 0
         assert job.error_message is None
-        assert any(log["status"] == "success" for log in job.provider_logs)
+        assert any(log["status"] in {"success", "no_data"} for log in job.provider_logs)
         assert any(log["status"] == "error" for log in job.provider_logs)
 
 
@@ -456,6 +456,73 @@ def test_saved_targeting_drives_discovery(monkeypatch):
         )
         assert filter_log["missing_website"] == 6
         assert filter_log["excluded_keyword"] == 6
+
+
+def test_included_keywords_are_soft_when_provider_category_matches(monkeypatch):
+    candidate = DiscoveryResult(
+        company_name="Northside Climate Systems",
+        website="https://northside-climate.example",
+        industry="hvac_service",
+        city="Austin",
+        description="Residential and commercial heating, ventilation and cooling",
+        source_name="Category provider",
+        industry_match=True,
+        location_match=True,
+    )
+
+    class CategoryProvider(FakeProvider):
+        name = "Category provider"
+        results = [candidate]
+        error = None
+        @classmethod
+        def supports_industry(cls, industry):
+            return True
+        @classmethod
+        def industry_search_key(cls, industry):
+            return industry.casefold().strip()
+
+    monkeypatch.setattr(discovery.settings, "geoapify_api_key", "test-key")
+    monkeypatch.setattr(discovery.settings, "foursquare_api_key", "")
+    monkeypatch.setattr(discovery.settings, "getprospect_api_key", "")
+    monkeypatch.setattr(discovery, "GeoapifyProvider", CategoryProvider)
+    monkeypatch.setattr(
+        discovery,
+        "enrich_candidates",
+        lambda candidates, **kwargs: {"attempted": 0, "enriched": 0, "errors": 0, "skipped": 0},
+    )
+
+    with SessionLocal() as db:
+        campaign = Campaign(
+            name="HVAC keyword fallback",
+            industry="HVAC",
+            location="Austin, Texas",
+            targeting={
+                "industries": ["HVAC"],
+                "keywords": ["air conditioning contractor", "furnace repair"],
+                "excluded_keywords": ["supplier"],
+            },
+        )
+        db.add(campaign)
+        db.flush()
+        job = DiscoveryJob(campaign_id=campaign.id, requested_limit=10)
+        db.add(job)
+        db.commit()
+        job_id = job.id
+
+    discovery.run_discovery_job(job_id, SessionLocal, selected_providers=["Geoapify"])
+
+    with SessionLocal() as db:
+        job = db.get(DiscoveryJob, job_id)
+        leads = db.query(Lead).filter(Lead.campaign_id == job.campaign_id).all()
+        assert job.status == "completed"
+        assert len(leads) == 1
+        assert leads[0].company_name == "Northside Climate Systems"
+        filter_log = next(
+            log for log in job.provider_logs
+            if log.get("provider") == "Campaign Target Filters"
+        )
+        assert filter_log["keyword_mismatch"] == 1
+
 
 def test_later_provider_stronger_candidate_wins_campaign_limit(monkeypatch):
     weak = DiscoveryResult(
@@ -1312,7 +1379,7 @@ def test_openstreetmap_stops_after_transient_upstream_failure(monkeypatch):
         )
 
 
-def test_openstreetmap_caps_broad_campaign_at_four_searches(monkeypatch):
+def test_openstreetmap_caps_broad_campaign_at_six_searches(monkeypatch):
     class RecordingOSM:
         name = "OpenStreetMap / Overpass"
         calls = []
@@ -1332,6 +1399,7 @@ def test_openstreetmap_caps_broad_campaign_at_four_searches(monkeypatch):
         "San Antonio, Texas, USA",
         "El Paso, Texas, USA",
         "Fort Worth, Texas, USA",
+        "Arlington, Texas, USA",
     ]
 
     with SessionLocal() as db:
@@ -1356,10 +1424,10 @@ def test_openstreetmap_caps_broad_campaign_at_four_searches(monkeypatch):
 
     with SessionLocal() as db:
         job = db.get(DiscoveryJob, job_id)
-        assert len(RecordingOSM.calls) == 4
+        assert len(RecordingOSM.calls) == 6
         assert any(
             entry.get("status") == "skipped"
-            and "Stopped after 4 searches" in entry.get("message", "")
+            and "Stopped after 6 searches" in entry.get("message", "")
             for entry in job.provider_logs
         )
 
