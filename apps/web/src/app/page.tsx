@@ -8,7 +8,7 @@ import type { LucideIcon } from "lucide-react";
 import {
   Activity, ArrowDownToLine, ArrowRight, ArrowUpRight, BarChart3,
   Bell, Building2, CheckCircle2, ChevronDown, ChevronRight,
-  CircleHelp, Clock3, Database, Globe2, LayoutDashboard,
+  CircleHelp, Clock3, Database, Gauge, Globe2, LayoutDashboard,
   LoaderCircle, Mail, MapPin, Menu, Plus, RadioTower, RefreshCw,
   Search, ShieldCheck, Sparkles, Target, Users,
   X, XCircle, Zap, Phone, TrendingUp, ExternalLink, BriefcaseBusiness, Copy,

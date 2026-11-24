@@ -1941,12 +1941,17 @@ def analyze_website_opportunities(
                     "error": type(exc).__name__,
                 }
 
-    counts = {"needs_improvement": 0, "no_major_issue_detected": 0, "pending": skipped}
+    counts = {"needs_improvement": 0, "no_major_issue_detected": 0, "pending": 0}
     for lead in selected:
         report = outcomes.get(lead.id, {})
         evidence = lead.website_evidence if isinstance(lead.website_evidence, dict) else {}
         evidence["external_verification"] = report
         lead.website_evidence = evidence
+
+        # Never let a performance scan overwrite a confirmed broken-site result.
+        if lead.website_status == "broken_website":
+            counts["pending"] += 1
+            continue
 
         quality_status = report.get("quality_status")
         if quality_status == "needs_improvement":
@@ -1970,10 +1975,11 @@ def analyze_website_opportunities(
         elif quality_status == "no_major_issue_detected":
             if lead.website_status == "needs_improvement":
                 lead.website_status = "has_website"
-            lead.website_status_reason = (
-                "The latest mobile Lighthouse category scores were all 60/100 or higher. "
-                "This does not mean the site has no other issues."
-            )
+            if lead.website_status in {"has_website", "needs_improvement"}:
+                lead.website_status_reason = (
+                    "The latest mobile Lighthouse category scores were all 60/100 or higher. "
+                    "This does not mean the site has no other issues."
+                )
             counts["no_major_issue_detected"] += 1
         else:
             counts["pending"] += 1
