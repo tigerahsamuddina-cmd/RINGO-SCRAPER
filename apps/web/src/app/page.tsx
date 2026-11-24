@@ -2735,14 +2735,13 @@ function DashboardWorkspace() {
               {activeJob && (
                 <div className={`discovery-live-banner ${activeJob.status === "cancelling" ? "is-cancelling" : ""}`} role="status" aria-live="polite">
                   <div className="discovery-live-art" aria-hidden="true">
-                    <span className="discovery-live-orbit discovery-live-orbit-outer">
-                      <span className="discovery-live-satellite">
-                        <span className="discovery-live-satellite-wing satellite-wing-left" />
-                        <span className="discovery-live-satellite-core" />
-                        <span className="discovery-live-satellite-wing satellite-wing-right" />
-                      </span>
-                    </span>
+                    <span className="discovery-live-orbit discovery-live-orbit-outer" />
                     <span className="discovery-live-orbit discovery-live-orbit-inner" />
+                    <span className="discovery-live-satellite">
+                      <span className="discovery-live-satellite-wing satellite-wing-left" />
+                      <span className="discovery-live-satellite-core" />
+                      <span className="discovery-live-satellite-wing satellite-wing-right" />
+                    </span>
                     <Image src="/ringo-logo.png" alt="" width={62} height={62} />
                   </div>
                   <div className="discovery-live-copy">
