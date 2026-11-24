@@ -592,6 +592,8 @@ function DashboardWorkspace() {
   const [running, setRunning] = useState(false);
   const [enrichingDecisionMakers, setEnrichingDecisionMakers] = useState(false);
   const [decisionMakerMessage, setDecisionMakerMessage] = useState("");
+  const [enrichingDecisionMakerLeadId, setEnrichingDecisionMakerLeadId] = useState<number | null>(null);
+  const [decisionMakerLeadMessages, setDecisionMakerLeadMessages] = useState<Record<number, string>>({});
   const [enrichingFirmographics, setEnrichingFirmographics] = useState(false);
   const [firmographicsMessage, setFirmographicsMessage] = useState("");
   const [firmographicsFailures, setFirmographicsFailures] = useState<Array<{
@@ -1700,6 +1702,79 @@ function DashboardWorkspace() {
     }
   }
 
+  async function findDecisionMakersForLead(lead: Lead) {
+    const campaignId = activeId;
+    if (!campaignId || !lead.id || !lead.website) return;
+
+    const getProspectReady = providers.some(
+      (provider) => provider.name === "GetProspect People Search" &&
+        provider.implemented && provider.configured
+    );
+    if (!getProspectReady) {
+      setDecisionMakerLeadMessages((current) => ({
+        ...current,
+        [lead.id]: "GetProspect is not configured on the RINGO API.",
+      }));
+      return;
+    }
+
+    const confirmed = window.confirm(
+      `Search GetProspect for decision-makers at ${lead.company_name} only? Other campaign leads will not be searched. Cached results may be reused; credit usage depends on your GetProspect plan.`
+    );
+    if (!confirmed) return;
+
+    setEnrichingDecisionMakerLeadId(lead.id);
+    setDecisionMakerLeadMessages((current) => ({
+      ...current,
+      [lead.id]: "",
+    }));
+    setError("");
+
+    try {
+      const result = await api<{
+        companies_with_websites: number;
+        decision_makers_found: number;
+        updated_leads: number;
+        provider_report: {
+          errors?: number;
+          cache_hits?: number;
+          api_requests?: number;
+        };
+      }>(`/campaigns/${campaignId}/decision-makers?lead_id=${lead.id}&limit=1`, {
+        method: "POST",
+      });
+
+      await Promise.all([
+        refreshCampaign(campaignId),
+        refreshOverview(),
+      ]);
+
+      const found = result.decision_makers_found;
+      const updated = result.updated_leads;
+      const cacheHits = result.provider_report?.cache_hits ?? 0;
+      const providerErrors = result.provider_report?.errors ?? 0;
+      let message = found > 0
+        ? `${found} new decision-maker${found === 1 ? "" : "s"} found at ${lead.company_name}. ${updated ? "Lead record updated." : "No new record changes."}`
+        : `No new decision-makers found at ${lead.company_name}.`;
+      if (cacheHits > 0) message += " A cached search result was reused.";
+      if (providerErrors > 0) message += ` ${providerErrors} provider request(s) reported errors.`;
+
+      setDecisionMakerLeadMessages((current) => ({
+        ...current,
+        [lead.id]: message,
+      }));
+    } catch (err) {
+      setDecisionMakerLeadMessages((current) => ({
+        ...current,
+        [lead.id]: err instanceof Error
+          ? err.message
+          : "Could not find decision-makers for this company.",
+      }));
+    } finally {
+      setEnrichingDecisionMakerLeadId(null);
+    }
+  }
+
   async function findDecisionMakers() {
     const campaignId = activeId;
     if (!campaignId) return;
@@ -2200,6 +2275,7 @@ function DashboardWorkspace() {
                           leads.length === 0 ||
                           running ||
                           enrichingDecisionMakers ||
+                          enrichingDecisionMakerLeadId !== null ||
                           !!activeJob ||
                           health !== "online"
                         }
@@ -2218,7 +2294,7 @@ function DashboardWorkspace() {
 
                       <button
                         className="button button-secondary"
-                        disabled={!activeId || leads.length === 0 || !providers.some((p) => p.name === "Hunter.io" && p.implemented && p.configured) || running || enrichingDecisionMakers || enrichingHunter || !!activeJob || health !== "online"}
+                        disabled={!activeId || leads.length === 0 || !providers.some((p) => p.name === "Hunter.io" && p.implemented && p.configured) || running || enrichingDecisionMakers || enrichingDecisionMakerLeadId !== null || enrichingHunter || !!activeJob || health !== "online"}
                         onClick={() => void findBusinessEmails()}
                         title="Search up to 25 company domains with Hunter.io. Credit use depends on returned results."
                       >
@@ -2615,6 +2691,18 @@ function DashboardWorkspace() {
                         expanded={expandedDecisionMakersLead === lead.id}
                         onToggle={() => setExpandedDecisionMakersLead((current) => current === lead.id ? null : lead.id)}
                         onOpenLead={() => setSelectedLead(lead.id)}
+                        onFindDecisionMakers={() => void findDecisionMakersForLead(lead)}
+                        findingDecisionMakers={enrichingDecisionMakerLeadId === lead.id}
+                        decisionMakerActionDisabled={
+                          !providers.some((p) => p.name === "GetProspect People Search" && p.implemented && p.configured) ||
+                          enrichingDecisionMakers ||
+                          enrichingDecisionMakerLeadId !== null ||
+                          enrichingHunter ||
+                          running ||
+                          !!activeJob ||
+                          health !== "online"
+                        }
+                        decisionMakerActionMessage={decisionMakerLeadMessages[lead.id] || ""}
                       />
                     ))}
                   </tbody>
@@ -4041,6 +4129,10 @@ function FragmentLead({
   expanded,
   onToggle,
   onOpenLead,
+  onFindDecisionMakers,
+  findingDecisionMakers,
+  decisionMakerActionDisabled,
+  decisionMakerActionMessage,
 }: {
   lead: Lead;
   selectable: boolean;
@@ -4049,6 +4141,10 @@ function FragmentLead({
   expanded: boolean;
   onToggle: () => void;
   onOpenLead: () => void;
+  onFindDecisionMakers: () => void;
+  findingDecisionMakers: boolean;
+  decisionMakerActionDisabled: boolean;
+  decisionMakerActionMessage: string;
 }) {
   const people = lead.decision_makers || [];
   const primaryEmailStatus = lead.emails?.[0]
@@ -4094,7 +4190,33 @@ function FragmentLead({
       {expanded && (
         <tr className="decision-maker-dropdown-row"><td colSpan={selectable ? 8 : 7}>
           <div className="decision-maker-dropdown">
-            <div className="decision-maker-dropdown-heading"><strong>Decision-makers at {lead.company_name}</strong><span>{people.length} contacts</span></div>
+            <div className="decision-maker-dropdown-heading">
+              <div className="decision-maker-dropdown-heading-copy">
+                <strong>Decision-makers at {lead.company_name}</strong>
+                <span>{people.length} contacts</span>
+              </div>
+              <button
+                type="button"
+                className="button button-secondary decision-maker-single-button"
+                onClick={onFindDecisionMakers}
+                disabled={decisionMakerActionDisabled || !lead.website}
+                title={
+                  !lead.website
+                    ? "Add a company website before searching for decision-makers."
+                    : decisionMakerActionDisabled
+                      ? "GetProspect must be configured and no other enrichment or discovery job can be running."
+                      : "Search this company only. Other campaign leads will not be searched."
+                }
+              >
+                {findingDecisionMakers ? <LoaderCircle size={14} className="spin" /> : <Sparkles size={14} />}
+                {findingDecisionMakers ? "Searching this company..." : "Find for this company"}
+              </button>
+            </div>
+            {decisionMakerActionMessage && (
+              <p className="decision-maker-single-message" role="status" aria-live="polite">
+                {decisionMakerActionMessage}
+              </p>
+            )}
             {people.length ? people.map((person, index) => (
               <div className="decision-maker-dropdown-person" key={(person.name || "contact") + "-" + index}>
                 <div className="person-avatar">{initials(person.name || "Unknown")}</div>

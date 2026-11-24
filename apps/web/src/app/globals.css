@@ -2589,8 +2589,12 @@ html[data-theme="night"] .lead-drawer-section,html[data-theme="night"] .lead-dra
 @media(max-width:600px){.lead-detail-drawer{left:auto;right:8px}}
 .decision-maker-dropdown-row>td{padding:0 14px 12px!important;background:var(--surface-muted,#f7f9fc)}
 .decision-maker-dropdown{padding:13px 16px;border:1px solid var(--border,#e2e8f0);border-radius:0 0 12px 12px;background:var(--surface,#fff)}
-.decision-maker-dropdown-heading{display:flex;justify-content:space-between;gap:12px;align-items:center;margin-bottom:8px;color:var(--text-primary,#26364b);font-size:11px}
+.decision-maker-dropdown-heading{display:flex;justify-content:space-between;gap:12px;align-items:center;flex-wrap:wrap;margin-bottom:8px;color:var(--text-primary,#26364b);font-size:11px}
+.decision-maker-dropdown-heading-copy{display:flex;flex-direction:column;gap:3px;min-width:0}
 .decision-maker-dropdown-heading span{color:var(--text-muted,#8491a3);font-size:10px}
+.decision-maker-single-button{display:inline-flex;align-items:center;justify-content:center;gap:6px;min-height:32px;padding:6px 10px;font-size:10px;white-space:nowrap}
+.decision-maker-single-button:disabled{opacity:.55;cursor:not-allowed}
+.decision-maker-single-message{margin:6px 0 9px;color:var(--text-muted,#78869a);font-size:10px;line-height:1.5}
 .decision-maker-dropdown-person{display:flex;align-items:center;gap:10px;padding:9px 0;border-top:1px solid var(--border,#edf0f4)}
 .decision-maker-dropdown-info{display:flex;flex:1;flex-direction:column;gap:3px;min-width:0}
 .decision-maker-dropdown-info strong{color:var(--text-primary,#26364b);font-size:11px}
@@ -2599,6 +2603,7 @@ html[data-theme="night"] .lead-drawer-section,html[data-theme="night"] .lead-dra
 html:is([data-theme="dark"],[data-theme="night"]) .decision-maker-dropdown-row>td{background:#101d2d}
 html:is([data-theme="dark"],[data-theme="night"]) .decision-maker-dropdown{border-color:#34465b;background:#132238}
 html:is([data-theme="dark"],[data-theme="night"]) .decision-maker-dropdown-heading,html:is([data-theme="dark"],[data-theme="night"]) .decision-maker-dropdown-info strong{color:#e7edf5}
+html:is([data-theme="dark"],[data-theme="night"]) .decision-maker-single-message{color:#aebdd0}
 html:is([data-theme="dark"],[data-theme="night"]) .decision-maker-dropdown-heading span,html:is([data-theme="dark"],[data-theme="night"]) .decision-maker-dropdown-info span,html:is([data-theme="dark"],[data-theme="night"]) .decision-maker-dropdown-info small{color:#aebdd0}
 html:is([data-theme="dark"],[data-theme="night"]) .decision-maker-dropdown-person{border-color:#2b3d53}
 html[data-theme="night"] .decision-maker-dropdown-row>td{background:#080808}

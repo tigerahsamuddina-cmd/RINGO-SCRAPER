@@ -1139,6 +1139,7 @@ def enrich_campaign_hunter_emails(
 def enrich_campaign_decision_makers(
     campaign_id: int,
     limit: int = Query(default=100, ge=1, le=500),
+    lead_id: int | None = Query(default=None, ge=1),
     db: Session = Depends(get_db),
 ):
     """Enrich existing campaign leads with decision-makers only."""
@@ -1153,14 +1154,18 @@ def enrich_campaign_decision_makers(
     if not campaign:
         raise HTTPException(404, "Campaign not found")
 
-    leads = list(
-        db.scalars(
-            select(Lead)
-            .where(Lead.campaign_id == campaign_id)
-            .order_by(Lead.score.desc(), Lead.company_name.asc())
-            .limit(limit)
-        ).all()
-    )
+    leads_query = select(Lead).where(Lead.campaign_id == campaign_id)
+    if lead_id is not None:
+        # Single-company enrichment is always scoped to the requested campaign.
+        leads_query = leads_query.where(Lead.id == lead_id)
+    else:
+        leads_query = leads_query.order_by(
+            Lead.score.desc(), Lead.company_name.asc()
+        ).limit(limit)
+
+    leads = list(db.scalars(leads_query).all())
+    if lead_id is not None and not leads:
+        raise HTTPException(404, "Lead not found in this campaign")
 
     targeting = campaign.targeting or {}
     titles = targeting.get("decision_maker_titles") or None

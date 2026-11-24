@@ -155,3 +155,122 @@ def test_decision_maker_endpoint_preserves_existing_contacts_without_discovery(
                 .count()
             )
             assert jobs == 0
+
+
+def test_decision_maker_endpoint_can_target_one_campaign_lead(monkeypatch):
+    monkeypatch.setattr(
+        campaigns.settings,
+        "getprospect_api_key",
+        "test-key",
+    )
+
+    provider_calls = []
+
+    class FakeGetProspectProvider:
+        def enrich_candidates(self, candidates, **kwargs):
+            provider_calls.append([candidate["company_name"] for candidate in candidates])
+            candidates[0]["decision_makers"] = [{
+                "name": "Selected Company CFO",
+                "title": "CFO",
+                "linkedin_url": "https://www.linkedin.com/in/selected-company-cfo",
+                "confidence": 0.92,
+                "source_name": "GetProspect",
+            }]
+            return {
+                "attempted": len(candidates),
+                "companies_matched": len(candidates),
+                "people_found": 1,
+                "errors": 0,
+                "skipped": 0,
+                "cache_hits": 0,
+                "cache_misses": len(candidates),
+                "api_requests": 1,
+            }
+
+    monkeypatch.setattr(
+        campaigns,
+        "GetProspectProvider",
+        FakeGetProspectProvider,
+    )
+
+    with TestClient(app) as client:
+        with SessionLocal() as db:
+            campaign = Campaign(
+                name="Single Lead Decision Maker Test",
+                industry="HVAC",
+                location="United States",
+                description="Test campaign",
+                targeting={"max_decision_makers_per_company": 2},
+            )
+            db.add(campaign)
+            db.flush()
+
+            selected_lead = Lead(
+                campaign_id=campaign.id,
+                dedupe_key="single-lead-selected-company",
+                company_name="Selected HVAC Company",
+                website="https://selected-hvac.example",
+                domain="selected-hvac.example",
+                industry="HVAC",
+                country="United States",
+                phones=[],
+                emails=[],
+                decision_makers=[],
+                source_names=["test"],
+                source_urls=[],
+                validation_notes=[],
+                industry_match=True,
+                location_match=True,
+                score=70,
+                status="needs_review",
+            )
+            other_lead = Lead(
+                campaign_id=campaign.id,
+                dedupe_key="single-lead-other-company",
+                company_name="Other HVAC Company",
+                website="https://other-hvac.example",
+                domain="other-hvac.example",
+                industry="HVAC",
+                country="United States",
+                phones=[],
+                emails=[],
+                decision_makers=[],
+                source_names=["test"],
+                source_urls=[],
+                validation_notes=[],
+                industry_match=True,
+                location_match=True,
+                score=65,
+                status="needs_review",
+            )
+            db.add_all([selected_lead, other_lead])
+            db.commit()
+            campaign_id = campaign.id
+            selected_lead_id = selected_lead.id
+            other_lead_id = other_lead.id
+
+        response = client.post(
+            f"/api/campaigns/{campaign_id}/decision-makers?lead_id={selected_lead_id}"
+        )
+
+        assert response.status_code == 200, response.text
+        result = response.json()
+        assert result["companies_considered"] == 1
+        assert result["companies_with_websites"] == 1
+        assert result["decision_makers_found"] == 1
+        assert result["updated_leads"] == 1
+        assert provider_calls == [["Selected HVAC Company"]]
+
+        with SessionLocal() as db:
+            selected = db.get(Lead, selected_lead_id)
+            other = db.get(Lead, other_lead_id)
+            assert [person["name"] for person in selected.decision_makers] == [
+                "Selected Company CFO"
+            ]
+            assert other.decision_makers == []
+
+        missing = client.post(
+            f"/api/campaigns/{campaign_id}/decision-makers?lead_id=99999999"
+        )
+        assert missing.status_code == 404
+        assert provider_calls == [["Selected HVAC Company"]]
