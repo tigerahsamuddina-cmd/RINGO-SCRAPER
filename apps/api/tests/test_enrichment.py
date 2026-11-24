@@ -916,3 +916,75 @@ def test_enrichment_report_lists_successful_sites_without_firmographics(monkeypa
         "revenue_data_found": False,
         "firmographic_data_detected": False,
     }]
+
+
+def test_website_fetch_classifies_forbidden_without_retry_or_bypass(monkeypatch):
+    attempts = []
+    monkeypatch.setattr(enrichment, "_is_public_url", lambda url: True)
+
+    def handler(request):
+        attempts.append(request.url)
+        return httpx.Response(403, request=request)
+
+    diagnostics = {}
+    with httpx.Client(
+        transport=httpx.MockTransport(handler),
+        follow_redirects=False,
+    ) as client:
+        result = enrichment._fetch_html_with_final_url(
+            client, "https://blocked.test", diagnostics=diagnostics
+        )
+
+    assert result is None
+    assert len(attempts) == 1
+    assert diagnostics["category"] == "access_denied"
+    assert diagnostics["http_status"] == 403
+    assert "will not retry or attempt to bypass" in diagnostics["message"]
+
+
+def test_website_fetch_classifies_not_found_without_retry(monkeypatch):
+    attempts = []
+    monkeypatch.setattr(enrichment, "_is_public_url", lambda url: True)
+
+    def handler(request):
+        attempts.append(request.url)
+        return httpx.Response(404, request=request)
+
+    diagnostics = {}
+    with httpx.Client(
+        transport=httpx.MockTransport(handler),
+        follow_redirects=False,
+    ) as client:
+        result = enrichment._fetch_html_with_final_url(
+            client, "https://missing.test", diagnostics=diagnostics
+        )
+
+    assert result is None
+    assert len(attempts) == 1
+    assert diagnostics["category"] == "website_not_found"
+    assert diagnostics["http_status"] == 404
+    assert "outdated" in diagnostics["message"]
+
+
+def test_website_fetch_accepts_html_up_to_two_megabytes(monkeypatch):
+    monkeypatch.setattr(enrichment, "_is_public_url", lambda url: True)
+    html = "<html><body>" + ("A" * 1_100_000) + "</body></html>"
+
+    def handler(request):
+        return httpx.Response(
+            200,
+            headers={"content-type": "text/html; charset=utf-8"},
+            text=html,
+            request=request,
+        )
+
+    with httpx.Client(
+        transport=httpx.MockTransport(handler),
+        follow_redirects=False,
+    ) as client:
+        result = enrichment._fetch_html_with_final_url(
+            client, "https://large.test"
+        )
+
+    assert result is not None
+    assert len(result[0]) > 1_000_000
