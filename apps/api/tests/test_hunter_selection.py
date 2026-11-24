@@ -69,6 +69,101 @@ def create_campaign_and_leads():
         return campaign.id, [lead.id for lead in leads]
 
 
+class FakeHunterPersonEmailProvider:
+    calls: list[tuple[str, str, str | None]] = []
+
+    def email_finder(self, domain: str, full_name: str, linkedin_url: str | None = None):
+        self.calls.append((domain, full_name, linkedin_url))
+        return {
+            "email": f"{full_name.lower().replace(' ', '.')}@{domain}",
+            "verification_status": "valid",
+            "provenance": "found",
+            "confidence": 97,
+            "source_urls": [f"https://{domain}/team"],
+        }
+
+
+def test_hunter_email_finder_attaches_email_to_only_the_matching_person(monkeypatch):
+    campaign_id, lead_ids = create_campaign_and_leads()
+    with SessionLocal() as db:
+        lead = db.get(Lead, lead_ids[0])
+        lead.decision_makers = [{
+            "name": "Alex Smith",
+            "title": "Owner",
+            "linkedin_url": "https://www.linkedin.com/in/alex-smith",
+            "confidence": 0.9,
+        }]
+        db.commit()
+
+    monkeypatch.setattr(settings, "hunter_api_key", "unit-test-key")
+    monkeypatch.setattr(settings, "hunter_cache_ttl_days", 0)
+    FakeHunterPersonEmailProvider.calls = []
+    monkeypatch.setattr(campaigns, "HunterProvider", FakeHunterPersonEmailProvider)
+
+    with TestClient(app) as client:
+        response = client.post(
+            f"/api/campaigns/{campaign_id}/hunter-email-finder",
+            params={
+                "lead_id": lead_ids[0],
+                "person_name": "Alex Smith",
+                "person_title": "Owner",
+                "linkedin_url": "https://www.linkedin.com/in/alex-smith",
+            },
+        )
+
+    assert response.status_code == 200, response.text
+    result = response.json()
+    assert result["email_found"] is True
+    assert result["email"] == "alex.smith@selected-one.com"
+    assert result["verification_status"] == "valid"
+    assert result["provenance"] == "found"
+    assert result["estimated_credits"] == 1
+    assert FakeHunterPersonEmailProvider.calls == [(
+        "selected-one.com",
+        "Alex Smith",
+        "https://www.linkedin.com/in/alex-smith",
+    )]
+
+    with SessionLocal() as db:
+        lead = db.get(Lead, lead_ids[0])
+        other = db.get(Lead, lead_ids[1])
+        assert lead.decision_makers[0]["email"] == "alex.smith@selected-one.com"
+        assert lead.decision_makers[0]["email_provenance"] == "found"
+        assert lead.emails == ["alex.smith@selected-one.com"]
+        assert other.emails == []
+
+
+def test_hunter_email_finder_rejects_person_not_in_company_and_other_campaign(monkeypatch):
+    campaign_id, lead_ids = create_campaign_and_leads()
+    other_campaign_id, other_ids = create_campaign_and_leads()
+    monkeypatch.setattr(settings, "hunter_api_key", "unit-test-key")
+    FakeHunterPersonEmailProvider.calls = []
+    monkeypatch.setattr(campaigns, "HunterProvider", FakeHunterPersonEmailProvider)
+
+    with TestClient(app) as client:
+        wrong_person = client.post(
+            f"/api/campaigns/{campaign_id}/hunter-email-finder",
+            params={
+                "lead_id": lead_ids[0],
+                "person_name": "Someone Else",
+                "person_title": "Owner",
+            },
+        )
+        wrong_campaign = client.post(
+            f"/api/campaigns/{campaign_id}/hunter-email-finder",
+            params={
+                "lead_id": other_ids[0],
+                "person_name": "Alex Smith",
+                "person_title": "Owner",
+            },
+        )
+
+    assert wrong_person.status_code == 404
+    assert wrong_campaign.status_code == 404
+    assert FakeHunterPersonEmailProvider.calls == []
+    assert other_campaign_id != campaign_id
+
+
 def test_hunter_search_targets_only_selected_campaign_leads(monkeypatch):
     campaign_id, lead_ids = create_campaign_and_leads()
     monkeypatch.setattr(settings, "hunter_api_key", "unit-test-key")

@@ -26,7 +26,12 @@ from app.schemas.entities import (
 )
 from app.services.auth import get_current_user, require_owner
 from app.services.apify_accounting import ApifyAccountingError, settle_apify_run
-from app.services.decision_makers import merge_decision_makers
+from app.services.decision_makers import (
+    merge_decision_makers,
+    normalize_person_name,
+    normalize_person_title,
+    normalize_linkedin_profile,
+)
 from app.services.discovery import run_discovery_job
 from app.services.getprospect import GetProspectProvider
 from app.services.providers.apify import ApifyProvider, ApifyProviderError
@@ -1150,6 +1155,264 @@ def enrich_campaign_hunter_emails(
 
     db.commit()
     return report
+
+
+@router.post("/{campaign_id}/hunter-email-finder")
+def find_hunter_email_for_decision_maker(
+    campaign_id: int,
+    lead_id: int = Query(ge=1),
+    person_name: str = Query(min_length=2, max_length=160),
+    person_title: str = Query(default="", max_length=160),
+    linkedin_url: str | None = Query(default=None, max_length=500),
+    db: Session = Depends(get_db),
+):
+    """Find one named decision-maker's work email; never run a company-wide search."""
+    if not settings.hunter_api_key:
+        raise HTTPException(
+            status_code=503,
+            detail="Hunter API key is not configured on the RINGO backend.",
+        )
+
+    campaign = db.get(Campaign, campaign_id)
+    if campaign is None:
+        raise HTTPException(404, "Campaign not found.")
+
+    lead = db.scalar(
+        select(Lead).where(
+            Lead.id == lead_id,
+            Lead.campaign_id == campaign_id,
+        )
+    )
+    if lead is None:
+        raise HTTPException(404, "Company not found in this campaign.")
+
+    domain = hunter_normalize_domain(lead.website or "")
+    if not domain:
+        raise HTTPException(422, "This company needs a valid website domain first.")
+
+    expected_name = normalize_person_name(person_name)
+    expected_title = normalize_person_title(person_title)
+    expected_linkedin = normalize_linkedin_profile(linkedin_url)
+    if not expected_name or len(expected_name.split()) < 2:
+        raise HTTPException(422, "A full first and last name is required.")
+
+    people = [
+        dict(person)
+        for person in (lead.decision_makers or [])
+        if isinstance(person, dict)
+    ]
+    matches = []
+    for index, candidate in enumerate(people):
+        if normalize_person_name(candidate.get("name")) != expected_name:
+            continue
+        if expected_title and normalize_person_title(candidate.get("title")) != expected_title:
+            continue
+        if expected_linkedin and normalize_linkedin_profile(candidate.get("linkedin_url")) != expected_linkedin:
+            continue
+        matches.append(index)
+
+    if len(matches) != 1:
+        if not matches:
+            raise HTTPException(
+                404,
+                "That decision-maker is no longer on this company record. Refresh the campaign and try again.",
+            )
+        raise HTTPException(
+            409,
+            "More than one matching decision-maker was found. Add or select a unique LinkedIn profile.",
+        )
+
+    person_index = matches[0]
+    person = people[person_index]
+    existing_email = str(person.get("email") or "").strip().lower()
+    if existing_email:
+        return {
+            "campaign_id": campaign_id,
+            "lead_id": lead_id,
+            "person_name": person.get("name"),
+            "email_found": True,
+            "email": existing_email,
+            "verification_status": person.get("email_verification_status") or "unknown",
+            "provenance": person.get("email_provenance") or "unknown",
+            "confidence": person.get("email_confidence") or 0,
+            "cached": True,
+            "already_saved": True,
+            "estimated_credits": 0,
+        }
+
+    ttl = max(0, int(settings.hunter_cache_ttl_days))
+    cache_key = (
+        "hunter-email-finder:v1:"
+        + expected_name[:200]
+        + ":"
+        + expected_title[:120]
+    )
+    now = datetime.now(timezone.utc)
+    cache = db.scalar(
+        select(WebsiteEnrichmentCache).where(
+            WebsiteEnrichmentCache.domain == domain,
+            WebsiteEnrichmentCache.company_key == cache_key,
+        )
+    ) if ttl > 0 else None
+
+    cache_valid = False
+    if cache is not None:
+        expiry = cache.expires_at
+        if expiry.tzinfo is None:
+            expiry = expiry.replace(tzinfo=timezone.utc)
+        cache_valid = expiry > now
+
+    try:
+        if cache_valid:
+            cached_results = list(cache.emails or [])
+            result = cached_results[0] if cached_results and isinstance(cached_results[0], dict) else {
+                "email": None,
+                "verification_status": "not_found",
+                "provenance": None,
+                "confidence": 0,
+                "source_urls": [],
+            }
+        else:
+            result = HunterProvider().email_finder(
+                domain,
+                str(person.get("name") or person_name),
+                person.get("linkedin_url") or linkedin_url,
+            )
+            if ttl > 0:
+                expires = now + timedelta(days=ttl)
+                values = [result] if result.get("email") else []
+                if cache is None:
+                    cache = WebsiteEnrichmentCache(
+                        domain=domain,
+                        company_key=cache_key,
+                        emails=values,
+                        phones=[],
+                        decision_makers=[],
+                        description=None,
+                        fetched_at=now,
+                        expires_at=expires,
+                    )
+                    db.add(cache)
+                else:
+                    cache.emails = values
+                    cache.fetched_at = now
+                    cache.expires_at = expires
+    except HunterProviderError as exc:
+        raise HTTPException(
+            status_code=502 if exc.status_code is None else 422,
+            detail=str(exc),
+        ) from exc
+
+    email = str(result.get("email") or "").strip().lower()
+    if not email:
+        db.commit()
+        return {
+            "campaign_id": campaign_id,
+            "lead_id": lead_id,
+            "person_name": person.get("name"),
+            "email_found": False,
+            "email": None,
+            "verification_status": result.get("verification_status") or "not_found",
+            "provenance": result.get("provenance"),
+            "confidence": result.get("confidence") or 0,
+            "rejection_reason": result.get("rejection_reason"),
+            "cached": cache_valid,
+            "already_saved": False,
+            "estimated_credits": 0,
+        }
+
+    email_domain = email.rsplit("@", 1)[-1]
+    if (
+        not is_valid_business_email(email)
+        or (email_domain != domain and not email_domain.endswith("." + domain))
+    ):
+        raise HTTPException(422, "Hunter returned an email that did not pass RINGO's business-domain checks.")
+
+    verification_status = str(result.get("verification_status") or "unknown").casefold()
+    provenance = str(result.get("provenance") or "unknown").casefold()
+    source_urls = list(result.get("source_urls") or [])
+    person = dict(person)
+    person.update({
+        "email": email,
+        "email_verification_status": verification_status,
+        "email_provenance": provenance,
+        "email_confidence": max(0, min(int(result.get("confidence") or 0), 100)),
+        "email_source_urls": source_urls,
+        "email_provider": "Hunter.io",
+        "email_found_at": now.isoformat(),
+    })
+    people[person_index] = person
+    lead.decision_makers = people
+
+    current_emails = [
+        str(value).strip().lower()
+        for value in (lead.emails or [])
+        if value
+    ]
+    if email not in current_emails:
+        lead.emails = current_emails + [email]
+
+    public_data = dict(lead.public_data or {})
+    person_email_results = dict(public_data.get("hunter_person_email_results") or {})
+    person_email_results[cache_key] = {
+        "email": email,
+        "verification_status": verification_status,
+        "provenance": provenance,
+        "confidence": person["email_confidence"],
+        "source_urls": source_urls,
+        "provider": "Hunter.io",
+        "checked_at": now.isoformat(),
+    }
+    public_data["hunter_person_email_results"] = person_email_results
+    lead.public_data = public_data
+    lead.source_names = list(dict.fromkeys(list(lead.source_names or []) + ["Hunter.io"]))
+    lead.source_urls = list(dict.fromkeys(list(lead.source_urls or []) + source_urls))
+    lead.validation_notes = list(lead.validation_notes or []) + [
+        f"Hunter.io Email Finder matched {person.get('name')}: {email} "
+        f"(verification: {verification_status}; provenance: {provenance}; "
+        f"confidence: {person['email_confidence']}/100)."
+    ]
+    lead.updated_at = now
+
+    targeting = campaign.targeting or {}
+    score, status, score_notes = score_lead(
+        {
+            "company_name": lead.company_name,
+            "website": lead.website,
+            "industry": lead.industry,
+            "country": lead.country,
+            "phones": lead.phones or [],
+            "emails": lead.emails or [],
+            "decision_makers": lead.decision_makers or [],
+            "employee_count": lead.employee_count,
+            "employee_range": lead.employee_range,
+            "location_match": lead.location_match,
+        },
+        campaign.industry,
+        campaign.location,
+        decision_maker_titles=targeting.get("decision_maker_titles") or None,
+        decision_maker_departments=targeting.get("decision_maker_departments") or None,
+        target_industries=targeting.get("industries") or None,
+        company_sizes=targeting.get("company_sizes") or None,
+    )
+    lead.score, lead.status = score, status
+    lead.validation_notes = (lead.validation_notes or [])[-90:] + score_notes[-10:]
+    db.commit()
+
+    return {
+        "campaign_id": campaign_id,
+        "lead_id": lead_id,
+        "person_name": person.get("name"),
+        "email_found": True,
+        "email": email,
+        "verification_status": verification_status,
+        "provenance": provenance,
+        "confidence": person["email_confidence"],
+        "source_urls": source_urls,
+        "cached": cache_valid,
+        "already_saved": False,
+        "estimated_credits": 0 if cache_valid else 1,
+    }
 
 
 @router.post("/{campaign_id}/decision-makers")

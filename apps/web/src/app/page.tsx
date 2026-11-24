@@ -50,6 +50,11 @@ type Person = {
   location?: string;
   source_name?: string;
   confidence?: number;
+  email?: string | null;
+  email_verification_status?: string | null;
+  email_provenance?: string | null;
+  email_confidence?: number | null;
+  email_source_urls?: string[];
 };
 
 function websiteDomainIdentitySummary(evidence: Record<string, unknown>): string | null {
@@ -623,6 +628,8 @@ function DashboardWorkspace() {
   const [hunterLeadMessages, setHunterLeadMessages] = useState<Record<number, string>>({});
   const [enrichingHunterSelection, setEnrichingHunterSelection] = useState(false);
   const [hunterSelectionMessage, setHunterSelectionMessage] = useState("");
+  const [findingHunterPersonKey, setFindingHunterPersonKey] = useState<string | null>(null);
+  const [hunterPersonMessages, setHunterPersonMessages] = useState<Record<string, string>>({});
   const [refreshing, setRefreshing] = useState(false);
   const [exporting, setExporting] = useState(false);
   const [mobileMenu, setMobileMenu] = useState(false);
@@ -1713,7 +1720,7 @@ function DashboardWorkspace() {
   async function findHunterEmailsForLead(lead: Lead) {
     const campaignId = activeId;
     if (campaignId === null || !lead.id || !lead.website) return;
-    if (enrichingHunter || enrichingHunterLeadId !== null || enrichingDecisionMakers || enrichingDecisionMakerLeadId !== null || enrichingDecisionMakerSelection || running || activeJob) return;
+    if (findingHunterPersonKey !== null || enrichingHunter || enrichingHunterLeadId !== null || enrichingDecisionMakers || enrichingDecisionMakerLeadId !== null || enrichingDecisionMakerSelection || running || activeJob) return;
     if (!window.confirm(`Search Hunter.io for business emails at ${lead.company_name} only? This will not search other companies. Cached results are reused; an uncached domain returning 1–10 emails may use one Hunter credit.`)) return;
     setEnrichingHunterLeadId(lead.id);
     setHunterLeadMessages((current) => ({ ...current, [lead.id]: "" }));
@@ -1728,6 +1735,78 @@ function DashboardWorkspace() {
       setHunterLeadMessages((current) => ({ ...current, [lead.id]: err instanceof Error ? err.message : "Hunter email search failed." }));
     } finally {
       setEnrichingHunterLeadId(null);
+    }
+  }
+
+  async function findHunterEmailForPerson(lead: Lead, person: Person, index: number) {
+    const campaignId = activeId;
+    const uiKey = `${lead.id}:${index}`;
+    if (!campaignId || !person.name || !lead.website) return;
+    if (
+      findingHunterPersonKey !== null ||
+      enrichingHunter ||
+      enrichingHunterLeadId !== null ||
+      enrichingHunterSelection ||
+      enrichingDecisionMakers ||
+      enrichingDecisionMakerLeadId !== null ||
+      enrichingDecisionMakerSelection ||
+      running ||
+      activeJob
+    ) return;
+
+    const hunterReady = providers.some(
+      (provider) => provider.name === "Hunter.io" && provider.implemented && provider.configured
+    );
+    if (!hunterReady) {
+      setHunterPersonMessages((current) => ({ ...current, [uiKey]: "Hunter is not configured on the RINGO backend." }));
+      return;
+    }
+    if (person.email) {
+      setHunterPersonMessages((current) => ({ ...current, [uiKey]: "This decision-maker already has an email saved." }));
+      return;
+    }
+    if (!window.confirm(
+      `Find a work email for ${person.name} at ${lead.company_name} using Hunter Email Finder? Hunter charges one search credit only when it finds an email. RINGO reuses saved results when caching is enabled. Continue?`
+    )) return;
+
+    setFindingHunterPersonKey(uiKey);
+    setHunterPersonMessages((current) => ({ ...current, [uiKey]: "" }));
+    try {
+      const params = new URLSearchParams({
+        lead_id: String(lead.id),
+        person_name: person.name,
+        person_title: person.title || "",
+      });
+      if (person.linkedin_url) params.set("linkedin_url", person.linkedin_url);
+      const result = await api<{
+        email_found: boolean;
+        email: string | null;
+        verification_status?: string;
+        provenance?: string | null;
+        confidence?: number;
+        estimated_credits: number;
+        cached?: boolean;
+        rejection_reason?: string;
+      }>(`/campaigns/${campaignId}/hunter-email-finder?${params.toString()}`, { method: "POST" });
+      await Promise.all([refreshCampaign(campaignId), refreshOverview()]);
+      if (result.email_found && result.email) {
+        setHunterPersonMessages((current) => ({
+          ...current,
+          [uiKey]: `Hunter found ${result.email} · ${(result.verification_status || "unknown").toUpperCase()} · ${result.provenance || "unknown"} result · ${result.estimated_credits} estimated credit(s).`,
+        }));
+      } else {
+        setHunterPersonMessages((current) => ({
+          ...current,
+          [uiKey]: result.rejection_reason || "Hunter did not find a matching work email. No search credit was charged.",
+        }));
+      }
+    } catch (err) {
+      setHunterPersonMessages((current) => ({
+        ...current,
+        [uiKey]: err instanceof Error ? err.message : "Hunter Email Finder failed.",
+      }));
+    } finally {
+      setFindingHunterPersonKey(null);
     }
   }
 
@@ -2928,9 +3007,13 @@ function DashboardWorkspace() {
                         findingDecisionMakers={enrichingDecisionMakerLeadId === lead.id}
                         onFindEmails={() => void findHunterEmailsForLead(lead)}
                         findingEmails={enrichingHunterLeadId === lead.id}
-                        emailActionDisabled={!providers.some((p) => p.name === "Hunter.io" && p.implemented && p.configured) || enrichingHunter || enrichingHunterLeadId !== null || enrichingHunterSelection || enrichingDecisionMakers || enrichingDecisionMakerLeadId !== null || enrichingDecisionMakerSelection || running || !!activeJob || health !== "online"}
+                        onFindPersonEmail={(person, index) => void findHunterEmailForPerson(lead, person, index)}
+                        findingHunterPersonKey={findingHunterPersonKey}
+                        hunterPersonMessages={hunterPersonMessages}
+                        emailActionDisabled={!providers.some((p) => p.name === "Hunter.io" && p.implemented && p.configured) || findingHunterPersonKey !== null || enrichingHunter || enrichingHunterLeadId !== null || enrichingHunterSelection || enrichingDecisionMakers || enrichingDecisionMakerLeadId !== null || enrichingDecisionMakerSelection || running || !!activeJob || health !== "online"}
                         emailActionMessage={hunterLeadMessages[lead.id] || ""}
                         decisionMakerActionDisabled={
+                          findingHunterPersonKey !== null ||
                           !providers.some((p) => p.name === "GetProspect People Search" && p.implemented && p.configured) ||
                           enrichingDecisionMakers ||
                           enrichingDecisionMakerLeadId !== null ||
@@ -4372,6 +4455,9 @@ function FragmentLead({
   findingDecisionMakers,
   onFindEmails,
   findingEmails,
+  onFindPersonEmail,
+  findingHunterPersonKey,
+  hunterPersonMessages,
   emailActionDisabled,
   emailActionMessage,
   decisionMakerActionDisabled,
@@ -4388,6 +4474,9 @@ function FragmentLead({
   findingDecisionMakers: boolean;
   onFindEmails: () => void;
   findingEmails: boolean;
+  onFindPersonEmail: (person: Person, index: number) => void;
+  findingHunterPersonKey: string | null;
+  hunterPersonMessages: Record<string, string>;
   emailActionDisabled: boolean;
   emailActionMessage: string;
   decisionMakerActionDisabled: boolean;
@@ -4469,13 +4558,38 @@ function FragmentLead({
               </p>
             )}
             {emailActionMessage && <p className="decision-maker-single-message" role="status" aria-live="polite">{emailActionMessage}</p>}
-            {people.length ? people.map((person, index) => (
-              <div className="decision-maker-dropdown-person" key={(person.name || "contact") + "-" + index}>
-                <div className="person-avatar">{initials(person.name || "Unknown")}</div>
-                <div className="decision-maker-dropdown-info"><strong>{person.name || "Unknown contact"}</strong><span>{person.title || "Title not available"}</span>{person.location && <small>{person.location}</small>}</div>
-                {person.linkedin_url && <a href={person.linkedin_url} target="_blank" rel="noreferrer">LinkedIn <ExternalLink size={12} /></a>}
-              </div>
-            )) : <p className="lead-drawer-empty">No decision-makers identified yet.</p>}
+            {people.length ? people.map((person, index) => {
+              const personKey = `${lead.id}:${index}`;
+              const verification = (person.email_verification_status || "unknown").toLowerCase();
+              const badgeTone = verification === "valid" ? "green" : verification === "accept_all" ? "amber" : "neutral";
+              return (
+                <div className="decision-maker-dropdown-person" key={(person.name || "contact") + "-" + index}>
+                  <div className="person-avatar">{initials(person.name || "Unknown")}</div>
+                  <div className="decision-maker-dropdown-info">
+                    <strong>{person.name || "Unknown contact"}</strong>
+                    <span>{person.title || "Title not available"}</span>
+                    {person.location && <small>{person.location}</small>}
+                    {person.email && <small className="person-work-email"><Mail size={12} /> {person.email} <Badge tone={badgeTone}>{verification.toUpperCase()} · {(person.email_provenance || "unknown").toUpperCase()}</Badge></small>}
+                    {hunterPersonMessages[personKey] && <small className="decision-maker-single-message" role="status">{hunterPersonMessages[personKey]}</small>}
+                  </div>
+                  <div className="decision-maker-person-actions">
+                    {person.linkedin_url && <a href={person.linkedin_url} target="_blank" rel="noreferrer">LinkedIn <ExternalLink size={12} /></a>}
+                    {!person.email && (
+                      <button
+                        type="button"
+                        className="button button-secondary decision-maker-single-button"
+                        onClick={() => onFindPersonEmail(person, index)}
+                        disabled={emailActionDisabled || !lead.website}
+                        title={!lead.website ? "Add a company domain before searching this person." : emailActionDisabled ? "Wait for other enrichment to finish." : "Find a work email for this decision-maker only."}
+                      >
+                        {findingHunterPersonKey === personKey ? <LoaderCircle size={13} className="spin" /> : <Mail size={13} />}
+                        {findingHunterPersonKey === personKey ? "Searching…" : "Find work email"}
+                      </button>
+                    )}
+                  </div>
+                </div>
+              );
+            }) : <p className="lead-drawer-empty">No decision-makers identified yet.</p>}
           </div>
         </td></tr>
       )}
