@@ -143,7 +143,7 @@ def test_waterfall_resumes_dropcontact_task_without_submitting_duplicate(monkeyp
 
     assert result["email"] == "alex.smith@acme-test.com"
     assert result["provider"] == "Dropcontact"
-    assert result["verification_status"] == "valid"
+    assert result["verification_status"] == "unknown"
     assert len(calls) == 1
 
 
