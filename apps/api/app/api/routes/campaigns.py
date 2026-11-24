@@ -31,6 +31,8 @@ from app.services.providers.hunter import HunterProvider, HunterProviderError, n
 from app.services.scoring import score_lead
 from app.services.lead_quality import review_lead_quality
 from app.services.enrichment import is_valid_business_email, enrich_candidates
+from app.services import enrichment as website_enrichment
+import httpx
 from app.services.open_data_enrichment import enrich_public_company_data
 
 
@@ -1704,7 +1706,152 @@ def validate_campaign_leads(
     return report
 
 
-@router.get("/{campaign_id}/leads", response_model=list[LeadRead])
+
+
+@router.post("/{campaign_id}/website-opportunities/check")
+def check_website_opportunities(
+    campaign_id: int,
+    limit: int = Query(default=100, ge=1, le=500),
+    db: Session = Depends(get_db),
+):
+    """Check prospect homepages and store evidence for website-development review.
+
+    Missing website fields remain verification_pending: absence from a directory
+    is not proof that a business has no website. 404/410 is only classified as
+    broken after two independent homepage checks return the same result.
+    """
+    campaign = db.get(Campaign, campaign_id)
+    if campaign is None:
+        raise HTTPException(404, "Campaign not found")
+
+    leads = list(db.scalars(
+        select(Lead)
+        .where(Lead.campaign_id == campaign_id)
+        .order_by(Lead.company_name.asc())
+        .limit(limit)
+    ).all())
+
+    checked = 0
+    counts = {
+        "broken_website": 0,
+        "has_website": 0,
+        "verification_pending": 0,
+        "not_checked": 0,
+    }
+    now = datetime.now(timezone.utc)
+    headers = {
+        "User-Agent": settings.website_enrichment_user_agent,
+        "Accept": "text/html,application/xhtml+xml",
+    }
+    timeout = httpx.Timeout(settings.website_enrichment_timeout_seconds)
+
+    for lead in leads:
+        checked += 1
+        if not lead.website:
+            lead.website_status = "verification_pending"
+            lead.website_status_reason = (
+                "No website is listed in the available business sources. "
+                "An independent official-domain search is still required; "
+                "this is not yet a confirmed no-website opportunity."
+            )
+            lead.website_evidence = {
+                "signal": "website_not_listed",
+                "confirmed": False,
+                "source_names": list(lead.source_names or []),
+                "source_urls": list(lead.source_urls or []),
+            }
+            lead.website_checked_at = now
+            counts["verification_pending"] += 1
+            continue
+
+        diagnostics = []
+        successful = False
+        normalized = website_enrichment._normalize_website(lead.website)
+        if not normalized or not website_enrichment._is_public_url(normalized):
+            lead.website_status = "verification_pending"
+            lead.website_status_reason = (
+                "The listed URL could not be safely verified as a public website."
+            )
+            lead.website_evidence = {"signal": "unsafe_or_invalid_url", "confirmed": False}
+            lead.website_checked_at = now
+            counts["verification_pending"] += 1
+            continue
+
+        for _ in range(2):
+            failure = {}
+            try:
+                with httpx.Client(
+                    timeout=timeout,
+                    headers=headers,
+                    follow_redirects=False,
+                ) as client:
+                    result = website_enrichment._fetch_html_with_final_url(
+                        client, normalized, diagnostics=failure
+                    )
+                if result:
+                    successful = True
+                    diagnostics.append({
+                        "result": "html_received",
+                        "final_url": result[1],
+                    })
+                    break
+                diagnostics.append(dict(failure))
+            except Exception as exc:
+                diagnostics.append({
+                    "category": "check_error",
+                    "message": type(exc).__name__,
+                })
+
+        categories = [item.get("category") for item in diagnostics]
+        statuses = [item.get("http_status") for item in diagnostics]
+        confirmed_not_found = (
+            not successful
+            and len(diagnostics) == 2
+            and all(category == "website_not_found" for category in categories)
+            and all(status in (404, 410) for status in statuses)
+        )
+
+        if successful:
+            lead.website_status = "has_website"
+            lead.website_status_reason = "Homepage returned valid HTML during verification."
+            counts["has_website"] += 1
+        elif confirmed_not_found:
+            lead.website_status = "broken_website"
+            lead.website_status_reason = (
+                "Two independent homepage checks returned HTTP 404/410. "
+                "Verify that this is still the company's official domain before outreach."
+            )
+            counts["broken_website"] += 1
+        else:
+            lead.website_status = "verification_pending"
+            categories_seen = ", ".join(sorted({str(value) for value in categories if value}))
+            lead.website_status_reason = (
+                "The website could not be conclusively classified. "
+                "Access restrictions, server errors, DNS/network failures and inspection limits "
+                "are not treated as proof of a broken website."
+                + (f" Observed: {categories_seen}." if categories_seen else "")
+            )
+            counts["verification_pending"] += 1
+
+        lead.website_evidence = {
+            "checked_url": normalized,
+            "checks": diagnostics,
+            "confirmed": successful or confirmed_not_found,
+        }
+        lead.website_checked_at = now
+
+    db.commit()
+    return {
+        "campaign_id": campaign_id,
+        "checked": checked,
+        "counts": counts,
+        "note": (
+            "No-website status requires independent official-domain discovery; "
+            "this check does not infer it from a missing directory URL."
+        ),
+    }
+
+\n@router.get("/{campaign_id}/leads", response_model=list[LeadRead])
 def list_leads(
     campaign_id: int,
     search: str | None = None,
