@@ -19,6 +19,8 @@ def run_migrations(engine: Engine) -> None:
         for column in inspector.get_columns("campaigns")
     }
 
+    _add_lead_ai_columns(engine)
+
     if "targeting" not in columns:
         with engine.begin() as connection:
             connection.execute(
@@ -274,3 +276,35 @@ def run_migrations(engine: Engine) -> None:
                         f"ADD COLUMN {column_name} {column_type}"
                     )
                 )
+
+
+def _add_lead_ai_columns(engine: Engine) -> None:
+    """Add nullable AI analysis columns to existing lead tables."""
+
+    inspector = inspect(engine)
+    if "leads" not in inspector.get_table_names():
+        return
+
+    existing = {column["name"] for column in inspector.get_columns("leads")}
+    is_postgres = engine.dialect.name == "postgresql"
+    timestamp = "TIMESTAMP WITH TIME ZONE" if is_postgres else "DATETIME"
+    floating = "DOUBLE PRECISION" if is_postgres else "FLOAT"
+
+    columns = {
+        "ai_industry_match": "BOOLEAN",
+        "ai_confidence": floating,
+        "ai_summary": "TEXT",
+        "ai_fit_reason": "TEXT",
+        "ai_icebreaker": "TEXT",
+        "ai_model": "VARCHAR(120)",
+        "ai_input_hash": "VARCHAR(64)",
+        "ai_analyzed_at": timestamp,
+    }
+
+    missing = [(name, kind) for name, kind in columns.items() if name not in existing]
+    if not missing:
+        return
+
+    with engine.begin() as connection:
+        for name, kind in missing:
+            connection.execute(text(f"ALTER TABLE leads ADD COLUMN {name} {kind} NULL"))

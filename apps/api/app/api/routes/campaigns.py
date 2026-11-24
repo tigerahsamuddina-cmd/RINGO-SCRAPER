@@ -45,6 +45,7 @@ from app.services.email_finder import (
     find_person_work_email,
 )
 from app.services.scoring import score_lead
+from app.services.ai import ai_available, ai_fields, analyze_campaign_leads
 from app.services.lead_quality import review_lead_quality
 from app.services.enrichment import is_valid_business_email, enrich_candidates
 from app.services import enrichment as website_enrichment
@@ -1133,6 +1134,7 @@ def enrich_campaign_hunter_emails(
                 targeting = campaign.targeting or {}
                 score, status, score_notes = score_lead(
                     {
+                        **ai_fields(lead),
                         "company_name": lead.company_name, "website": lead.website,
                         "industry": lead.industry, "country": lead.country,
                         "phones": lead.phones or [], "emails": lead.emails or [],
@@ -1490,6 +1492,7 @@ def find_hunter_email_for_decision_maker(
     targeting = campaign.targeting or {}
     score, status, score_notes = score_lead(
         {
+            **ai_fields(lead),
             "company_name": lead.company_name,
             "website": lead.website,
             "industry": lead.industry,
@@ -1669,6 +1672,7 @@ def enrich_campaign_decision_makers(
 
             score, status, notes = score_lead(
                 {
+                    **ai_fields(lead),
                     "company_name": lead.company_name,
                     "website": lead.website,
                     "industry": lead.industry,
@@ -1955,6 +1959,7 @@ def enrich_campaign_firmographics(
 
             score, status, notes = score_lead(
                 {
+                    **ai_fields(lead),
                     "company_name": lead.company_name,
                     "website": lead.website,
                     "industry": lead.industry,
@@ -1992,6 +1997,37 @@ def enrich_campaign_firmographics(
         "public_data_report": open_data_report,
         "provider_report": report,
     }
+
+
+@router.post("/{campaign_id}/ai-analyze")
+def ai_analyze_campaign(
+    campaign_id: int,
+    limit: int = Query(default=40, ge=1, le=500),
+    force: bool = Query(default=False),
+    db: Session = Depends(get_db),
+):
+    """Run free-tier AI analysis on existing campaign leads.
+
+    Verifies industry fit, writes a short summary, a fit reason and a cold
+    email opening line, then re-scores each lead. Leads whose data has not
+    changed since their last analysis are skipped unless ``force`` is set.
+    """
+
+    if not ai_available():
+        raise HTTPException(
+            status_code=503,
+            detail=(
+                "AI is not configured. Add a free GROQ_API_KEY or "
+                "GEMINI_API_KEY to the API environment variables."
+            ),
+        )
+
+    campaign = db.get(Campaign, campaign_id)
+    if not campaign:
+        raise HTTPException(404, "Campaign not found")
+
+    report = analyze_campaign_leads(db, campaign, limit=limit, force=force)
+    return {"campaign_id": campaign_id, **report}
 
 
 @router.post("/{campaign_id}/jobs/{job_id}/cancel", response_model=JobRead)
@@ -2905,7 +2941,7 @@ def export_leads(campaign_id: int, db: Session = Depends(get_db)):
 
     output = io.StringIO()
     writer = csv.writer(output)
-    writer.writerow(["Company", "Website", "Industry", "Address", "City", "Region", "Country", "Employee Count", "Employee Range", "Annual Revenue", "Founded Year", "Company Type", "Headquarters", "Firmographic Source", "Phones", "Emails", "LinkedIn", "Decision Makers", "Score", "Status", "Sources"])
+    writer.writerow(["Company", "Website", "Industry", "Address", "City", "Region", "Country", "Employee Count", "Employee Range", "Annual Revenue", "Founded Year", "Company Type", "Headquarters", "Firmographic Source", "Phones", "Emails", "LinkedIn", "Decision Makers", "Score", "Status", "Sources", "AI Industry Match", "AI Confidence", "AI Summary", "AI Fit Reason", "AI Icebreaker"])
     for lead, quality in reviewed:
         writer.writerow([
             lead.company_name, lead.website or "", lead.industry or "", lead.address or "", lead.city or "", lead.region or "", lead.country or "",
@@ -2915,6 +2951,9 @@ def export_leads(campaign_id: int, db: Session = Depends(get_db)):
             lead.company_type or "", lead.headquarters or "", lead.firmographic_source or "",
             " | ".join(quality["phones"]), " | ".join(quality["emails"]), lead.linkedin_url or "", " | ".join((p.get("name", "") + (f" ({p.get('title','')})" if p.get("title") else "")) for p in (lead.decision_makers or []) if isinstance(p, dict)),
             quality["score"], quality["status"], " | ".join(lead.source_names or []),
+            "" if lead.ai_industry_match is None else ("yes" if lead.ai_industry_match else "no"),
+            "" if lead.ai_confidence is None else f"{lead.ai_confidence:.2f}",
+            lead.ai_summary or "", lead.ai_fit_reason or "", lead.ai_icebreaker or "",
         ])
     filename = f"ringo-campaign-{campaign_id}-leads.csv"
     return Response(content="\ufeff" + output.getvalue(), media_type="text/csv; charset=utf-8", headers={"Content-Disposition": f'attachment; filename="{filename}"'})

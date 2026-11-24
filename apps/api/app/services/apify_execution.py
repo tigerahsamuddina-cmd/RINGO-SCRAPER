@@ -29,6 +29,7 @@ from app.services.apify_accounting import (
 )
 from app.services.providers.apify import ApifyProvider, ApifyProviderError
 from app.services.scoring import score_lead
+from app.services.ai import ai_fields
 
 logger = logging.getLogger("ringo.apify.worker")
 TERMINAL_STATUSES = {"SUCCEEDED", "FAILED", "TIMED-OUT", "ABORTED"}
@@ -332,6 +333,7 @@ def import_dataset_items(
         lead.decision_makers = existing_people
         score, status, notes = score_lead(
             {
+                **ai_fields(lead),
                 "company_name": lead.company_name,
                 "website": lead.website,
                 "phones": lead.phones,

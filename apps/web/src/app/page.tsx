@@ -13,7 +13,7 @@ import {
   Search, ShieldCheck, Sparkles, Target, Users,
   X, XCircle, Zap, Phone, TrendingUp, ExternalLink, BriefcaseBusiness, Copy,
   SlidersHorizontal, Network, CalendarDays, Layers3, LogOut,
-  Moon, Sun, Trash2, Settings, Type, Palette, Pencil, Ban,
+  Moon, Sun, Trash2, Settings, Type, Palette, Pencil, Ban, Bot,
 } from "lucide-react";
 import { RingoAuthGate, useRingoAuth, ringoApi, ringoDownload, AccessManagement } from "./ringo-auth";
 
@@ -163,6 +163,13 @@ type Lead = {
   source_names: string[];
   linkedin_url: string | null;
   decision_makers: Person[];
+  ai_industry_match?: boolean | null;
+  ai_confidence?: number | null;
+  ai_summary?: string | null;
+  ai_fit_reason?: string | null;
+  ai_icebreaker?: string | null;
+  ai_model?: string | null;
+  ai_analyzed_at?: string | null;
 };
 
 type ProviderLog = {
@@ -656,6 +663,8 @@ function DashboardWorkspace() {
   const [running, setRunning] = useState(false);
   const [enrichingDecisionMakers, setEnrichingDecisionMakers] = useState(false);
   const [decisionMakerMessage, setDecisionMakerMessage] = useState("");
+  const [analyzingAI, setAnalyzingAI] = useState(false);
+  const [aiMessage, setAiMessage] = useState("");
   const [enrichingDecisionMakerLeadId, setEnrichingDecisionMakerLeadId] = useState<number | null>(null);
   const [decisionMakerLeadMessages, setDecisionMakerLeadMessages] = useState<Record<number, string>>({});
   const [enrichingDecisionMakerSelection, setEnrichingDecisionMakerSelection] = useState(false);
@@ -2278,6 +2287,42 @@ function DashboardWorkspace() {
     }
   }
 
+  async function runAIAnalysis() {
+    const campaignId = activeId;
+    if (!campaignId) return;
+
+    setAnalyzingAI(true);
+    setAiMessage("");
+    setError("");
+
+    try {
+      const result = await api<{
+        analyzed: number;
+        matches: number;
+        non_matches: number;
+        skipped_unchanged: number;
+        failed: number;
+        models_used: string[];
+        errors: string[];
+      }>(`/campaigns/${campaignId}/ai-analyze?limit=100`, { method: "POST" });
+
+      await Promise.all([refreshCampaign(campaignId), refreshOverview()]);
+
+      const parts = [
+        `AI analyzed ${result.analyzed} lead${result.analyzed === 1 ? "" : "s"}`,
+        `${result.matches} match${result.matches === 1 ? "" : "es"}, ${result.non_matches} flagged`,
+      ];
+      if (result.skipped_unchanged) parts.push(`${result.skipped_unchanged} unchanged (skipped, no quota used)`);
+      if (result.failed) parts.push(`${result.failed} not analyzed${result.errors?.[0] ? `: ${result.errors[0]}` : ""}`);
+      if (result.models_used?.length) parts.push(`model: ${result.models_used.join(", ")}`);
+      setAiMessage(parts.join(" · "));
+    } catch (err) {
+      setError(err instanceof Error ? err.message : "AI analysis failed.");
+    } finally {
+      setAnalyzingAI(false);
+    }
+  }
+
   async function exportLeads() {
     if (!activeId) return;
     setExporting(true);
@@ -2638,8 +2683,25 @@ function DashboardWorkspace() {
                         {enrichingHunter ? <LoaderCircle size={16} className="spin" /> : <Mail size={16} />}
                         {enrichingHunter ? "Finding business emails..." : "Find Business Emails"}
                       </button>
+
+                      <button
+                        className="button button-secondary"
+                        disabled={!activeId || leads.length === 0 || running || enrichingDecisionMakers || enrichingDecisionMakerLeadId !== null || enrichingHunter || analyzingAI || !!activeJob || health !== "online"}
+                        onClick={() => void runAIAnalysis()}
+                        title="Free AI check: verifies industry fit, summarises each company and writes a cold-email opening line. Unchanged leads are skipped to save free quota."
+                      >
+                        {analyzingAI ? <LoaderCircle size={16} className="spin" /> : <Bot size={16} />}
+                        {analyzingAI ? "AI analyzing..." : "AI Analyze"}
+                      </button>
                     </div>
                   </div>
+
+                  {aiMessage && (
+                    <div className="inline-progress decision-maker-result" role="status" aria-live="polite">
+                      <Bot size={15} />
+                      {aiMessage}
+                    </div>
+                  )}
 
                   {decisionMakerMessage && (
                     <div
@@ -3138,6 +3200,26 @@ function DashboardWorkspace() {
                 </div>
                 <div className="lead-drawer-content">
                   <div className="lead-drawer-score"><span>LEAD SCORE</span><strong>{activeLead.score}/100</strong><Badge tone={statusTone(activeLead.status)}>{activeLead.status.replaceAll("_", " ")}</Badge></div>
+                  {activeLead.ai_analyzed_at && (
+                    <section className="lead-drawer-section ai-insight">
+                      <h3><Bot size={14} /> AI insight
+                        <Badge tone={activeLead.ai_industry_match ? "green" : "neutral"}>
+                          {activeLead.ai_industry_match ? "Industry fit" : "Not a fit"}{activeLead.ai_confidence != null ? ` · ${Math.round(activeLead.ai_confidence * 100)}%` : ""}
+                        </Badge>
+                      </h3>
+                      {activeLead.ai_summary && <p className="ai-line"><strong>Summary</strong><span>{activeLead.ai_summary}</span></p>}
+                      {activeLead.ai_fit_reason && <p className="ai-line"><strong>Why</strong><span>{activeLead.ai_fit_reason}</span></p>}
+                      {activeLead.ai_icebreaker && (
+                        <div className="ai-icebreaker">
+                          <span>{activeLead.ai_icebreaker}</span>
+                          <button onClick={() => void copyLeadValue(activeLead.ai_icebreaker || "", "ai-icebreaker")} aria-label="Copy opening line">
+                            {copiedLeadValue === "ai-icebreaker" ? <CheckCircle2 size={14} /> : <Copy size={14} />}
+                          </button>
+                        </div>
+                      )}
+                      {activeLead.ai_model && <small className="ai-model">Generated by {activeLead.ai_model}. Review before sending.</small>}
+                    </section>
+                  )}
                   <section className="lead-drawer-section">
                     <h3>Company information</h3>
                     <div className="lead-copy-row"><span>Website</span>{activeLead.website ? <div><a href={activeLead.website.startsWith("http") ? activeLead.website : "https://" + activeLead.website} target="_blank" rel="noreferrer">{activeLead.website.replace(/^https?:\/\//, "")}</a><button onClick={() => void copyLeadValue(activeLead.website || "", "website")} aria-label="Copy website">{copiedLeadValue === "website" ? <CheckCircle2 size={15} /> : <Copy size={15} />}</button></div> : <strong>Not available</strong>}</div>
@@ -4672,6 +4754,11 @@ function FragmentLead({
             <CompanyLogo name={lead.company_name} website={lead.website} />
             <div className="company-copy">
               <button onClick={onOpenLead} className="company-name-button" aria-label={"Open details for " + lead.company_name}>{lead.company_name}<ChevronRight size={13} /></button>
+              {lead.ai_industry_match != null && (
+                <span className={`ai-chip ${lead.ai_industry_match ? "ai-chip-yes" : "ai-chip-no"}`} title={lead.ai_fit_reason || undefined}>
+                  <Bot size={10} />{lead.ai_industry_match ? "AI fit" : "AI: not a fit"}{lead.ai_confidence != null ? ` ${Math.round(lead.ai_confidence * 100)}%` : ""}
+                </span>
+              )}
               {website ? <a href={website} target="_blank" rel="noreferrer">{website.replace(/^https?:\/\//, "").replace(/^www\./, "")} <ExternalLink size={11} /></a> : <span>Website not listed</span>}
               <small className={`website-opportunity-status ${lead.website_status}`}>{lead.website_status.replaceAll("_", " ")}</small>
               {lead.website_status_reason && <small title={lead.website_status_reason}>{lead.website_status_reason}</small>}

@@ -3,6 +3,7 @@ from __future__ import annotations
 import re
 from urllib.parse import urlsplit
 
+from app.core.config import settings
 from app.services.enrichment import filter_business_emails
 from app.services.normalization import has_valid_phone
 from app.services.decision_makers import relevant_decision_makers
@@ -39,7 +40,47 @@ EDUCATION_TERMS = (
 )
 
 
+def confident_ai_verdict(lead: dict) -> bool | None:
+    """Return the AI industry verdict when it is confident enough, else None."""
+
+    verdict = lead.get("ai_industry_match")
+    confidence = lead.get("ai_confidence")
+
+    if verdict is None or confidence is None:
+        return None
+
+    try:
+        confidence = float(confidence)
+    except (TypeError, ValueError):
+        return None
+
+    threshold = float(getattr(settings, "ai_min_confidence", 0.7))
+    if confidence < threshold:
+        return None
+
+    return bool(verdict)
+
+
 def assess_industry_match(
+    lead: dict,
+    target_industry: str,
+    target_industries: list[str] | None = None,
+) -> bool:
+    """Verify industry relevance.
+
+    A confident AI verdict (see ``app.services.ai``) takes precedence because
+    it reads the company description for *any* industry. Without one, the
+    keyword rules in ``_rule_based_industry_match`` are used unchanged.
+    """
+
+    ai_verdict = confident_ai_verdict(lead)
+    if ai_verdict is not None:
+        return ai_verdict
+
+    return _rule_based_industry_match(lead, target_industry, target_industries)
+
+
+def _rule_based_industry_match(
     lead: dict,
     target_industry: str,
     target_industries: list[str] | None = None,
@@ -59,7 +100,7 @@ def assess_industry_match(
                 supported_targets.append(target_value)
         if supported_targets:
             return any(
-                assess_industry_match(lead, target)
+                _rule_based_industry_match(lead, target)
                 for target in supported_targets
             )
 
@@ -340,6 +381,13 @@ def score_lead(
         score += 25
     else:
         notes.append("Industry relevance not sufficiently verified")
+
+    ai_verdict = confident_ai_verdict(lead)
+    if ai_verdict is not None:
+        confidence = int(round(float(lead.get("ai_confidence") or 0) * 100))
+        reason = str(lead.get("ai_fit_reason") or "").strip()
+        label = "AI verified industry match" if ai_verdict else "AI flagged industry mismatch"
+        notes.append(f"{label} ({confidence}% confidence)" + (f": {reason}" if reason else ""))
 
     if lead.get("location_match"):
         score += 10

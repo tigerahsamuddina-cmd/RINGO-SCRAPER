@@ -6,6 +6,7 @@ from app.services.enrichment import (
     is_valid_business_email,
 )
 from app.services.normalization import dedupe_phones, normalize_phone
+from app.services.ai import ai_fields
 from app.services.scoring import assess_industry_match, score_lead
 
 
@@ -19,6 +20,8 @@ _SCORE_NOTE_PREFIXES = (
     "Location match not verified",
     "Company employee count not publicly available",
     "Company size does not match selected employee ranges",
+    "AI verified industry match",
+    "AI flagged industry mismatch",
 )
 
 _REVIEW_NOTE_PREFIXES = (
@@ -72,6 +75,7 @@ def review_lead_quality(lead, campaign) -> dict:
         "location_match": bool(lead.location_match),
         "industry_match": bool(lead.industry_match),
         "source_names": lead.source_names or [],
+        **ai_fields(lead),
     }
 
     industry_match = assess_industry_match(

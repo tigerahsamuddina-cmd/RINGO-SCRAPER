@@ -75,6 +75,15 @@ class Lead(Base):
     score: Mapped[int] = mapped_column(Integer, default=0, nullable=False)
     status: Mapped[str] = mapped_column(String(32), default="needs_review", nullable=False)
     validation_notes: Mapped[list] = mapped_column(JSON, default=list, nullable=False)
+    # AI analysis (optional; empty until AI runs for this lead).
+    ai_industry_match: Mapped[bool | None] = mapped_column(Boolean, nullable=True)
+    ai_confidence: Mapped[float | None] = mapped_column(Float, nullable=True)
+    ai_summary: Mapped[str | None] = mapped_column(Text, nullable=True)
+    ai_fit_reason: Mapped[str | None] = mapped_column(Text, nullable=True)
+    ai_icebreaker: Mapped[str | None] = mapped_column(Text, nullable=True)
+    ai_model: Mapped[str | None] = mapped_column(String(120), nullable=True)
+    ai_input_hash: Mapped[str | None] = mapped_column(String(64), nullable=True)
+    ai_analyzed_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow, nullable=False)
     updated_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow, onupdate=utcnow, nullable=False)
 

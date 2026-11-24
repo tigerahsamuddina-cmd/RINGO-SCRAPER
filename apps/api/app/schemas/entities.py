@@ -224,6 +224,13 @@ class LeadRead(BaseModel):
     score: int
     status: str
     validation_notes: list[str]
+    ai_industry_match: bool | None = None
+    ai_confidence: float | None = None
+    ai_summary: str | None = None
+    ai_fit_reason: str | None = None
+    ai_icebreaker: str | None = None
+    ai_model: str | None = None
+    ai_analyzed_at: datetime | None = None
     created_at: datetime
 
 

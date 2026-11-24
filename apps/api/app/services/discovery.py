@@ -23,6 +23,7 @@ from app.services.enrichment import enrich_candidates, filter_business_emails
 from app.services.open_data_enrichment import enrich_public_company_data
 from app.services.decision_makers import merge_decision_makers
 from app.services.getprospect import GetProspectProvider
+from app.services.ai import ai_available, ai_fields, analyze_campaign_leads
 from app.services.providers import (
     GeoapifyProvider,
     FoursquareProvider,
@@ -1227,7 +1228,15 @@ def run_discovery_job(
                     "employee_range": existing.employee_range,
                     "industry_match": existing.industry_match,
                     "location_match": existing.location_match,
+                    **ai_fields(existing),
                 }
+                # Keep a confident AI verdict from an earlier analysis.
+                existing.industry_match = assess_industry_match(
+                    refreshed,
+                    campaign.industry,
+                    targeting.get("industries") or None,
+                )
+                refreshed["industry_match"] = existing.industry_match
 
                 (
                     existing.score,
@@ -1295,6 +1304,37 @@ def run_discovery_job(
                 inserted += 1
 
         db.commit()
+
+        # Optional free-tier AI analysis. Never fails the discovery job.
+        if (
+            settings.ai_auto_analyze
+            and ai_available()
+            and not _finalize_discovery_cancellation(db, job_id)
+        ):
+            try:
+                ai_report = analyze_campaign_leads(db, campaign)
+                logs.append({
+                    "provider": "AI Lead Analysis",
+                    "status": (
+                        "success" if ai_report["analyzed"]
+                        else "no_data" if not ai_report["errors"]
+                        else "error"
+                    ),
+                    "attempted": ai_report["considered"],
+                    "enriched": ai_report["analyzed"],
+                    "skipped": ai_report["skipped_unchanged"],
+                    "errors": ai_report["failed"],
+                    "message": "; ".join(
+                        ai_report["models_used"] + ai_report["errors"][:2]
+                    )[:500],
+                })
+            except Exception as exc:  # pragma: no cover - defensive
+                db.rollback()
+                logs.append({
+                    "provider": "AI Lead Analysis",
+                    "status": "error",
+                    "message": str(exc)[:500],
+                })
 
         # Update discovery job statistics.
         if _finalize_discovery_cancellation(db, job_id):

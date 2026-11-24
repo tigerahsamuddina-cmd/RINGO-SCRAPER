@@ -7,6 +7,7 @@ from app.db.session import get_db
 from app.models import EmailFinderLookup
 from importlib.util import find_spec
 from app.core.config import settings
+from app.services.ai import ai_available, ai_status
 from app.services.auth import get_current_user
 from app.services.providers.apify import ApifyProvider, ApifyProviderError
 from app.services.email_finder import PROVIDER_LABELS, configured_email_provider_names, configured_provider_slugs
@@ -256,6 +257,18 @@ def _provider_catalog():
             "capabilities": ["Company intelligence", "Contact intelligence"],
             "setup_url": "https://www.zoominfo.com/",
         },
+        {
+            "name": "AI Lead Analysis (free tier)",
+            "category": "AI qualification",
+            "description": "Free Groq / Gemini models verify industry fit and write a summary, fit reason and cold-email opening line for each lead.",
+            "configured": ai_available(),
+            "implemented": True,
+            "status": "ready" if ai_available() else "needs_credentials",
+            "pricing": "Free tiers (rate limited). Unchanged leads are cached and never re-sent.",
+            "credential_env": "GROQ_API_KEY or GEMINI_API_KEY",
+            "capabilities": ["Industry verification", "Company summary", "Fit reason", "Cold-email icebreaker"],
+            "setup_url": "https://console.groq.com/keys",
+        },
     ]
 
 
@@ -446,3 +459,10 @@ def get_apify_account_usage():
             "change your Apify billing limits or enable Actor execution."
         ),
     }
+
+
+@router.get("/ai/status", dependencies=[Depends(get_current_user)])
+def ai_status_route():
+    """Which free AI models are configured and whether any are rate limited."""
+
+    return ai_status()

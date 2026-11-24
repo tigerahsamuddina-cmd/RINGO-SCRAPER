@@ -54,6 +54,25 @@ class Settings(BaseSettings):
     open_data_enrichment_cache_ttl_days: int = 30
     discovery_default_limit: int = 50
     discovery_max_limit: int = 1000
+    # Free AI lead analysis. Models are tried in order; any provider without
+    # a key is skipped. Leave every key blank to disable AI completely.
+    ai_enabled: bool = True
+    ai_models: str = (
+        "groq:openai/gpt-oss-120b,"
+        "groq:openai/gpt-oss-20b,"
+        "gemini:gemini-3.5-flash-lite"
+    )
+    groq_api_key: str = ""
+    gemini_api_key: str = ""
+    openrouter_api_key: str = ""
+    ollama_base_url: str = ""
+    ai_auto_analyze: bool = True
+    ai_batch_size: int = 8
+    ai_max_leads_per_run: int = 40
+    ai_min_confidence: float = 0.7
+    ai_timeout_seconds: float = 60.0
+    ai_min_interval_seconds: float = 2.0
+
     auth_session_ttl_days: int = 7
     auth_cookie_secure: bool = False
     auth_cookie_domain: str = ""
