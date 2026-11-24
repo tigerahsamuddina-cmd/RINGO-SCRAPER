@@ -1756,21 +1756,57 @@ class _CompanyPageParser(HTMLParser):
 
 
 def _verify_company_domain_identity(lead, html, final_url):
-    """Require a company-name match plus corroborating public signals."""
+    """Verify a company/domain match using independent website and lead signals.
+
+    City or region appearing on a page is weak context only; it can never
+    independently turn a domain into a verified company website.
+    """
     parser = _CompanyPageParser()
     try:
         parser.feed(html or "")
     except Exception:
         pass
 
+    page_title = " ".join(parser.title_parts)
     page_text = " ".join(parser.title_parts + parser.text_parts)
-    page_norm = re.sub(r"[^a-z0-9]+", " ", page_text.lower())
+    page_lower = page_text.lower()
+    page_norm = re.sub(r"[^a-z0-9]+", " ", page_lower).strip()
+
+    stop_words = {
+        "and", "the", "of", "for", "a", "an", "co", "company", "inc", "llc",
+        "llp", "lp", "corp", "corporation", "incorporated", "limited", "ltd",
+        "services", "service", "group", "holdings", "holding", "partners",
+    }
+
+    def tokens(value, keep_short=False):
+        found = re.findall(r"[a-z0-9]+", str(value or "").lower())
+        return [
+            token for token in found
+            if token not in stop_words and (keep_short or len(token) > 2)
+        ]
+
     company = (getattr(lead, "company_name", None) or "").strip()
-    company_tokens = [t for t in re.findall(r"[a-z0-9]+", company.lower()) if len(t) > 2]
-    name_match = bool(company_tokens) and (
-        re.sub(r"[^a-z0-9]+", " ", company.lower()).strip() in page_norm
-        or sum(1 for token in company_tokens if token in page_norm) >= max(1, (len(company_tokens) + 1) // 2)
-    )
+    company_raw_tokens = tokens(company, keep_short=True)
+    company_tokens = [token for token in company_raw_tokens if len(token) > 2]
+    if not company_tokens and company_raw_tokens:
+        company_tokens = company_raw_tokens
+
+    def token_matches(left, right):
+        if left == right:
+            return True
+        if len(left) >= 5 and len(right) >= 5:
+            return left[:5] == right[:5]
+        return False
+
+    def name_coverage(candidate):
+        candidate_tokens = tokens(candidate)
+        if not company_tokens or not candidate_tokens:
+            return 0.0
+        matched = sum(
+            1 for company_token in company_tokens
+            if any(token_matches(company_token, candidate_token) for candidate_token in candidate_tokens)
+        )
+        return matched / len(company_tokens)
 
     schema_names = []
     schema_phones = []
@@ -1800,34 +1836,148 @@ def _verify_company_domain_identity(lead, html, final_url):
         except (TypeError, ValueError):
             continue
 
-    lead_phone = re.sub(r"\D", "", str(getattr(lead, "phone", "") or ""))
-    phone_match = bool(lead_phone and len(lead_phone) >= 7 and any(
-        lead_phone[-10:] in phone or phone[-10:] in lead_phone
-        for phone in schema_phones if len(phone) >= 7
-    ))
-    lead_email = str(getattr(lead, "email", "") or "").lower().strip()
-    email_domain = lead_email.rsplit("@", 1)[-1] if "@" in lead_email else ""
-    email_match = bool(email_domain and "." in email_domain and (
-        email_domain in (urlparse(final_url).hostname or "").lower()
-        or any(email_domain in email for email in schema_emails)
-    ))
+    title_name_match = name_coverage(page_title) >= 0.75 and (
+        len(company_tokens) >= 2 or (company_tokens and len(company_tokens[0]) >= 6)
+    )
+    schema_name_match = any(
+        name_coverage(schema_name) >= 0.75
+        and (len(company_tokens) >= 2 or (company_tokens and len(company_tokens[0]) >= 6))
+        for schema_name in schema_names
+    )
+    body_name_match = name_coverage(page_text) >= 0.80 and (
+        len(company_tokens) >= 2 or (company_tokens and len(company_tokens[0]) >= 6)
+    )
+    name_match = title_name_match or schema_name_match or body_name_match
+
+    hostname = (urlparse(final_url).hostname or "").lower().strip(".")
+    if hostname.startswith("www."):
+        hostname = hostname[4:]
+    host_label = hostname.split(".", 1)[0]
+    host_compact = re.sub(r"[^a-z0-9]", "", host_label)
+
+    domain_tokens = company_tokens
+    matched_domain_tokens = [
+        token for token in domain_tokens
+        if token in host_compact or (len(token) >= 6 and token[:5] in host_compact)
+    ]
+    domain_coverage = (
+        len(matched_domain_tokens) / len(domain_tokens) if domain_tokens else 0.0
+    )
+
+    domain_variants = []
+    compact_name = "".join(company_tokens)
+    if compact_name:
+        domain_variants.append(compact_name)
+        for size in (1, 2, 3):
+            if len(company_tokens) >= size:
+                domain_variants.append("".join(company_tokens[:size]))
+
+    initials = "".join(token for token in company_raw_tokens if len(token) == 1)
+    if initials and company_tokens:
+        domain_variants.append(initials + company_tokens[0])
+
+    from difflib import SequenceMatcher
+    domain_similarity = max(
+        (SequenceMatcher(None, variant, host_compact).ratio()
+         for variant in domain_variants if len(variant) >= 6 and len(host_compact) >= 6),
+        default=0.0,
+    )
+    domain_match = bool(
+        len(host_compact) >= 6
+        and (
+            (len(domain_tokens) == 1 and len(domain_tokens[0]) >= 6 and domain_coverage == 1.0)
+            or (len(domain_tokens) >= 2 and domain_coverage >= 0.67)
+            or domain_similarity >= 0.78
+        )
+    )
+
+    def flatten_values(values, preferred_keys):
+        flattened = []
+        for item in values or []:
+            if isinstance(item, dict):
+                for key in preferred_keys:
+                    if item.get(key):
+                        flattened.append(str(item[key]))
+                        break
+            elif item:
+                flattened.append(str(item))
+        return flattened
+
+    lead_phones = flatten_values(getattr(lead, "phones", []) or [], ("value", "phone", "number"))
+    lead_emails = flatten_values(getattr(lead, "emails", []) or [], ("value", "email", "address"))
+
+    page_phone_values = list(schema_phones)
+    page_phone_values.extend(re.findall(r"\+?\d[\d\s().-]{5,}\d", page_text))
+    normalized_page_phones = [
+        re.sub(r"\D", "", value) for value in page_phone_values
+    ]
+    phone_match = any(
+        len(digits) >= 7 and any(
+            len(page_digits) >= 7
+            and (digits[-10:] in page_digits or page_digits[-10:] in digits)
+            for page_digits in normalized_page_phones
+        )
+        for digits in (re.sub(r"\D", "", value) for value in lead_phones)
+    )
+
+    email_domains = [
+        value.lower().strip().rsplit("@", 1)[-1]
+        for value in lead_emails if "@" in value
+    ]
+    host_matches_email = any(
+        domain == hostname
+        or hostname.endswith("." + domain)
+        or domain.endswith("." + hostname)
+        for domain in email_domains
+    )
+    visible_email_match = any(
+        value.lower().strip() in page_lower
+        for value in lead_emails if "@" in value
+    )
+    schema_email_match = any(
+        value.lower() in page_lower
+        for value in schema_emails if value
+    )
+    email_match = host_matches_email or visible_email_match or schema_email_match
 
     location_values = [
         getattr(lead, "city", None),
-        getattr(lead, "state", None),
+        getattr(lead, "region", None),
         getattr(lead, "address", None),
     ]
-    location_terms = [str(v).strip().lower() for v in location_values if v and len(str(v).strip()) > 2]
+    location_terms = [
+        str(value).strip().lower()
+        for value in location_values
+        if value and len(str(value).strip()) > 2
+    ]
     location_match = any(term in page_norm for term in location_terms)
 
-    score = (55 if name_match else 0) + (25 if phone_match else 0) + (15 if email_match else 0) + (10 if location_match else 0)
-    verified = bool(name_match and score >= 65)
+    score = (
+        (30 if domain_match else 0)
+        + (30 if schema_name_match else 0)
+        + (25 if title_name_match else 0)
+        + (15 if body_name_match else 0)
+        + (25 if phone_match else 0)
+        + (20 if email_match else 0)
+        + (5 if location_match else 0)
+    )
+    verified = bool(
+        (domain_match and name_match)
+        or ((schema_name_match or title_name_match) and (phone_match or email_match))
+        or (body_name_match and phone_match)
+    )
     return {
         "status": "verified" if verified else "unverified",
         "confidence": min(score, 100),
-        "matched_tokens": [token for token in company_tokens if token in page_norm],
+        "matched_tokens": [
+            token for token in company_tokens
+            if token in page_norm or token in host_compact
+        ],
         "signals": {
             "company_name": name_match,
+            "page_title": title_name_match,
+            "schema_org_name": schema_name_match,
+            "domain_name": domain_match,
             "phone": phone_match,
             "email_domain": email_match,
             "location": location_match,
@@ -1835,9 +1985,9 @@ def _verify_company_domain_identity(lead, html, final_url):
         "schema_org_names": schema_names[:10],
         "checked_url": final_url,
         "note": (
-            "Company name matched with corroborating public business signals."
+            "The company name is supported by an aligned domain or an independent contact/structured-data match."
             if verified else
-            "The page responded, but RINGO could not confirm that this domain belongs to the listed company."
+            "The page responded, but the available signals do not reliably link this domain to the listed company."
         ),
     }
 
@@ -1957,9 +2107,10 @@ def check_website_opportunities(
         if successful:
             html, final_url = result
             identity_report = _verify_company_domain_identity(lead, html, final_url)
-            if identity_report.get("status") == "verified":
-                existing_evidence["official_domain_verification"] = identity_report
-                official_domain_verified = True
+            # A new successful page inspection replaces old identity evidence.
+            # In particular, a prior weak "verified" result must not stay verified.
+            existing_evidence["official_domain_verification"] = identity_report
+            official_domain_verified = identity_report.get("status") == "verified"
             lead.website_status = "has_website"
             lead.website_status_reason = (
                 "RINGO matched the homepage to this company using its name and corroborating public business signals."
