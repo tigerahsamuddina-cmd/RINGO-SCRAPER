@@ -280,10 +280,12 @@ def test_decision_maker_endpoint_can_target_one_campaign_lead(monkeypatch):
 def test_decision_maker_endpoint_can_target_only_selected_campaign_leads(monkeypatch):
     monkeypatch.setattr(campaigns.settings, "getprospect_api_key", "test-key")
     provider_calls = []
+    force_refresh_values = []
 
     class FakeGetProspectProvider:
         def enrich_candidates(self, candidates, **kwargs):
             provider_calls.append([candidate["company_name"] for candidate in candidates])
+            force_refresh_values.append(kwargs.get("force_refresh"))
             for candidate in candidates:
                 candidate["decision_makers"] = [{
                     "name": f"{candidate['company_name']} CEO",
@@ -344,7 +346,11 @@ def test_decision_maker_endpoint_can_target_only_selected_campaign_leads(monkeyp
 
         response = client.post(
             f"/api/campaigns/{campaign_id}/decision-makers",
-            params=[("lead_ids", str(lead_ids[0])), ("lead_ids", str(lead_ids[1]))],
+            params=[
+                ("lead_ids", str(lead_ids[0])),
+                ("lead_ids", str(lead_ids[1])),
+                ("force_refresh", "true"),
+            ],
         )
 
     assert response.status_code == 200, response.text
@@ -357,6 +363,7 @@ def test_decision_maker_endpoint_can_target_only_selected_campaign_leads(monkeyp
         "Selected HVAC Company 1",
         "Selected HVAC Company 2",
     ]]
+    assert force_refresh_values == [True]
 
     with SessionLocal() as db:
         selected = [db.get(Lead, lead_ids[index]) for index in (0, 1)]

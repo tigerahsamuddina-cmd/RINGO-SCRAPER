@@ -595,6 +595,7 @@ function DashboardWorkspace() {
   const [enrichingDecisionMakerLeadId, setEnrichingDecisionMakerLeadId] = useState<number | null>(null);
   const [decisionMakerLeadMessages, setDecisionMakerLeadMessages] = useState<Record<number, string>>({});
   const [enrichingDecisionMakerSelection, setEnrichingDecisionMakerSelection] = useState(false);
+  const [forceRefreshingDecisionMakerSelection, setForceRefreshingDecisionMakerSelection] = useState(false);
   const [decisionMakerSelectionMessage, setDecisionMakerSelectionMessage] = useState("");
   const [enrichingFirmographics, setEnrichingFirmographics] = useState(false);
   const [firmographicsMessage, setFirmographicsMessage] = useState("");
@@ -1797,7 +1798,7 @@ function DashboardWorkspace() {
     }
   }
 
-  async function findDecisionMakersForSelectedLeads() {
+  async function findDecisionMakersForSelectedLeads(forceRefresh = false) {
     const campaignId = activeId;
     if (!canSelectLeads || campaignId === null || selectedLeadIds.length === 0 || enrichingDecisionMakerSelection) return;
     if (enrichingDecisionMakers || enrichingDecisionMakerLeadId !== null || enrichingHunter || enrichingHunterLeadId !== null || enrichingHunterSelection || running || activeJob) return;
@@ -1826,11 +1827,14 @@ function DashboardWorkspace() {
     }
 
     const confirmed = window.confirm(
-      `Search GetProspect for decision-makers at ${selectedLeads.length} selected companies? ${withWebsite.length} have websites. Cached results are reused where available; credit usage depends on your GetProspect plan. Continue?`
+      forceRefresh
+        ? `Bypass the saved GetProspect cache and run a fresh People Search for ${withWebsite.length} selected companies with websites? The new response will replace their cached results. This sends a new provider request and may use credits depending on your GetProspect plan. Continue?`
+        : `Search GetProspect for decision-makers at ${selectedLeads.length} selected companies? ${withWebsite.length} have websites. Cached results are reused where available; credit usage depends on your GetProspect plan. Continue?`
     );
     if (!confirmed) return;
 
     setEnrichingDecisionMakerSelection(true);
+    setForceRefreshingDecisionMakerSelection(forceRefresh);
     setDecisionMakerSelectionMessage("");
     setError("");
     try {
@@ -1846,18 +1850,22 @@ function DashboardWorkspace() {
           cache_hits?: number;
           cache_misses?: number;
           api_requests?: number;
+          api_people_returned?: number;
+          people_accepted_from_api?: number;
+          people_rejected_company_mismatch?: number;
         };
-      }>(`/campaigns/${campaignId}/decision-makers?${leadQuery}`, { method: "POST" });
+      }>(`/campaigns/${campaignId}/decision-makers?${leadQuery}&force_refresh=${forceRefresh}`, { method: "POST" });
 
       await Promise.all([refreshCampaign(campaignId), refreshOverview()]);
       const report = result.provider_report || {};
       setDecisionMakerSelectionMessage(
-        `GetProspect processed ${result.companies_considered} selected companies (${result.companies_with_websites} with websites): found ${result.decision_makers_found} decision-maker(s) and updated ${result.updated_leads} lead record(s). Cached results: ${report.cache_hits ?? 0}; API requests: ${report.api_requests ?? 0}; skipped: ${report.skipped ?? 0}; errors: ${report.errors ?? 0}.`
+        `${forceRefresh ? "Fresh GetProspect search" : "GetProspect"} processed ${result.companies_considered} selected companies (${result.companies_with_websites} with websites): found ${result.decision_makers_found} decision-maker(s) and updated ${result.updated_leads} lead record(s). Cached: ${report.cache_hits ?? 0}; API requests: ${report.api_requests ?? 0}; API profiles returned: ${report.api_people_returned ?? 0}; accepted: ${report.people_accepted_from_api ?? 0}; company mismatches: ${report.people_rejected_company_mismatch ?? 0}; skipped: ${report.skipped ?? 0}; errors: ${report.errors ?? 0}.`
       );
     } catch (err) {
       setDecisionMakerSelectionMessage(err instanceof Error ? err.message : "GetProspect could not search the selected companies.");
     } finally {
       setEnrichingDecisionMakerSelection(false);
+      setForceRefreshingDecisionMakerSelection(false);
     }
   }
 
@@ -2866,6 +2874,21 @@ function DashboardWorkspace() {
                         >
                           {enrichingDecisionMakerSelection ? <LoaderCircle size={15} className="spin" /> : <Users size={15} />}
                           {enrichingDecisionMakerSelection ? "Searching selected…" : "Find decision-makers (" + selectedLeadIds.length + ")"}
+                        </button>
+                        <button
+                          className="button button-secondary"
+                          type="button"
+                          onClick={() => void findDecisionMakersForSelectedLeads(true)}
+                          disabled={
+                            enrichingDecisionMakerSelection || enrichingDecisionMakers || enrichingDecisionMakerLeadId !== null ||
+                            enrichingHunterSelection || enrichingHunter || enrichingHunterLeadId !== null || running || !!activeJob ||
+                            health !== "online" || selectedLeadIds.length > 25 ||
+                            !providers.some((provider) => provider.name === "GetProspect People Search" && provider.implemented && provider.configured)
+                          }
+                          title="Bypass saved GetProspect results and run a fresh People Search. May use provider credits."
+                        >
+                          {forceRefreshingDecisionMakerSelection ? <LoaderCircle size={15} className="spin" /> : <Users size={15} />}
+                          {forceRefreshingDecisionMakerSelection ? "Refreshing cache…" : "Force fresh search (" + selectedLeadIds.length + ")"}
                         </button>
                         {user.role === "owner" && (
                           <button className="button button-danger" type="button" onClick={() => void deleteSelectedLeads()} disabled={deletingLeads || !!activeJob || enrichingHunterSelection}>

@@ -1158,6 +1158,7 @@ def enrich_campaign_decision_makers(
     limit: int = Query(default=100, ge=1, le=500),
     lead_id: int | None = Query(default=None, ge=1),
     lead_ids: list[int] | None = Query(default=None),
+    force_refresh: bool = Query(default=False),
     db: Session = Depends(get_db),
 ):
     """Enrich existing campaign leads with decision-makers only."""
@@ -1245,6 +1246,7 @@ def enrich_campaign_decision_makers(
         departments=departments,
         max_people_per_company=max_contacts,
         db=db,
+        force_refresh=force_refresh,
     )
 
     updated_leads = 0

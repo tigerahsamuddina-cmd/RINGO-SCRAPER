@@ -266,9 +266,11 @@ class GetProspectProvider:
         departments: list[str] | None = None,
         max_people_per_company: int = MAX_PEOPLE_PER_COMPANY,
         db: Session | None = None,
+        force_refresh: bool = False,
     ) -> dict:
 
         report = {
+            "force_refresh": bool(force_refresh),
             "attempted": 0,
             "companies_matched": 0,
             "people_found": 0,
@@ -380,7 +382,7 @@ class GetProspectProvider:
                     )
                 )
 
-            if cached_record is not None:
+            if cached_record is not None and not force_refresh:
                 expires_at = cached_record.expires_at
 
                 # SQLite may return timezone-naive datetimes.
