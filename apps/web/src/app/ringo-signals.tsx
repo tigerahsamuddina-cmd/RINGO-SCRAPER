@@ -136,7 +136,7 @@ export function SignalCard({
         {signal.why_relevant && <p className="sg-why"><Sparkles size={12} /> {signal.why_relevant}</p>}
         <div className="sg-meta">
           {when && <span>{when}</span>}
-          {signal.location && <span>{signal.location}</span>}
+          {signal.location && !/^(null|none|unknown|n\/a)$/i.test(signal.location.trim()) && <span>{signal.location}</span>}
           {signal.source && <span>{signal.source}</span>}
           {signal.url && <a href={signal.url} target="_blank" rel="noreferrer">Source <ExternalLink size={11} /></a>}
           {signal.status === "added" && <span className="sg-added"><Check size={11} /> In campaign</span>}

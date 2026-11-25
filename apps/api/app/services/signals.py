@@ -424,6 +424,17 @@ for job posts the company is the employer; for forum posts use the poster's comp
 Return at most {limit} signals, strongest first. Return {{"signals": []}} if nothing qualifies."""
 
 
+_EMPTY_WORDS = {"", "null", "none", "n/a", "na", "unknown", "not specified", "-"}
+
+
+def _clean_text(value: Any, limit: int) -> str | None:
+    """Model output sometimes says "null" or "unknown" as text; treat that as empty."""
+    if value is None:
+        return None
+    text = str(value).strip()
+    return None if text.lower() in _EMPTY_WORDS else text[:limit]
+
+
 def extract_signals(client: ClientProfile, rows: list[dict], types: list[str], limit: int) -> list[dict]:
     if not rows:
         return []
@@ -463,7 +474,7 @@ def extract_signals(client: ClientProfile, rows: list[dict], types: list[str], l
         out.append({
             "company": company,
             "domain": domain,
-            "location": (str(item.get("location"))[:180] if item.get("location") else None),
+            "location": _clean_text(item.get("location"), 180),
             "signal_type": kind,
             "title": str(item.get("title") or row["title"])[:400],
             "summary": str(item.get("summary") or row.get("snippet") or "")[:1000] or None,
