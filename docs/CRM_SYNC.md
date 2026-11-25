@@ -18,7 +18,7 @@ Manual only. Nothing syncs until someone presses a button.
 ## Setup
 1. Run `apps/api/crm/supabase_ringo_sync.sql` once in the CRM's Supabase project, then set the secret:
    `select ringo_private.set_secret('<long random string>');`
-2. In Railway → ringo-api → Variables add `CRM_SUPABASE_URL` (`https://<ref>.supabase.co`), `CRM_SUPABASE_ANON_KEY` (Project Settings → API → anon public key) and `CRM_SYNC_SECRET` (the same long string).
+2. In Railway → ringo-api → Variables add `CRM_SUPABASE_URL` (`https://<ref>.supabase.co`), `CRM_SUPABASE_ANON_KEY` (Settings → API Keys → **Publishable key** `sb_publishable_...`; the legacy anon key also works until Supabase retires it) and `CRM_SYNC_SECRET` (the same long string).
 
 ## CRM screens
 No CRM code change is needed: the lead panel's Custom Fields list, the dashboard's Recent Activity (`details.note`) and the Tasks page already display everything the sync writes. The scraper can only write `ringo_*` custom-field keys.

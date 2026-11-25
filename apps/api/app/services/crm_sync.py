@@ -56,12 +56,23 @@ def _now() -> datetime:
 
 # ------------------------------------------------------------------ transport
 
+def _auth_headers(key: str) -> dict[str, str]:
+    """Supabase accepts two kinds of public key:
+    * Publishable key (sb_publishable_...): new format, NOT a JWT -> send only in the apikey header.
+    * Legacy anon key (eyJ...): a JWT -> apikey + Authorization: Bearer (the classic pattern).
+    Both run as the anon role, so the CRM functions behave the same either way."""
+    headers = {"apikey": key, "Content-Type": "application/json"}
+    if key.startswith("eyJ"):
+        headers["Authorization"] = f"Bearer {key}"
+    return headers
+
+
 def _rpc(name: str, params: dict[str, Any], client: httpx.Client | None = None) -> Any:
     if not configured():
         raise CrmError("CRM sync is not set up yet. Add " + ", ".join(missing_settings()) + " in Railway → ringo-api → Variables.")
     url = settings.crm_supabase_url.strip().rstrip("/") + f"/rest/v1/rpc/{name}"
     key = settings.crm_supabase_anon_key.strip()
-    headers = {"apikey": key, "Authorization": f"Bearer {key}", "Content-Type": "application/json"}
+    headers = _auth_headers(key)
     body = {"p_secret": settings.crm_sync_secret.strip(), **params}
     try:
         if client is not None:
@@ -83,7 +94,7 @@ def _rpc(name: str, params: dict[str, Any], client: httpx.Client | None = None) 
         if response.status_code == 404 or "could not find the function" in message.lower():
             raise CrmError("The CRM sync functions are not installed yet (run the RINGO setup script in the CRM).")
         if response.status_code == 401:
-            raise CrmError("The CRM rejected the anon key. Check CRM_SUPABASE_ANON_KEY.")
+            raise CrmError("The CRM rejected the key. Put the Supabase Publishable key (sb_publishable_...) or the legacy anon key in CRM_SUPABASE_ANON_KEY.")
         raise CrmError(message or f"CRM error {response.status_code}")
     return response.json()
 

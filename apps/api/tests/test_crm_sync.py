@@ -277,3 +277,15 @@ def test_rpc_error_messages_are_friendly(monkeypatch):
     with httpx.Client(transport=httpx.MockTransport(missing)) as http:
         with pytest.raises(crm_sync.CrmError, match="not installed"):
             crm_sync._rpc("ringo_crm_options", {}, client=http)
+
+
+def test_publishable_key_goes_in_apikey_header_only():
+    from app.services.crm_sync import _auth_headers
+    h = _auth_headers("sb_publishable_abc123")
+    assert h["apikey"] == "sb_publishable_abc123" and "Authorization" not in h
+
+
+def test_legacy_anon_jwt_also_sent_as_bearer():
+    from app.services.crm_sync import _auth_headers
+    h = _auth_headers("eyJhbGciOiJIUzI1NiJ9.x.y")
+    assert h["Authorization"] == "Bearer eyJhbGciOiJIUzI1NiJ9.x.y"
