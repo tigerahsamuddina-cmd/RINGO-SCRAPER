@@ -572,3 +572,109 @@ class Signal(Base):
     status: Mapped[str] = mapped_column(String(24), default="new", server_default=text("'new'"), nullable=False)
     found_by: Mapped[str | None] = mapped_column(String(40), nullable=True)
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow, nullable=False)
+
+
+class Mailbox(Base):
+    """A connected sending inbox (Gmail, Outlook or SMTP/IMAP). Secrets are encrypted."""
+
+    __tablename__ = "mailboxes"
+
+    id: Mapped[int] = mapped_column(Integer, primary_key=True)
+    provider: Mapped[str] = mapped_column(String(20), nullable=False)  # gmail | outlook | smtp
+    email: Mapped[str] = mapped_column(String(320), nullable=False, unique=True)
+    display_name: Mapped[str | None] = mapped_column(String(160), nullable=True)
+    secret: Mapped[str | None] = mapped_column(Text, nullable=True)  # encrypted JSON credentials
+    settings: Mapped[dict] = mapped_column(JSON, default=dict, nullable=False)  # smtp host/port etc. (no secrets)
+    daily_limit: Mapped[int] = mapped_column(Integer, default=30, nullable=False)
+    min_gap_seconds: Mapped[int] = mapped_column(Integer, default=150, nullable=False)
+    sent_today: Mapped[int] = mapped_column(Integer, default=0, nullable=False)
+    sent_day: Mapped[str | None] = mapped_column(String(10), nullable=True)
+    last_sent_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+    last_checked_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+    status: Mapped[str] = mapped_column(String(20), default="active", nullable=False)  # active | paused | error
+    last_error: Mapped[str | None] = mapped_column(Text, nullable=True)
+    signature: Mapped[str | None] = mapped_column(Text, nullable=True)
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow, nullable=False)
+
+
+class OutreachSequence(Base):
+    """An email sequence: who to write to, what to pitch, which inboxes and follow-up steps."""
+
+    __tablename__ = "outreach_sequences"
+
+    id: Mapped[int] = mapped_column(Integer, primary_key=True)
+    name: Mapped[str] = mapped_column(String(160), nullable=False)
+    campaign_id: Mapped[int | None] = mapped_column(ForeignKey("campaigns.id", ondelete="SET NULL"), nullable=True)
+    client_id: Mapped[int | None] = mapped_column(ForeignKey("client_profiles.id", ondelete="SET NULL"), nullable=True)
+    brief: Mapped[str | None] = mapped_column(Text, nullable=True)
+    sender_name: Mapped[str | None] = mapped_column(String(160), nullable=True)
+    footer: Mapped[str | None] = mapped_column(Text, nullable=True)
+    title_keywords: Mapped[list] = mapped_column(JSON, default=list, nullable=False)
+    use_company_emails: Mapped[bool] = mapped_column(Boolean, default=True, nullable=False)
+    mailbox_ids: Mapped[list] = mapped_column(JSON, default=list, nullable=False)
+    steps: Mapped[list] = mapped_column(JSON, default=list, nullable=False)  # [{"wait_days": 0, "goal": "..."}]
+    status: Mapped[str] = mapped_column(String(20), default="active", nullable=False)  # active | paused | archived
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow, nullable=False)
+    updated_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow, onupdate=utcnow, nullable=False)
+
+
+class OutreachMessage(Base):
+    """One email to one prospect for one step. Nothing is sent before a person approves it."""
+
+    __tablename__ = "outreach_messages"
+    __table_args__ = (
+        UniqueConstraint("sequence_id", "to_email", "step", name="uq_outreach_seq_email_step"),
+        Index("ix_outreach_status_scheduled", "status", "scheduled_at"),
+    )
+
+    id: Mapped[int] = mapped_column(Integer, primary_key=True)
+    sequence_id: Mapped[int] = mapped_column(ForeignKey("outreach_sequences.id", ondelete="CASCADE"), nullable=False)
+    lead_id: Mapped[int | None] = mapped_column(ForeignKey("leads.id", ondelete="SET NULL"), nullable=True)
+    step: Mapped[int] = mapped_column(Integer, default=1, nullable=False)
+    to_email: Mapped[str] = mapped_column(String(320), nullable=False)
+    to_name: Mapped[str | None] = mapped_column(String(200), nullable=True)
+    to_title: Mapped[str | None] = mapped_column(String(200), nullable=True)
+    company: Mapped[str | None] = mapped_column(String(240), nullable=True)
+    subject: Mapped[str] = mapped_column(String(300), default="", nullable=False)
+    body: Mapped[str] = mapped_column(Text, default="", nullable=False)
+    # draft -> approved (queued) -> sent | failed ; replied | bounced | skipped | stopped
+    status: Mapped[str] = mapped_column(String(20), default="draft", nullable=False)
+    verification: Mapped[str | None] = mapped_column(String(20), nullable=True)  # valid | risky | invalid | unknown
+    verification_note: Mapped[str | None] = mapped_column(String(300), nullable=True)
+    mailbox_id: Mapped[int | None] = mapped_column(ForeignKey("mailboxes.id", ondelete="SET NULL"), nullable=True)
+    provider_message_id: Mapped[str | None] = mapped_column(String(300), nullable=True)
+    thread_id: Mapped[str | None] = mapped_column(String(300), nullable=True)
+    rfc_message_id: Mapped[str | None] = mapped_column(String(300), nullable=True)
+    scheduled_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+    sent_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+    replied_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+    reply_snippet: Mapped[str | None] = mapped_column(Text, nullable=True)
+    error: Mapped[str | None] = mapped_column(Text, nullable=True)
+    ai_model: Mapped[str | None] = mapped_column(String(120), nullable=True)
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow, nullable=False)
+    updated_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow, onupdate=utcnow, nullable=False)
+
+
+class Suppression(Base):
+    """Do-not-contact list: unsubscribes, bounces, replies asking to stop, manual blocks."""
+
+    __tablename__ = "suppressions"
+
+    id: Mapped[int] = mapped_column(Integer, primary_key=True)
+    value: Mapped[str] = mapped_column(String(320), nullable=False, unique=True)  # email or @domain
+    reason: Mapped[str] = mapped_column(String(40), default="manual", nullable=False)
+    note: Mapped[str | None] = mapped_column(String(300), nullable=True)
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow, nullable=False)
+
+
+class EmailCheck(Base):
+    """Cached verification result for an address."""
+
+    __tablename__ = "email_checks"
+
+    id: Mapped[int] = mapped_column(Integer, primary_key=True)
+    email: Mapped[str] = mapped_column(String(320), nullable=False, unique=True)
+    result: Mapped[str] = mapped_column(String(20), nullable=False)  # valid | risky | invalid | unknown
+    note: Mapped[str | None] = mapped_column(String(300), nullable=True)
+    provider: Mapped[str | None] = mapped_column(String(40), nullable=True)
+    checked_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow, nullable=False)

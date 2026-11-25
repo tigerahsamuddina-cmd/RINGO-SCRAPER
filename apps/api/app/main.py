@@ -3,7 +3,7 @@ from __future__ import annotations
 from contextlib import asynccontextmanager
 from fastapi import FastAPI
 from fastapi.middleware.cors import CORSMiddleware
-from app.api.routes import assistant, auth, campaigns, dashboard, signals, system, apify_execution
+from app.api.routes import assistant, auth, campaigns, dashboard, imports, outreach, signals, system, apify_execution
 from app.core.config import settings
 from app.db.session import Base, engine, SessionLocal
 from app.db.migrations import run_migrations
@@ -47,7 +47,11 @@ async def lifespan(app: FastAPI):
     # A process restart cannot safely resume in-process background jobs.
     with SessionLocal() as db:
         recover_interrupted_discovery_jobs(db)
+    from app.services.outreach import start_worker, stop_worker
+
+    start_worker()
     yield
+    stop_worker()
 
 
 app = FastAPI(title=settings.app_name, version=settings.app_version, lifespan=lifespan)
@@ -65,6 +69,8 @@ app.include_router(campaigns.router, prefix="/api")
 app.include_router(apify_execution.router, prefix="/api")
 app.include_router(assistant.router, prefix="/api")
 app.include_router(signals.router, prefix="/api")
+app.include_router(imports.router, prefix="/api")
+app.include_router(outreach.router, prefix="/api")
 
 
 @app.get("/")

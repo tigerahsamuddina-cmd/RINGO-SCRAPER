@@ -80,6 +80,18 @@ class Settings(BaseSettings):
     # (free, rate-limited); a free key (1,000 searches/month) is more reliable.
     web_search_enabled: bool = True
     tavily_api_key: str = ""
+    # Lead import + email outreach. Mailboxes connect over HTTPS APIs (Gmail/Outlook)
+    # because Railway's Hobby plan blocks outbound SMTP. All optional.
+    public_app_url: str = ""  # e.g. https://app.ringooutbound.com (OAuth callbacks, unsubscribe links)
+    ringo_secret_key: str = ""  # encrypts mailbox tokens; any long random string
+    google_oauth_client_id: str = ""
+    google_oauth_client_secret: str = ""
+    microsoft_oauth_client_id: str = ""
+    microsoft_oauth_client_secret: str = ""
+    reoon_api_key: str = ""  # free email verification (20/day)
+    outreach_worker_enabled: bool = True
+    outreach_worker_interval_seconds: float = 20.0
+    outreach_reply_check_minutes: float = 10.0
     web_search_timeout_seconds: float = 20.0
 
     auth_session_ttl_days: int = 7

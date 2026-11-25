@@ -55,7 +55,7 @@ WEBSITE_FILTERS = {
 }
 FREE_DISCOVERY_PROVIDERS = ["OpenStreetMap / Overpass", "Overture Maps"]
 ALL_DISCOVERY_PROVIDERS = FREE_DISCOVERY_PROVIDERS + ["Geoapify", "Foursquare Places"]
-VIEWS = {"overview", "campaigns", "leads", "pipeline", "audits", "activity", "providers", "settings", "signals"}
+VIEWS = {"overview", "campaigns", "leads", "pipeline", "audits", "activity", "providers", "settings", "signals", "outreach"}
 
 
 class AssistantError(RuntimeError):
@@ -512,6 +512,45 @@ def run_write_tool(
             return {"message": f"Scanning the top {limit} leads in “{campaign.name}” for signals. They'll appear in the Signals tab in a minute or two.",
                     "campaign_id": campaign.id, "open": {"view": "signals"}}
 
+        if tool == "create_sequence":
+            from app.models import Mailbox
+            from app.services import outreach as outreach_svc
+
+            campaign = _campaign(db, _resolve_campaign_id(args, created_campaign_id))
+            boxes = [int(m) for m in (args.get("mailbox_ids") or [])] or list(
+                db.scalars(select(Mailbox.id).where(Mailbox.status == "active")).all())
+            payload = {"name": _clip(args.get("name"), 150) or f"{campaign.name} outreach", "campaign_id": campaign.id,
+                       "title_keywords": _str_list(args.get("title_keywords")), "brief": _clip(args.get("brief"), 800),
+                       "mailbox_ids": boxes}
+            if args.get("client"):
+                payload["client_id"] = _client_arg(db, args).id
+            if isinstance(args.get("steps"), list):
+                payload["steps"] = args["steps"]
+            try:
+                sequence = outreach_svc.save_sequence(db, payload)
+            except outreach_svc.OutreachError as exc:
+                raise AssistantError(str(exc)) from exc
+            note = "" if boxes else " Connect an inbox in the Outreach tab before sending."
+            return {"message": f"Created sequence “{sequence.name}” (#{sequence.id}).{note}", "campaign_id": campaign.id,
+                    "sequence_id": sequence.id, "open": {"view": "outreach"}}
+
+        if tool == "draft_emails":
+            from app.models import OutreachSequence
+            from app.services import outreach as outreach_svc
+
+            sequence = db.get(OutreachSequence, _int(args.get("sequence_id"), "sequence_id"))
+            if sequence is None:
+                raise AssistantError("That sequence does not exist")
+            limit = max(1, min(_int(args.get("limit") or 15, "limit"), 25))
+            try:
+                report = outreach_svc.draft_first_emails(db, sequence, limit=limit)
+            except outreach_svc.OutreachError as exc:
+                raise AssistantError(str(exc)) from exc
+            extra = f", skipped {report['skipped_invalid']} bad address(es)" if report["skipped_invalid"] else ""
+            return {"message": f"Wrote {report['drafted']} email draft(s) for “{sequence.name}”{extra}. Review and approve "
+                               "them in the Outreach tab; nothing is sent until you approve.",
+                    "open": {"view": "outreach"}}
+
         if tool == "cancel_job":
             job = db.get(DiscoveryJob, _int(args.get("job_id"), "job_id"))
             if job is None:
@@ -595,6 +634,13 @@ def describe_action(db: Session, tool: str, args: dict) -> str:
     if tool == "scan_campaign_signals":
         limit = max(1, min(_int(args.get("limit") or 15, "limit"), 40))
         return f"Check the top {limit} leads in {name_of(args.get('campaign_id'))} for signals (jobs, email setup, funding)"
+    if tool == "create_sequence":
+        titles = _str_list(args.get("title_keywords"))
+        return (f"Create email sequence “{_clip(args.get('name'), 80) or 'Outreach'}” for {name_of(args.get('campaign_id'))}"
+                + (f" · titles: {', '.join(titles[:4])}" if titles else ""))
+    if tool == "draft_emails":
+        limit = max(1, min(_int(args.get("limit") or 15, "limit"), 25))
+        return f"Write up to {limit} personalised email drafts for review (nothing is sent)"
     raise AssistantError(f"Unknown action: {tool}")
 
 
@@ -709,6 +755,19 @@ def tool_list_signals(db: Session, args: dict) -> dict:
     return {"signals": [signal_svc.signal_dict(s, names) for s in rows]}
 
 
+def tool_outreach_overview(db: Session, args: dict) -> dict:
+    from app.models import Mailbox, OutreachSequence
+    from app.services import outreach as outreach_svc
+
+    boxes = [{"id": b.id, "email": b.email, "provider": b.provider, "status": b.status,
+              "sent_today": outreach_svc.mailbox_dict(b)["sent_today"], "daily_limit": b.daily_limit}
+             for b in db.scalars(select(Mailbox)).all()]
+    sequences = [{k: v for k, v in outreach_svc.sequence_dict(db, seq).items()
+                  if k in ("id", "name", "campaign_id", "campaign_name", "client_name", "title_keywords", "counts", "status")}
+                 for seq in db.scalars(select(OutreachSequence).where(OutreachSequence.status != "archived")).all()]
+    return {"stats": outreach_svc.overview(db), "mailboxes": boxes, "sequences": sequences[:20]}
+
+
 def _client_fields(args: dict) -> dict:
     fields = {}
     for key in ("name", "website", "offer", "icp", "notes"):
@@ -737,10 +796,12 @@ READ_TOOLS: dict[str, Callable[[Session, dict], dict]] = {
     "check_company": tool_check_company,
     "list_clients": tool_list_clients,
     "list_signals": tool_list_signals,
+    "outreach_overview": tool_outreach_overview,
 }
 WRITE_TOOLS = {"create_campaign", "update_campaign", "set_campaign_status", "start_discovery", "ai_analyze",
                "website_check", "move_leads", "save_note", "cancel_job",
-               "create_client", "update_client", "add_signals_to_campaign", "scan_campaign_signals"}
+               "create_client", "update_client", "add_signals_to_campaign", "scan_campaign_signals",
+               "create_sequence", "draft_emails"}
 CLIENT_TOOLS = {"open_view", "open_lead", "export_csv", "draft_email"}
 
 SYSTEM_PROMPT = """You are RINGO AI, the built-in assistant of RINGO, a B2B prospecting app for a sales agency.
@@ -764,6 +825,7 @@ Lookups (run instantly; you then see the result and answer):
 - check_company {{company?, website?, client?}}: signals for ONE company: open jobs (job boards), email setup (SPF/DMARC), tech stack, SEC Form D funding, recent news. Saved to the Signals tab.
 - list_clients {{}}: client profiles (RINGO + B2B clients)
 - list_signals {{client?, status?: new|saved|added|dismissed, signal_type?, campaign_id?, limit?}}
+- outreach_overview {{}}: connected inboxes (sent today / daily limit), email sequences with draft/sent/replied counts
 Actions (the user must approve them; they do NOT run until approved):
 - create_campaign {{name, industry, location, description?, targeting?: {{country?, states?, cities?, keywords?, excluded_keywords?, decision_maker_titles?, require_website?}}}}
 - update_campaign {{campaign_id, name?, industry?, location?, description?, targeting?}} (targeting keys you pass replace those lists)
@@ -778,8 +840,10 @@ Actions (the user must approve them; they do NOT run until approved):
 - update_client {{client, name?, website?, offer?, icp?, signal_types?, keywords?, locations?}}
 - add_signals_to_campaign {{signal_ids: [..], campaign_id}}: turn signal companies into campaign leads
 - scan_campaign_signals {{campaign_id, limit? (max 40), client?}}: check a campaign's top leads for signals in the background
+- create_sequence {{campaign_id, name, title_keywords?: ["owner","ceo",..], brief?: "goal / offer angle / CTA", client?, steps?: [{{wait_days, goal}}]}}: email sequence that targets people by job title (uses all connected inboxes)
+- draft_emails {{sequence_id (or "new" right after create_sequence), limit? (max 25)}}: AI writes personalised drafts for review
 UI (run in the browser instantly):
-- open_view {{view: overview|campaigns|leads|pipeline|audits|activity|providers|settings|signals, campaign_id?}}
+- open_view {{view: overview|campaigns|leads|pipeline|audits|activity|providers|settings|signals|outreach, campaign_id?}}
 - open_lead {{lead_id}}
 - export_csv {{campaign_id}}
 
@@ -793,6 +857,7 @@ RULES
 7. If the user asks for an email or message, write it in "reply" using the lead's real details (and its AI icebreaker if present).
 8. Signals: "my company", "us", "RINGO" mean client "ringo". If the user wants signals for a client with no profile (check list_clients), propose create_client with a thoughtful offer, icp and signal_types, and say you'll hunt once it's approved. When you report signals give company, what happened, date and source, and offer to add them to a campaign (add_signals_to_campaign with the signal ids). Never invent signals: only report what the tools returned.
 9. Be concise and friendly. Plain text; "- " bullets and **bold** are fine. When listing leads include company, city and score. Max {max_calls} calls per reply.
+10. Email outreach: you can create sequences and write drafts, but you can never send or approve emails. The user reviews and clicks Send in the Outreach tab. Leads can be imported from CSV/Excel/Google Sheets with the Import button on the Prospects page.
 """
 
 
@@ -980,6 +1045,8 @@ def _lookup_label(tool: str, args: dict, result: Any) -> str:
         return f"Read {len(result.get('clients', []))} client profile(s)"
     if tool == "list_signals":
         return f"Read {len(result.get('signals', []))} saved signal(s)"
+    if tool == "outreach_overview":
+        return f"Read outreach · {len(result.get('mailboxes', []))} inbox(es), {len(result.get('sequences', []))} sequence(s)"
     return "Read workspace overview"
 
 
@@ -993,6 +1060,7 @@ def execute_actions(
     """Run approved actions in order, resolving ``campaign_id: "new"``."""
 
     results = []
+    created_sequence_id: int | None = None
     for action in actions[:10]:
         tool = str(action.get("tool") or "")
         args = action.get("args") if isinstance(action.get("args"), dict) else {}
@@ -1000,7 +1068,13 @@ def execute_actions(
             results.append({"id": action.get("id"), "ok": False, "message": f"Unknown action {tool}"})
             continue
         try:
+            if tool == "draft_emails" and str(args.get("sequence_id") or "").strip().lower() in {"new", "$new", "created"}:
+                if not created_sequence_id:
+                    raise AssistantError("Create the sequence first")
+                args = {**args, "sequence_id": created_sequence_id}
             outcome = run_write_tool(db, background, tool, args, created_campaign_id, user=user)
+            if outcome.get("sequence_id"):
+                created_sequence_id = outcome["sequence_id"]
             if outcome.get("created_campaign_id"):
                 created_campaign_id = outcome["created_campaign_id"]
             results.append({"id": action.get("id"), "ok": True, **outcome})

@@ -14,7 +14,7 @@ import {
   X, XCircle, Zap, Phone, ExternalLink, BriefcaseBusiness, Copy,
   SlidersHorizontal, Network, CalendarDays, Layers3, LogOut,
   Moon, Sun, Trash2, Settings, Type, Palette, Pencil, Ban, Bot,
-  Command, Kanban, House, Radar,
+  Command, Kanban, House, Radar, Send, Upload,
 } from "lucide-react";
 import { RingoAuthGate, useRingoAuth, ringoApi, ringoDownload, AccessManagement } from "./ringo-auth";
 import { AreaChart, MiniBars, ProgressRing, Sparkline } from "./ringo-charts";
@@ -24,9 +24,11 @@ import {
 import type { AIUsageItem, OutreachStage, PaletteAction } from "./ringo-workspace";
 import { RingoAssistant } from "./ringo-assistant";
 import { RingoSignals } from "./ringo-signals";
+import { RingoOutreach } from "./ringo-outreach";
+import { ImportLeadsModal } from "./ringo-import";
 import type { AssistantActionResult, AssistantClientAction, AssistantHandle } from "./ringo-assistant";
 
-type View = "assistant" | "signals" | "overview" | "campaigns" | "leads" | "pipeline" | "audits" | "activity" | "providers" | "actors" | "access" | "settings";
+type View = "assistant" | "signals" | "outreach" | "overview" | "campaigns" | "leads" | "pipeline" | "audits" | "activity" | "providers" | "actors" | "access" | "settings";
 
 type Campaign = {
   id: number;
@@ -683,6 +685,7 @@ function DashboardWorkspace() {
   const [expandedDecisionMakersLead, setExpandedDecisionMakersLead] = useState<number | null>(null);
   const [copiedLeadValue, setCopiedLeadValue] = useState<string | null>(null);
   const [showCreate, setShowCreate] = useState(false);
+  const [showImport, setShowImport] = useState(false);
   const [editingCampaignId, setEditingCampaignId] = useState<number | null>(null);
   const [saving, setSaving] = useState(false);
   const [cancellingJobId, setCancellingJobId] = useState<number | null>(null);
@@ -915,6 +918,8 @@ function DashboardWorkspace() {
     document.documentElement.dataset.theme = nextTheme;
     document.documentElement.dataset.fontStyle = nextFontStyle;
     document.documentElement.dataset.density = nextDensity;
+    const urlView = new URLSearchParams(window.location.search).get("view");
+    if (urlView === "outreach" || urlView === "signals") setActiveView(urlView);
   }, []);
 
   function applyTheme(nextTheme: "light" | "dark" | "night") {
@@ -2464,7 +2469,7 @@ function DashboardWorkspace() {
   function handleAssistantClientAction(action: AssistantClientAction) {
     if (action.tool === "open_view" && action.view) {
       if (action.campaign_id) setActiveId(action.campaign_id);
-      const allowed: View[] = ["overview", "campaigns", "leads", "pipeline", "audits", "activity", "providers", "settings", "signals"];
+      const allowed: View[] = ["overview", "campaigns", "leads", "pipeline", "audits", "activity", "providers", "settings", "signals", "outreach"];
       if (allowed.includes(action.view as View)) setActiveView(action.view as View);
     } else if (action.tool === "open_lead" && action.lead_id) {
       if (action.campaign_id) setActiveId(action.campaign_id);
@@ -2488,6 +2493,10 @@ function DashboardWorkspace() {
     assistant: {
       title: "RINGO AI",
       subtitle: "Ask, search or give RINGO AI a task.",
+    },
+    outreach: {
+      title: "Outreach",
+      subtitle: "AI-written emails from your own inboxes. You approve every batch.",
     },
     signals: {
       title: "Signals",
@@ -2541,6 +2550,7 @@ function DashboardWorkspace() {
     { id: "overview", label: "Overview", icon: House },
     { id: "assistant", label: "RINGO AI", icon: Bot },
     { id: "signals", label: "Signals", icon: Radar },
+    { id: "outreach", label: "Outreach", icon: Send },
     { id: "campaigns", label: "Campaigns", icon: Target },
     { id: "leads", label: "Prospects", icon: Users },
     { id: "pipeline", label: "Outreach pipeline", icon: Kanban },
@@ -2761,6 +2771,7 @@ function DashboardWorkspace() {
                     {analyzingAI ? <LoaderCircle size={16} className="spin" /> : <Sparkles size={16} />}
                     {analyzingAI ? "AI analyzing…" : "AI Analyze"}
                   </button>
+                  <button className="button button-secondary" onClick={() => setShowImport(true)} title="Import companies and contacts from CSV, Excel, a pasted sheet or a Google Sheets link"><Upload size={16} /> Import</button>
                   <button className="button button-secondary" disabled={!activeId || leads.length === 0 || exporting} onClick={() => void exportLeads()}>
                     {exporting ? <LoaderCircle size={16} className="spin" /> : <ArrowDownToLine size={16} />} Export
                   </button>
@@ -2778,7 +2789,7 @@ function DashboardWorkspace() {
                 ))}
               </nav>
             </div>
-          ) : activeView === "assistant" || activeView === "signals" ? null : (
+          ) : activeView === "assistant" || activeView === "signals" || activeView === "outreach" ? null : (
             <div className="page-heading">
               <div>
                 <div className="eyebrow"><span className="eyebrow-dot" /> RINGO WORKSPACE <span className="eyebrow-divider">/</span> {currentPage.title.toUpperCase()}</div>
@@ -2972,6 +2983,7 @@ function DashboardWorkspace() {
                     {analyzingAI ? <LoaderCircle size={16} className="spin" /> : <Bot size={16} />}
                     {analyzingAI ? "AI analyzing…" : "AI Analyze"}
                   </button>
+                  <button className="button button-secondary" onClick={() => setShowImport(true)} title="Import companies and contacts from CSV, Excel, a pasted sheet or a Google Sheets link"><Upload size={16} /> Import</button>
                   <button className="button button-secondary" disabled={!activeId || leads.length === 0 || exporting} onClick={() => void exportLeads()}>{exporting ? <LoaderCircle size={16} className="spin" /> : <ArrowDownToLine size={16} />} {exporting ? "Exporting" : "Export CSV"}</button>
                   <button className="button button-primary" disabled={!activeId || running || !!activeJob || health !== "online"} onClick={() => setShowDiscoverySetup(true)}>{running || activeJob ? <LoaderCircle size={16} className="spin" /> : <Zap size={16} />}{activeJob ? "Running" : "Configure & discover"}</button>
                 </div>
@@ -4433,6 +4445,32 @@ function DashboardWorkspace() {
               onAskAI={openAssistant}
               onOpenCampaign={(id) => { setActiveId(id); setActiveView("leads"); }}
               onChanged={() => { void refreshOverview(); if (activeId !== null) void refreshCampaign(activeId); }}
+            />
+          )}
+
+          {activeView === "outreach" && (
+            <RingoOutreach
+              campaigns={campaigns.map((campaign) => ({ id: campaign.id, name: campaign.name }))}
+              activeCampaignId={activeId}
+              aiAvailable={!!aiStatus?.available}
+              onAskAI={openAssistant}
+              onImport={() => setShowImport(true)}
+              onOpenLead={(leadId) => { setActiveView("leads"); setSelectedLead(leadId); }}
+            />
+          )}
+
+          {showImport && (
+            <ImportLeadsModal
+              campaigns={campaigns.map((campaign) => ({ id: campaign.id, name: campaign.name }))}
+              activeCampaignId={activeId}
+              onClose={() => setShowImport(false)}
+              onImported={(campaignId) => {
+                setShowImport(false);
+                setActiveId(campaignId);
+                setActiveView("leads");
+                void refreshOverview();
+                void refreshCampaign(campaignId);
+              }}
             />
           )}
 

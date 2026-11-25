@@ -6,6 +6,7 @@ import pytest
 
 # Keep test traffic away from the operator's local campaign database.
 os.environ["DATABASE_URL"] = "sqlite:///./test_ringo_scraper.db"
+os.environ["OUTREACH_WORKER_ENABLED"] = "false"
 
 
 @pytest.fixture(autouse=True)

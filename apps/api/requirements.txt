@@ -13,3 +13,5 @@ duckdb>=1.2,<2
 pwdlib[argon2]>=0.4.2,<1.0
 psycopg[binary]>=3.2,<4.0
 dnspython>=2.6,<3.0
+openpyxl>=3.1,<4
+cryptography>=42,<51
