@@ -1256,3 +1256,33 @@ html .aurora-shell .ob-msg-foot .button { min-height: 30px; padding: 0 11px; bor
   .ob-eta { margin-left: 0; }
   .ob-profile-tools { align-self: stretch; }
 }
+
+/* ---------------------------------------------------------------- RINGO CRM sync */
+.crm-modal { width: min(540px, 100%); }
+.crm-modal header h3 { display: flex; align-items: center; gap: 8px; }
+.crm-target { margin: -4px 0 0; color: var(--a-muted); font-size: 13px; }
+.crm-explain { margin: 2px 0 0; padding-left: 18px; display: grid; gap: 5px; color: var(--a-muted); font-size: 12.5px; line-height: 1.45; }
+.crm-actions { display: flex; justify-content: flex-end; gap: 8px; margin-top: 4px; }
+.crm-result { display: grid; gap: 10px; }
+.crm-skips summary { cursor: pointer; font-size: 12.5px; color: var(--a-muted); }
+.crm-skips ul { margin: 6px 0 0; padding-left: 18px; font-size: 12px; display: grid; gap: 3px; max-height: 180px; overflow-y: auto; }
+.crm-hint { color: var(--a-muted); font-size: 11.5px; display: inline-flex; align-items: center; gap: 4px; flex-wrap: wrap; }
+.crm-sync { display: inline-flex; align-items: center; gap: 8px; flex-wrap: wrap; }
+.crm-sync-note { font-size: 11.5px; color: var(--a-muted); display: inline-flex; align-items: center; gap: 4px; max-width: 340px; }
+.crm-sync-note.good { color: #5ee0a8; }
+.crm-sync-note.bad { color: #f47f8c; }
+.crm-chip { display: inline-flex; align-items: center; gap: 4px; padding: 2px 8px; border-radius: 999px; font-size: 10.5px; font-weight: 750; letter-spacing: .01em; white-space: nowrap; border: 1px solid var(--a-border); color: var(--a-muted); background: color-mix(in srgb, var(--a-bg) 70%, transparent); }
+.crm-chip.t-good { color: #5ee0a8; border-color: color-mix(in srgb, #5ee0a8 40%, transparent); background: color-mix(in srgb, #5ee0a8 10%, transparent); }
+.crm-chip.t-bad { color: #f47f8c; border-color: color-mix(in srgb, #f47f8c 40%, transparent); background: color-mix(in srgb, #f47f8c 10%, transparent); }
+.crm-chip.t-warm { color: #f0c674; border-color: color-mix(in srgb, #f0c674 40%, transparent); background: color-mix(in srgb, #f0c674 10%, transparent); }
+.company-name-button + .crm-chip { margin-left: 6px; vertical-align: middle; }
+.crm-panel { display: grid; gap: 10px; }
+.crm-panel h3 { display: flex; align-items: center; gap: 6px; }
+.crm-contacts { list-style: none; margin: 0; padding: 0; display: grid; gap: 6px; }
+.crm-contacts li { display: flex; align-items: center; gap: 8px; padding: 8px 10px; border: 1px solid var(--a-border); border-radius: 12px; }
+.crm-contacts li > div { flex: 1; min-width: 0; display: grid; }
+.crm-contacts li small { color: var(--a-muted); font-size: 11px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.crm-temp { font-size: 10.5px; font-weight: 750; text-transform: capitalize; padding: 2px 7px; border-radius: 999px; }
+.crm-temp.warm { color: #f0c674; background: color-mix(in srgb, #f0c674 12%, transparent); }
+.crm-temp.hot { color: #ff9f6b; background: color-mix(in srgb, #ff9f6b 14%, transparent); }
+.crm-panel > .button { justify-self: start; }

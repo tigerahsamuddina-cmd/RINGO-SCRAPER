@@ -4,6 +4,7 @@ from app.models.entities import (
     OutreachMessage,
     Suppression,
     EmailCheck,
+    CrmLink,
     Campaign,
     DiscoveryJob,
     Invitation,
@@ -26,6 +27,7 @@ from app.models.entities import (
 )
 
 __all__ = [
+    "CrmLink",
     "AIUsageDaily",
     "ClientProfile",
     "Signal",

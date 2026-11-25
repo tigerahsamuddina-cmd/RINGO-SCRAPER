@@ -1,6 +1,6 @@
 # RINGO SCRAPER 1.0 — Foundation Build
 
-A standalone local-first lead discovery application for RINGO Agency. This project is independent of RINGO CRM: it has its own codebase, database file, API, and frontend. It does not connect to or modify the existing CRM or its Supabase project.
+A standalone local-first lead discovery application for RINGO Agency. It has its own codebase, database, API and frontend. It talks to RINGO CRM only when you press **Send to CRM** or **Sync from CRM**, and only through a small set of add-only `ringo_*` functions in the CRM (see [docs/CRM_SYNC.md](docs/CRM_SYNC.md)). It never changes the CRM's own tables, rules or screens.
 
 > **Current status: v0.1.0 foundation / early MVP.** Campaign management, a live dashboard, provider adapters, background discovery jobs, basic lead scoring, CSV export, and phone/domain deduplication are implemented. Website crawling, email verification, decision-maker discovery, authentication, robust queue workers, and cloud deployment are not implemented yet. Do not treat this as a production SaaS or expose the local API publicly.
 
@@ -82,7 +82,7 @@ OpenStreetMap data attribution: © [OpenStreetMap contributors](https://www.open
 - The Foursquare/Geoapify keys are read by the backend only. They are never sent to the browser.
 - This first build has **no user authentication** and is intended for one local operator only. Do not bind it to `0.0.0.0`, expose it through a tunnel, or deploy it publicly.
 - Public website crawling, contact extraction, LinkedIn data, enrichment and email verification are not part of this milestone. Future collection must use publicly accessible information, respect provider terms, robots/access controls, applicable privacy laws, and rate limits. No login-wall bypass or anti-bot evasion is planned.
-- RINGO CRM is deliberately not configured as a data source or destination.
+- RINGO CRM is a destination only through the manual CRM sync (docs/CRM_SYNC.md); it is never scraped or used as a data source.
 
 ## Free AI lead analysis (optional)
 

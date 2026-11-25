@@ -60,7 +60,8 @@
 ## v1.0.0 — Secure multi-user deployment
 
 - [ ] New dedicated private GitHub repository
-- [ ] New dedicated Supabase project (never RINGO CRM's project)
+- [ ] New dedicated database for the scraper itself (the CRM project is only reached via the manual `ringo_*` sync functions)
+- [x] Manual two-way sync with RINGO CRM (Send to CRM / Sync from CRM)
 - [ ] Authentication and role-based access control
 - [ ] Postgres schema + tested migrations + row-level security
 - [ ] Durable job queue and worker service

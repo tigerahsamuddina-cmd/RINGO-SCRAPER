@@ -3,7 +3,7 @@ from __future__ import annotations
 from contextlib import asynccontextmanager
 from fastapi import FastAPI
 from fastapi.middleware.cors import CORSMiddleware
-from app.api.routes import assistant, auth, campaigns, dashboard, imports, outreach, signals, system, apify_execution
+from app.api.routes import assistant, auth, campaigns, crm, dashboard, imports, outreach, signals, system, apify_execution
 from app.core.config import settings
 from app.db.session import Base, engine, SessionLocal
 from app.db.migrations import run_migrations
@@ -12,7 +12,7 @@ from app.models import (  # noqa: F401 - registers database models
     GetProspectSearchCache, WebsiteEnrichmentCache, CampaignApifyActor,
     CampaignApifyExecutionPolicy, CampaignApifyRunRequest,
     CampaignApifySpendLedger, CampaignApifyDatasetItem, ApifyWorkerHeartbeat,
-    PublicCompanyDataCache, EmailFinderLookup,
+    PublicCompanyDataCache, EmailFinderLookup, CrmLink,
 )
 from sqlalchemy import select
 from datetime import datetime, timezone
@@ -71,6 +71,7 @@ app.include_router(assistant.router, prefix="/api")
 app.include_router(signals.router, prefix="/api")
 app.include_router(imports.router, prefix="/api")
 app.include_router(outreach.router, prefix="/api")
+app.include_router(crm.router, prefix="/api")
 
 
 @app.get("/")

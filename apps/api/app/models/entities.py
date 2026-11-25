@@ -678,3 +678,31 @@ class EmailCheck(Base):
     note: Mapped[str | None] = mapped_column(String(300), nullable=True)
     provider: Mapped[str | None] = mapped_column(String(40), nullable=True)
     checked_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow, nullable=False)
+
+
+class CrmLink(Base):
+    """One contact sent from RINGO SCRAPER to RINGO CRM (one scraper company can become several CRM leads)."""
+
+    __tablename__ = "crm_links"
+    __table_args__ = (
+        UniqueConstraint("lead_id", "person_key", "crm_client_id", name="uq_crm_link_person_client"),
+        Index("ix_crm_links_crm_lead", "crm_lead_id"),
+        Index("ix_crm_links_email", "email"),
+    )
+
+    id: Mapped[int] = mapped_column(Integer, primary_key=True)
+    lead_id: Mapped[int] = mapped_column(ForeignKey("leads.id", ondelete="CASCADE"), nullable=False)
+    person_key: Mapped[str] = mapped_column(String(320), nullable=False)  # email, name:<name> or main
+    contact_name: Mapped[str] = mapped_column(String(200), nullable=False)
+    email: Mapped[str | None] = mapped_column(String(320), nullable=True)
+    crm_lead_id: Mapped[str] = mapped_column(String(64), nullable=False)
+    crm_client_id: Mapped[str] = mapped_column(String(64), nullable=False)
+    crm_client_name: Mapped[str | None] = mapped_column(String(200), nullable=True)
+    crm_status: Mapped[str | None] = mapped_column(String(40), nullable=True)
+    crm_temperature: Mapped[str | None] = mapped_column(String(20), nullable=True)
+    crm_do_not_call: Mapped[bool] = mapped_column(Boolean, default=False, nullable=False)
+    crm_deleted: Mapped[bool] = mapped_column(Boolean, default=False, nullable=False)
+    crm_assigned_to: Mapped[str | None] = mapped_column(String(200), nullable=True)
+    replies_logged: Mapped[list] = mapped_column(JSON, default=list, nullable=False)  # outreach message ids
+    sent_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow, nullable=False)
+    synced_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)

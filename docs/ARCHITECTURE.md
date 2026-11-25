@@ -2,7 +2,7 @@
 
 ## Isolation boundary
 
-RINGO SCRAPER is a separate application. It must never reuse RINGO CRM's repository, Supabase project, database credentials, tables, authentication, or deployment. The local build uses its own SQLite database and its own environment variables. A new GitHub repository and Supabase project are planned, but are not created or connected by this build.
+RINGO SCRAPER is a separate application. It does not share RINGO CRM's repository, database credentials, authentication or deployment. The only link is the manual CRM sync: the scraper calls four add-only `ringo_*` functions in the CRM's Supabase project with the public anon key plus a shared secret (docs/CRM_SYNC.md). The local build uses its own SQLite database and its own environment variables. A new GitHub repository and Supabase project are planned, but are not created or connected by this build.
 
 ## Components
 

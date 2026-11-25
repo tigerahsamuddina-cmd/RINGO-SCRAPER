@@ -89,6 +89,11 @@ class Settings(BaseSettings):
     microsoft_oauth_client_id: str = ""
     microsoft_oauth_client_secret: str = ""
     reoon_api_key: str = ""  # free email verification (20/day)
+    # RINGO CRM (Supabase) sync — manual buttons only. Values live in Railway Variables, never in code.
+    crm_supabase_url: str = ""  # https://<project-ref>.supabase.co
+    crm_supabase_anon_key: str = ""  # the public "anon" key (safe to use with the secret below)
+    crm_sync_secret: str = ""  # long random string; the CRM stores only its hash
+    crm_timeout_seconds: float = 60.0
     outreach_worker_enabled: bool = True
     outreach_worker_interval_seconds: float = 20.0
     outreach_reply_check_minutes: float = 10.0

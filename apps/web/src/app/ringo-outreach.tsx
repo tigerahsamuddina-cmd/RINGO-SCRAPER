@@ -6,6 +6,8 @@ import {
   Pause, Pencil, Play, Plus, RefreshCw, Reply, Send, Server, ShieldCheck, Sparkles, Trash2, Undo2, Upload, X,
 } from "lucide-react";
 import { ringoApi } from "./ringo-auth";
+import { CrmSendDialog, CrmSyncButton } from "./ringo-crm";
+import type { CrmTarget } from "./ringo-crm";
 
 /* ------------------------------------------------------------------ types */
 
@@ -112,6 +114,7 @@ export function RingoOutreach({
   const [showSetup, setShowSetup] = useState(false);
   const [dnc, setDnc] = useState<SuppressionItem[] | null>(null);
   const [dncInput, setDncInput] = useState("");
+  const [crmTarget, setCrmTarget] = useState<CrmTarget | null>(null);
 
   const reload = () => setVersion((value) => value + 1);
   const sequence = sequences?.find((item) => item.id === selectedId) || null;
@@ -332,6 +335,7 @@ export function RingoOutreach({
         <div className="sg-head-tools">
           <span className="ob-stat"><Send size={13} /> <b>{ov.sent_today}</b>/{ov.capacity_today} today</span>
           <span className="ob-stat"><Reply size={13} /> <b>{ov.replied}</b> replies{ov.reply_rate !== null && <> · {ov.reply_rate}%</>}</span>
+          <CrmSyncButton onSynced={() => reload()} />
           <button className="button button-secondary" onClick={onImport}><Upload size={15} /> Import leads</button>
           <button className="button button-secondary" onClick={() => onAskAI("Set up an email sequence for my best campaign: target owners and CEOs, and write the first drafts.")}><Bot size={15} /> Ask RINGO AI</button>
         </div>
@@ -505,6 +509,10 @@ export function RingoOutreach({
                     onSkip={() => void bulk("skip", [message.id])}
                     onRestore={() => void saveMessage(message, { status: "draft" }).then(reload)}
                     onOpenLead={onOpenLead}
+                    onSendToCrm={message.status === "replied" && message.lead_id ? () => setCrmTarget({
+                      kind: "reply", messageId: message.id,
+                      label: `Reply from ${message.to_name || message.to_email}${message.company ? " at " + message.company : ""}`,
+                    }) : undefined}
                     busy={!!busy}
                   />
                 ))}
@@ -513,6 +521,8 @@ export function RingoOutreach({
           )}
         </div>
       </div>
+
+      {crmTarget && <CrmSendDialog target={crmTarget} onClose={() => setCrmTarget(null)} />}
 
       {/* ------------------------------------------------------------ sequence editor */}
       {seqDraft && (
@@ -711,10 +721,11 @@ const STATUS_LABEL: Record<string, string> = {
 };
 
 function MessageCard({
-  message, mailbox, selected, onToggle, onSave, onApprove, onSkip, onRestore, onOpenLead, busy,
+  message, mailbox, selected, onToggle, onSave, onApprove, onSkip, onRestore, onOpenLead, onSendToCrm, busy,
 }: {
   message: Message; mailbox?: MailboxItem; selected: boolean; onToggle: () => void; onSave: (patch: Partial<Message>) => void;
-  onApprove: () => void; onSkip: () => void; onRestore: () => void; onOpenLead?: (leadId: number) => void; busy: boolean;
+  onApprove: () => void; onSkip: () => void; onRestore: () => void; onOpenLead?: (leadId: number) => void;
+  onSendToCrm?: () => void; busy: boolean;
 }) {
   const editable = message.status === "draft";
   const [subject, setSubject] = useState(message.subject);
@@ -756,6 +767,9 @@ function MessageCard({
             <p className="ob-subject-ro">{message.subject}</p>
             <p className="ob-body-ro">{message.body}</p>
             {message.reply_snippet && <div className="ob-reply"><Reply size={13} /> {message.reply_snippet}</div>}
+            {onSendToCrm && (
+              <div className="ob-msg-foot"><small>Hand this reply to your callers in RINGO CRM.</small><button className="button button-primary" onClick={onSendToCrm} disabled={busy}><Send size={13} /> Send reply to CRM</button></div>
+            )}
             {message.error && message.status !== "replied" && <small className="ob-error"><CircleAlert size={12} /> {message.error}</small>}
             {["skipped", "failed"].includes(message.status) && message.verification !== "invalid" && (
               <div className="ob-msg-foot"><span /><button className="button button-secondary" onClick={onRestore} disabled={busy}><Undo2 size={13} /> Back to review</button></div>

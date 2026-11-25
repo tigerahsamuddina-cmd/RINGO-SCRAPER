@@ -26,6 +26,8 @@ import { RingoAssistant } from "./ringo-assistant";
 import { RingoSignals } from "./ringo-signals";
 import { RingoOutreach } from "./ringo-outreach";
 import { ImportLeadsModal } from "./ringo-import";
+import { CrmChip, CrmLeadPanel, CrmSendDialog, CrmSyncButton, useCrmLinks } from "./ringo-crm";
+import type { CrmLink, CrmTarget } from "./ringo-crm";
 import type { AssistantActionResult, AssistantClientAction, AssistantHandle } from "./ringo-assistant";
 
 type View = "assistant" | "signals" | "outreach" | "overview" | "campaigns" | "leads" | "pipeline" | "audits" | "activity" | "providers" | "actors" | "access" | "settings";
@@ -682,6 +684,8 @@ function DashboardWorkspace() {
   const [analyzingWebsiteQuality, setAnalyzingWebsiteQuality] = useState(false);
   const [websiteQualityMessage, setWebsiteQualityMessage] = useState("");
   const [selectedLead, setSelectedLead] = useState<number | null>(null);
+  const [crmTarget, setCrmTarget] = useState<CrmTarget | null>(null);
+  const [crmVersion, setCrmVersion] = useState(0);
   const [expandedDecisionMakersLead, setExpandedDecisionMakersLead] = useState<number | null>(null);
   const [copiedLeadValue, setCopiedLeadValue] = useState<string | null>(null);
   const [showCreate, setShowCreate] = useState(false);
@@ -1609,6 +1613,7 @@ function DashboardWorkspace() {
   }, [leads, search, statusFilter, websiteFilter]);
 
   const activeLead = selectedLead === null ? null : leads.find((lead) => lead.id === selectedLead) || null;
+  const crmLinks = useCrmLinks(activeId, crmVersion);
   const canSelectLeads = user.role === "owner" || user.role === "cofounder";
 
   async function copyLeadValue(value: string, label: string) {
@@ -2984,6 +2989,8 @@ function DashboardWorkspace() {
                     {analyzingAI ? "AI analyzing…" : "AI Analyze"}
                   </button>
                   <button className="button button-secondary" onClick={() => setShowImport(true)} title="Import companies and contacts from CSV, Excel, a pasted sheet or a Google Sheets link"><Upload size={16} /> Import</button>
+                  <button className="button button-secondary" disabled={!activeId || leads.length === 0} onClick={() => activeId && setCrmTarget({ kind: "campaign", campaignId: activeId, label: `Whole campaign “${activeCampaign?.name || ""}”: ${leads.length >= 500 ? "all" : leads.length} compan${leads.length === 1 ? "y" : "ies"} (max 2,000, highest score first)` })} title="Send this campaign's companies and decision-makers to RINGO CRM"><Send size={16} /> Send to CRM</button>
+                  <CrmSyncButton compact onSynced={() => { setCrmVersion((v) => v + 1); if (activeId) void refreshCampaign(activeId); }} />
                   <button className="button button-secondary" disabled={!activeId || leads.length === 0 || exporting} onClick={() => void exportLeads()}>{exporting ? <LoaderCircle size={16} className="spin" /> : <ArrowDownToLine size={16} />} {exporting ? "Exporting" : "Export CSV"}</button>
                   <button className="button button-primary" disabled={!activeId || running || !!activeJob || health !== "online"} onClick={() => setShowDiscoverySetup(true)}>{running || activeJob ? <LoaderCircle size={16} className="spin" /> : <Zap size={16} />}{activeJob ? "Running" : "Configure & discover"}</button>
                 </div>
@@ -3232,6 +3239,9 @@ function DashboardWorkspace() {
                           {forceRefreshingDecisionMakerSelection ? <LoaderCircle size={15} className="spin" /> : <Users size={15} />}
                           {forceRefreshingDecisionMakerSelection ? "Refreshing cache…" : "Force fresh search (" + selectedLeadIds.length + ")"}
                         </button>
+                        <button className="button button-secondary" type="button" onClick={() => setCrmTarget({ kind: "leads", leadIds: selectedLeadIds, label: `${selectedLeadIds.length} selected compan${selectedLeadIds.length === 1 ? "y" : "ies"}` })}>
+                          <Send size={15} /> {"Send to CRM (" + selectedLeadIds.length + ")"}
+                        </button>
                         {user.role === "owner" && (
                           <button className="button button-danger" type="button" onClick={() => void deleteSelectedLeads()} disabled={deletingLeads || !!activeJob || enrichingHunterSelection}>
                           {deletingLeads ? <LoaderCircle size={15} className="spin" /> : <Trash2 size={15} />}
@@ -3262,6 +3272,7 @@ function DashboardWorkspace() {
                         expanded={expandedDecisionMakersLead === lead.id}
                         onToggle={() => setExpandedDecisionMakersLead((current) => current === lead.id ? null : lead.id)}
                         onOpenLead={() => setSelectedLead(lead.id)}
+                        crmLinks={crmLinks[lead.id]}
                         onFindDecisionMakers={() => void findDecisionMakersForLead(lead)}
                         findingDecisionMakers={enrichingDecisionMakerLeadId === lead.id}
                         onFindEmails={() => void findHunterEmailsForLead(lead)}
@@ -3329,6 +3340,7 @@ function DashboardWorkspace() {
                       ))}
                     </div>
                   </section>
+                  <CrmLeadPanel links={crmLinks[activeLead.id]} onSend={() => setCrmTarget({ kind: "leads", leadIds: [activeLead.id], label: activeLead.company_name })} />
                   {activeLead.ai_analyzed_at && (
                     <section className="lead-drawer-section ai-insight">
                       <h3><Bot size={14} /> AI insight
@@ -4459,6 +4471,14 @@ function DashboardWorkspace() {
             />
           )}
 
+          {crmTarget && (
+            <CrmSendDialog
+              target={crmTarget}
+              onClose={() => setCrmTarget(null)}
+              onDone={() => setCrmVersion((v) => v + 1)}
+            />
+          )}
+
           {showImport && (
             <ImportLeadsModal
               campaigns={campaigns.map((campaign) => ({ id: campaign.id, name: campaign.name }))}
@@ -4486,7 +4506,7 @@ function DashboardWorkspace() {
             onChanged={handleAssistantChanged}
           />
 
-          {activeView !== "assistant" && <footer className="page-footer"><span><strong>RINGO</strong> SCRAPER <i>v0.1.0</i></span><span>Independent workspace <b>·</b> RINGO CRM remains untouched</span></footer>}
+          {activeView !== "assistant" && <footer className="page-footer"><span><strong>RINGO</strong> SCRAPER <i>v0.1.0</i></span><span>Prospecting workspace <b>·</b> Syncs with RINGO CRM only when you press Send / Sync</span></footer>}
         </div>
       </section>
 
@@ -4931,6 +4951,7 @@ function FragmentLead({
   expanded,
   onToggle,
   onOpenLead,
+  crmLinks,
   onFindDecisionMakers,
   findingDecisionMakers,
   onFindEmails,
@@ -4954,6 +4975,7 @@ function FragmentLead({
   expanded: boolean;
   onToggle: () => void;
   onOpenLead: () => void;
+  crmLinks?: CrmLink[];
   onFindDecisionMakers: () => void;
   findingDecisionMakers: boolean;
   onFindEmails: () => void;
@@ -4996,6 +5018,7 @@ function FragmentLead({
             <CompanyLogo name={lead.company_name} website={lead.website} />
             <div className="company-copy">
               <button onClick={onOpenLead} className="company-name-button" aria-label={"Open details for " + lead.company_name}>{lead.company_name}<ChevronRight size={13} /></button>
+              <CrmChip links={crmLinks} />
               {lead.ai_industry_match != null && (
                 <span className={`ai-chip ${lead.ai_industry_match ? "ai-chip-yes" : "ai-chip-no"}`} title={lead.ai_fit_reason || undefined}>
                   <Bot size={10} />{lead.ai_industry_match ? "AI fit" : "AI: not a fit"}{lead.ai_confidence != null ? ` ${Math.round(lead.ai_confidence * 100)}%` : ""}

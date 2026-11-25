@@ -330,6 +330,9 @@ def candidate_recipients(db: Session, sequence: OutreachSequence, *, lead_ids: l
         or_(OutreachMessage.sent_at >= since, OutreachMessage.status.in_(PENDING)),
     )).all())
     blocked = {s.value for s in db.scalars(select(Suppression)).all()}
+    from app.services.crm_sync import held_emails  # local import: crm_sync imports this module
+
+    blocked |= held_emails(db)  # people the CRM team is already handling
     keywords = sequence.title_keywords or []
     out: list[dict] = []
     for lead in leads:
