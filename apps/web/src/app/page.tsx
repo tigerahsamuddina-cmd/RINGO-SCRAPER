@@ -2,7 +2,7 @@
 /* eslint react-hooks/set-state-in-effect: off */
 
 import Image from "next/image";
-import { useCallback, useEffect, useMemo, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import type { FormEvent } from "react";
 import type { LucideIcon } from "lucide-react";
 import {
@@ -22,8 +22,10 @@ import {
   AIDraftBanner, AIUsageMeter, AskAIBox, CommandPalette, OUTREACH_STAGES, PipelineBoard, WebsiteAudits, stageOf,
 } from "./ringo-workspace";
 import type { AIUsageItem, OutreachStage, PaletteAction } from "./ringo-workspace";
+import { RingoAssistant } from "./ringo-assistant";
+import type { AssistantActionResult, AssistantClientAction, AssistantHandle } from "./ringo-assistant";
 
-type View = "overview" | "campaigns" | "leads" | "pipeline" | "audits" | "activity" | "providers" | "actors" | "access" | "settings";
+type View = "assistant" | "overview" | "campaigns" | "leads" | "pipeline" | "audits" | "activity" | "providers" | "actors" | "access" | "settings";
 
 type Campaign = {
   id: number;
@@ -690,6 +692,7 @@ function DashboardWorkspace() {
   const [aiMessage, setAiMessage] = useState("");
   const [insights, setInsights] = useState<CampaignInsights | null>(null);
   const [aiStatus, setAiStatus] = useState<AIStatus | null>(null);
+  const assistantRef = useRef<AssistantHandle>(null);
   const [paletteOpen, setPaletteOpen] = useState(false);
   const [askingAI, setAskingAI] = useState(false);
   const [aiDraft, setAiDraft] = useState<{ prompt: string; model: string } | null>(null);
@@ -2451,7 +2454,40 @@ function DashboardWorkspace() {
     }
   }
 
+  function openAssistant(prompt?: string) {
+    setActiveView("assistant");
+    setMobileMenu(false);
+    if (prompt?.trim()) assistantRef.current?.ask(prompt);
+  }
+
+  function handleAssistantClientAction(action: AssistantClientAction) {
+    if (action.tool === "open_view" && action.view) {
+      if (action.campaign_id) setActiveId(action.campaign_id);
+      const allowed: View[] = ["overview", "campaigns", "leads", "pipeline", "audits", "activity", "providers", "settings"];
+      if (allowed.includes(action.view as View)) setActiveView(action.view as View);
+    } else if (action.tool === "open_lead" && action.lead_id) {
+      if (action.campaign_id) setActiveId(action.campaign_id);
+      setActiveView("leads");
+      setSelectedLead(action.lead_id);
+    } else if (action.tool === "export_csv" && action.campaign_id) {
+      const id = action.campaign_id;
+      void ringoDownload(`/campaigns/${id}/export.csv`, `ringo-campaign-${id}.csv`).catch((err) =>
+        setError(err instanceof Error ? err.message : "Could not export campaign CSV."));
+    }
+  }
+
+  function handleAssistantChanged(results: AssistantActionResult[]) {
+    void refreshOverview();
+    const created = results.find((result) => result.ok && result.created_campaign_id);
+    if (created?.created_campaign_id) setActiveId(created.created_campaign_id);
+    else if (activeId !== null) void refreshCampaign(activeId);
+  }
+
   const pageTitles: Record<View, { title: string; subtitle: string }> = {
+    assistant: {
+      title: "RINGO AI",
+      subtitle: "Ask, search or give RINGO AI a task.",
+    },
     overview: {
       title: "Your intelligence at a glance",
       subtitle: "Discover companies, identify decision-makers and build a stronger pipeline.",
@@ -2498,6 +2534,7 @@ function DashboardWorkspace() {
 
   const railItems: { id: View; label: string; icon: LucideIcon }[] = [
     { id: "overview", label: "Overview", icon: House },
+    { id: "assistant", label: "RINGO AI", icon: Bot },
     { id: "campaigns", label: "Campaigns", icon: Target },
     { id: "leads", label: "Prospects", icon: Users },
     { id: "pipeline", label: "Outreach pipeline", icon: Kanban },
@@ -2735,7 +2772,7 @@ function DashboardWorkspace() {
                 ))}
               </nav>
             </div>
-          ) : (
+          ) : activeView === "assistant" ? null : (
             <div className="page-heading">
               <div>
                 <div className="eyebrow"><span className="eyebrow-dot" /> RINGO WORKSPACE <span className="eyebrow-divider">/</span> {currentPage.title.toUpperCase()}</div>
@@ -4382,7 +4419,19 @@ function DashboardWorkspace() {
 
           {activeView === "access" && user.role === "owner" && <AccessManagement />}
 
-          <footer className="page-footer"><span><strong>RINGO</strong> SCRAPER <i>v0.1.0</i></span><span>Independent workspace <b>·</b> RINGO CRM remains untouched</span></footer>
+          <RingoAssistant
+            ref={assistantRef}
+            hidden={activeView !== "assistant"}
+            campaignId={activeId}
+            campaignName={activeCampaign?.name}
+            view={activeView}
+            userName={user.display_name?.split(" ")[0]}
+            aiAvailable={!!aiStatus?.available}
+            onClientAction={handleAssistantClientAction}
+            onChanged={handleAssistantChanged}
+          />
+
+          {activeView !== "assistant" && <footer className="page-footer"><span><strong>RINGO</strong> SCRAPER <i>v0.1.0</i></span><span>Independent workspace <b>·</b> RINGO CRM remains untouched</span></footer>}
         </div>
       </section>
 
@@ -4776,7 +4825,7 @@ function DashboardWorkspace() {
         open={paletteOpen}
         onClose={() => setPaletteOpen(false)}
         actions={paletteActions}
-        onAskAI={(prompt) => void askRingoAI(prompt)}
+        onAskAI={openAssistant}
         aiAvailable={!!aiStatus?.available}
       />
     </main>
