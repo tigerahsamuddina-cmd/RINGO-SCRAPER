@@ -14,7 +14,7 @@ import {
   X, XCircle, Zap, Phone, ExternalLink, BriefcaseBusiness, Copy,
   SlidersHorizontal, Network, CalendarDays, Layers3, LogOut,
   Moon, Sun, Trash2, Settings, Type, Palette, Pencil, Ban, Bot,
-  Command, Kanban, House,
+  Command, Kanban, House, Radar,
 } from "lucide-react";
 import { RingoAuthGate, useRingoAuth, ringoApi, ringoDownload, AccessManagement } from "./ringo-auth";
 import { AreaChart, MiniBars, ProgressRing, Sparkline } from "./ringo-charts";
@@ -23,9 +23,10 @@ import {
 } from "./ringo-workspace";
 import type { AIUsageItem, OutreachStage, PaletteAction } from "./ringo-workspace";
 import { RingoAssistant } from "./ringo-assistant";
+import { RingoSignals } from "./ringo-signals";
 import type { AssistantActionResult, AssistantClientAction, AssistantHandle } from "./ringo-assistant";
 
-type View = "assistant" | "overview" | "campaigns" | "leads" | "pipeline" | "audits" | "activity" | "providers" | "actors" | "access" | "settings";
+type View = "assistant" | "signals" | "overview" | "campaigns" | "leads" | "pipeline" | "audits" | "activity" | "providers" | "actors" | "access" | "settings";
 
 type Campaign = {
   id: number;
@@ -2463,7 +2464,7 @@ function DashboardWorkspace() {
   function handleAssistantClientAction(action: AssistantClientAction) {
     if (action.tool === "open_view" && action.view) {
       if (action.campaign_id) setActiveId(action.campaign_id);
-      const allowed: View[] = ["overview", "campaigns", "leads", "pipeline", "audits", "activity", "providers", "settings"];
+      const allowed: View[] = ["overview", "campaigns", "leads", "pipeline", "audits", "activity", "providers", "settings", "signals"];
       if (allowed.includes(action.view as View)) setActiveView(action.view as View);
     } else if (action.tool === "open_lead" && action.lead_id) {
       if (action.campaign_id) setActiveId(action.campaign_id);
@@ -2487,6 +2488,10 @@ function DashboardWorkspace() {
     assistant: {
       title: "RINGO AI",
       subtitle: "Ask, search or give RINGO AI a task.",
+    },
+    signals: {
+      title: "Signals",
+      subtitle: "Companies with a reason to buy now, for RINGO and each client.",
     },
     overview: {
       title: "Your intelligence at a glance",
@@ -2535,6 +2540,7 @@ function DashboardWorkspace() {
   const railItems: { id: View; label: string; icon: LucideIcon }[] = [
     { id: "overview", label: "Overview", icon: House },
     { id: "assistant", label: "RINGO AI", icon: Bot },
+    { id: "signals", label: "Signals", icon: Radar },
     { id: "campaigns", label: "Campaigns", icon: Target },
     { id: "leads", label: "Prospects", icon: Users },
     { id: "pipeline", label: "Outreach pipeline", icon: Kanban },
@@ -2772,7 +2778,7 @@ function DashboardWorkspace() {
                 ))}
               </nav>
             </div>
-          ) : activeView === "assistant" ? null : (
+          ) : activeView === "assistant" || activeView === "signals" ? null : (
             <div className="page-heading">
               <div>
                 <div className="eyebrow"><span className="eyebrow-dot" /> RINGO WORKSPACE <span className="eyebrow-divider">/</span> {currentPage.title.toUpperCase()}</div>
@@ -4418,6 +4424,17 @@ function DashboardWorkspace() {
           )}
 
           {activeView === "access" && user.role === "owner" && <AccessManagement />}
+
+          {activeView === "signals" && (
+            <RingoSignals
+              campaigns={campaigns.map((campaign) => ({ id: campaign.id, name: campaign.name }))}
+              activeCampaignId={activeId}
+              aiAvailable={!!aiStatus?.available}
+              onAskAI={openAssistant}
+              onOpenCampaign={(id) => { setActiveId(id); setActiveView("leads"); }}
+              onChanged={() => { void refreshOverview(); if (activeId !== null) void refreshCampaign(activeId); }}
+            />
+          )}
 
           <RingoAssistant
             ref={assistantRef}

@@ -3,10 +3,11 @@
 import { Fragment, useEffect, useImperativeHandle, useRef, useState } from "react";
 import type { LucideIcon } from "lucide-react";
 import {
-  ArrowUp, Bot, Check, CircleAlert, ExternalLink, FilePenLine, Globe2, Kanban, Loader2,
-  MessageSquarePlus, Pause, Search, Sparkles, StickyNote, Target, Wand2, X, Zap,
+  ArrowUp, Bot, Building2, Check, CircleAlert, ExternalLink, FilePenLine, Globe2, Kanban, ListPlus, Loader2,
+  MessageSquarePlus, Pause, Radar, Search, Sparkles, StickyNote, Target, Wand2, X, Zap,
 } from "lucide-react";
 import { ringoApi } from "./ringo-auth";
+import { SignalCard, type SignalItem } from "./ringo-signals";
 
 /* ------------------------------------------------------------------ types */
 
@@ -56,6 +57,7 @@ type ChatMessage = {
   content: string;
   actions?: ProposedAction[];
   leads?: LeadRef[];
+  signals?: SignalItem[];
   lookups?: Lookup[];
   model?: string;
   error?: boolean;
@@ -67,6 +69,7 @@ type ChatResponse = {
   client_actions: AssistantClientAction[];
   lookups: Lookup[];
   leads: LeadRef[];
+  signals?: SignalItem[];
   model: string;
 };
 
@@ -83,6 +86,10 @@ const ACTION_ICONS: Record<string, LucideIcon> = {
   move_leads: Kanban,
   save_note: StickyNote,
   cancel_job: X,
+  create_client: Building2,
+  update_client: FilePenLine,
+  add_signals_to_campaign: ListPlus,
+  scan_campaign_signals: Radar,
 };
 
 function uid() {
@@ -162,6 +169,9 @@ function toWire(messages: ChatMessage[]) {
     }
     if (message.leads?.length) {
       content += `\n[Leads shown: ${message.leads.slice(0, 12).map((lead) => `${lead.company} (lead ${lead.id}, campaign ${lead.campaign_id})`).join("; ")}]`;
+    }
+    if (message.signals?.length) {
+      content += `\n[Signals shown: ${message.signals.slice(0, 15).map((signal) => `${signal.company}: ${signal.signal_type} (signal ${signal.id})`).join("; ")}]`;
     }
     return { role: message.role, content: content.slice(0, 5500) };
   });
@@ -265,6 +275,7 @@ export function RingoAssistant({
         content: response.reply,
         actions: response.actions.map((action) => ({ ...action, state: "pending" as ActionState })),
         leads: response.leads,
+        signals: response.signals || [],
         lookups: response.lookups,
         model: response.model,
         at: Date.now(),
@@ -299,12 +310,12 @@ export function RingoAssistant({
 
   const contextName = scopeToCampaign && campaignId ? campaignName : undefined;
   const suggestions: { icon: LucideIcon; title: string; prompt: string }[] = [
+    { icon: Radar, title: "Signals for RINGO", prompt: "Find US companies that need RINGO right now: hiring SDRs, just funded or with a new sales leader" },
     { icon: Wand2, title: "Build a campaign", prompt: "Build a campaign for roofing companies in Houston, TX with weak websites and find 50 of them" },
+    { icon: Building2, title: "Check a company", prompt: "Check gusto.com for buying signals: hiring, email setup, funding and news" },
     { icon: Search, title: "Find my best leads", prompt: contextName ? `Show my 10 best leads in ${contextName} that have a phone number` : "Show my 10 best leads that have a phone number" },
-    { icon: Globe2, title: "Website opportunities", prompt: contextName ? `Which companies in ${contextName} have no website or a broken one?` : "Which of my leads have no website or a broken one?" },
+    { icon: Globe2, title: "Search the web", prompt: "Search the web: which B2B SaaS companies raised a Series A this month?" },
     { icon: Kanban, title: "Work the pipeline", prompt: "How is my outreach pipeline doing, and what should I do next?" },
-    { icon: FilePenLine, title: "Write a cold email", prompt: contextName ? `Write a short cold email for the top lead in ${contextName}` : "Write a short cold email for my highest-scoring lead" },
-    { icon: Sparkles, title: "Summarise a campaign", prompt: contextName ? `Summarise ${contextName}: results, top cities and what to improve` : "Give me a quick summary of all my campaigns" },
   ];
 
   return (
@@ -314,7 +325,7 @@ export function RingoAssistant({
           <span className="assistant-orb"><Bot size={20} /></span>
           <div>
             <h1>RINGO AI</h1>
-            <p>Ask anything, search your leads, or tell me what to build. I&apos;ll ask before changing anything.</p>
+            <p>Ask anything, search the web, find buying signals or tell me what to build. I&apos;ll ask before changing anything.</p>
           </div>
         </div>
         <div className="assistant-tools">
@@ -337,7 +348,7 @@ export function RingoAssistant({
           <div className="assistant-empty">
             <span className="assistant-orb big"><Sparkles size={30} /></span>
             <h2>How can I help{userName ? `, ${userName}` : ""}?</h2>
-            <p>I can look things up across your campaigns, build and update campaigns, start discovery, run website checks and AI analysis, move leads through your pipeline and write outreach. Changes wait for your approval.</p>
+            <p>I can search the live internet, hunt buying signals for RINGO and your clients, look things up across your campaigns, build and update campaigns, start discovery, move leads through your pipeline and write outreach. Changes wait for your approval.</p>
             <div className="assistant-suggestions">
               {suggestions.map((item) => (
                 <button key={item.title} onClick={() => void send(item.prompt)} disabled={!aiAvailable || busy}>
@@ -374,6 +385,17 @@ export function RingoAssistant({
                             {lead.score != null && <em>{lead.score}</em>}
                           </button>
                         ))}
+                      </div>
+                    )}
+
+                    {!!message.signals?.length && (
+                      <div className="ai-signals">
+                        {message.signals.map((signal) => (
+                          <SignalCard key={signal.id} signal={signal} compact />
+                        ))}
+                        <button className="ai-open" onClick={() => onClientAction({ tool: "open_view", view: "signals" })}>
+                          Open Signals tab <ExternalLink size={12} />
+                        </button>
                       </div>
                     )}
 
@@ -421,7 +443,7 @@ export function RingoAssistant({
             {busy && (
               <article className="ai-msg assistant">
                 <span className="ai-avatar"><Sparkles size={15} /></span>
-                <div className="ai-body"><div className="ai-bubble ai-typing"><i /><i /><i /><span>Thinking and checking your data…</span></div></div>
+                <div className="ai-body"><div className="ai-bubble ai-typing"><i /><i /><i /><span>Thinking… (web searches can take up to a minute)</span></div></div>
               </article>
             )}
           </div>

@@ -26,7 +26,11 @@ from fastapi import BackgroundTasks, HTTPException
 from sqlalchemy import func, or_, select
 from sqlalchemy.orm import Session
 
-from app.models import Campaign, DiscoveryJob, Lead
+import httpx
+
+from app.models import Campaign, ClientProfile, DiscoveryJob, Lead
+from app.services import signals as signal_svc
+from app.services.web_search import WebSearchError, search_web
 from app.schemas.entities import OUTREACH_STAGES
 from app.services.ai import AIUnavailableError, ai_status, complete_json
 
@@ -34,7 +38,7 @@ MAX_STEPS = 4
 MAX_CALLS_PER_STEP = 6
 MAX_HISTORY_MESSAGES = 14
 MAX_MESSAGE_CHARS = 1800
-MAX_TOOL_RESULT_CHARS = 3500
+MAX_TOOL_RESULT_CHARS = 5000
 ASSISTANT_DISCOVERY_MAX = 200
 
 STAGE_LABELS = {
@@ -51,7 +55,7 @@ WEBSITE_FILTERS = {
 }
 FREE_DISCOVERY_PROVIDERS = ["OpenStreetMap / Overpass", "Overture Maps"]
 ALL_DISCOVERY_PROVIDERS = FREE_DISCOVERY_PROVIDERS + ["Geoapify", "Foursquare Places"]
-VIEWS = {"overview", "campaigns", "leads", "pipeline", "audits", "activity", "providers", "settings"}
+VIEWS = {"overview", "campaigns", "leads", "pipeline", "audits", "activity", "providers", "settings", "signals"}
 
 
 class AssistantError(RuntimeError):
@@ -473,6 +477,41 @@ def run_write_tool(
             db.commit()
             return {"message": f"Saved a note on {lead.company_name}.", "campaign_id": lead.campaign_id}
 
+        if tool == "create_client":
+            fields = _client_fields(args)
+            if not fields.get("name"):
+                raise AssistantError("A client needs a name")
+            client = signal_svc.create_client(db, fields)
+            return {"message": f"Created client profile “{client.name}”.", "client_id": client.id,
+                    "open": {"view": "signals"}}
+
+        if tool == "update_client":
+            client = _client_arg(db, args)
+            fields = _client_fields({k: v for k, v in args.items() if k not in {"client", "client_id"}})
+            signal_svc.apply_client_fields(client, fields)
+            db.commit()
+            return {"message": f"Updated client profile “{client.name}”.", "client_id": client.id}
+
+        if tool == "add_signals_to_campaign":
+            campaign = _campaign(db, _resolve_campaign_id(args, created_campaign_id))
+            ids = [_int(value, "signal_ids") for value in (args.get("signal_ids") or [])][:100]
+            if not ids:
+                raise AssistantError("No signals were given")
+            report = signal_svc.add_signals_to_campaign(db, ids, campaign)
+            return {"message": f"Added {report['added']} new lead(s) to “{campaign.name}”"
+                               + (f" and linked {report['linked']} existing one(s)" if report["linked"] else "") + ".",
+                    "campaign_id": campaign.id, "open": {"view": "leads", "campaign_id": campaign.id}}
+
+        if tool == "scan_campaign_signals":
+            from app.db.session import SessionLocal
+
+            campaign = _campaign(db, _resolve_campaign_id(args, created_campaign_id))
+            limit = max(1, min(_int(args.get("limit") or 15, "limit"), 40))
+            client = _client_arg(db, args)
+            background.add_task(signal_svc.scan_campaign_leads, SessionLocal, campaign.id, limit, client.id, False)
+            return {"message": f"Scanning the top {limit} leads in “{campaign.name}” for signals. They'll appear in the Signals tab in a minute or two.",
+                    "campaign_id": campaign.id, "open": {"view": "signals"}}
+
         if tool == "cancel_job":
             job = db.get(DiscoveryJob, _int(args.get("job_id"), "job_id"))
             if job is None:
@@ -483,6 +522,8 @@ def run_write_tool(
             return {"message": f"Asked job #{job.id} to stop.", "campaign_id": job.campaign_id}
     except HTTPException as exc:
         raise AssistantError(str(exc.detail)) from exc
+    except signal_svc.SignalError as exc:
+        raise AssistantError(str(exc)) from exc
 
     raise AssistantError(f"Unknown action: {tool}")
 
@@ -534,7 +575,149 @@ def describe_action(db: Session, tool: str, args: dict) -> str:
         return f"Save note on {lead.company_name}: “{_clip(args.get('note'), 80)}”"
     if tool == "cancel_job":
         return f"Stop discovery job #{_int(args.get('job_id'), 'job_id')}"
+    if tool == "create_client":
+        name = _clip(args.get("name"), 80)
+        if not name:
+            raise AssistantError("A client needs a name")
+        types = signal_svc.clean_signal_types(args.get("signal_types"))
+        return f"Create client profile “{name}”" + (f" · signals: {', '.join(types[:5])}" if types else "")
+    if tool == "update_client":
+        client = _client_arg(db, args)
+        changed = [k for k in ("name", "website", "offer", "icp", "signal_types", "keywords", "locations") if args.get(k)]
+        return f"Update client “{client.name}” ({', '.join(changed) or 'details'})"
+    if tool == "add_signals_to_campaign":
+        ids = [_int(value, "signal_ids") for value in (args.get("signal_ids") or [])][:100]
+        companies = db.scalars(select(signal_svc.Signal.company).where(signal_svc.Signal.id.in_(ids))).all() if ids else []
+        if not companies:
+            raise AssistantError("None of those signals exist")
+        shown = ", ".join(companies[:3]) + (f" +{len(companies) - 3} more" if len(companies) > 3 else "")
+        return f"Add {len(companies)} signal compan{'y' if len(companies) == 1 else 'ies'} to {name_of(args.get('campaign_id'))}: {shown}"
+    if tool == "scan_campaign_signals":
+        limit = max(1, min(_int(args.get("limit") or 15, "limit"), 40))
+        return f"Check the top {limit} leads in {name_of(args.get('campaign_id'))} for signals (jobs, email setup, funding)"
     raise AssistantError(f"Unknown action: {tool}")
+
+
+# --------------------------------------------------------------------------- #
+# Signals + live web tools
+# --------------------------------------------------------------------------- #
+
+def _signal_brief(item: dict) -> dict:
+    return {
+        "id": item.get("id"),
+        "company": item.get("company"),
+        "domain": item.get("domain"),
+        "type": item.get("signal_type"),
+        "title": _clip(item.get("title"), 110),
+        "why": _clip(item.get("why_relevant") or item.get("summary"), 150),
+        "date": item.get("published"),
+        "source": item.get("source"),
+        "strength": item.get("strength"),
+        "status": item.get("status"),
+        "lead_id": item.get("lead_id"),
+    }
+
+
+def _client_arg(db: Session, args: dict) -> ClientProfile:
+    try:
+        return signal_svc.resolve_client(db, args.get("client") if args.get("client") not in (None, "") else args.get("client_id"))
+    except signal_svc.SignalError as exc:
+        raise AssistantError(str(exc)) from exc
+
+
+def tool_web_search(db: Session, args: dict) -> dict:
+    query = _clip(args.get("query"), 380)
+    if not query:
+        raise AssistantError("query is required")
+    days = args.get("days")
+    try:
+        result = search_web(query, news=bool(args.get("news")), days=int(days) if str(days or "").isdigit() else None,
+                            max_results=8)
+    except (WebSearchError, httpx.HTTPError) as exc:
+        raise AssistantError(f"web search failed: {_clip(exc, 160)}") from exc
+    return {
+        "provider": result.get("provider"),
+        "results": [
+            {"title": _clip(r["title"], 140), "url": r["url"], "date": r.get("published"),
+             "source": r.get("source"), "snippet": _clip(r.get("snippet"), 260)}
+            for r in result.get("results", [])
+        ],
+    }
+
+
+def tool_find_signals(db: Session, args: dict) -> dict:
+    client = _client_arg(db, args)
+    try:
+        result = signal_svc.hunt_signals(
+            db, client,
+            signal_types=args.get("signal_types") or args.get("types"),
+            location=_clip(args.get("location"), 120) or None,
+            focus=_clip(args.get("focus"), 200) or None,
+            days=_int(args.get("days") or 30, "days"),
+            limit=max(1, min(_int(args.get("limit") or 12, "limit"), 30)),
+        )
+    except signal_svc.SignalError as exc:
+        raise AssistantError(str(exc)) from exc
+    except AIUnavailableError as exc:
+        raise AssistantError(f"free AI is busy: {_clip(exc, 120)}") from exc
+    return {
+        "client": result["client"],
+        "searched": result["queries"],
+        "results_read": result["results_read"],
+        "new_signals": result["new"],
+        "already_known": result["duplicates"],
+        "signals": result["signals"],
+        "saved_to": "Signals tab",
+    }
+
+
+def tool_check_company(db: Session, args: dict) -> dict:
+    client = _client_arg(db, args)
+    try:
+        result = signal_svc.check_company(_clip(args.get("company"), 200) or None, _clip(args.get("website"), 300) or None)
+    except signal_svc.SignalError as exc:
+        raise AssistantError(str(exc)) from exc
+    saved = signal_svc.save_signals(db, client.id, result["signals"], found_by="company_check")
+    names = {client.id: client.name}
+    saved_by_key = {(s.signal_type, s.title): signal_svc.signal_dict(s, names) for s in saved}
+    signals = [saved_by_key.get((item["signal_type"], item["title"]), item) for item in result["signals"]]
+    return {"company": result["company"], "domain": result["domain"], "facts": result["facts"], "signals": signals}
+
+
+def tool_list_clients(db: Session, args: dict) -> dict:
+    counts = signal_svc.signal_counts(db)
+    return {"clients": [
+        {k: v for k, v in signal_svc.client_dict(c, counts).items()
+         if k in {"id", "name", "website", "offer", "icp", "signal_types", "keywords", "locations", "is_self",
+                  "signals_total", "signals_new"}}
+        for c in signal_svc.list_clients(db)
+    ]}
+
+
+def tool_list_signals(db: Session, args: dict) -> dict:
+    client_id = _client_arg(db, args).id if (args.get("client") or args.get("client_id")) else None
+    status = str(args.get("status") or "").lower() or None
+    if status and status not in signal_svc.STATUSES | {"all"}:
+        status = None
+    rows = signal_svc.list_signals(
+        db, client_id=client_id, status=status,
+        signal_type=str(args.get("signal_type") or "").lower() or None,
+        campaign_id=_int(args["campaign_id"], "campaign_id") if args.get("campaign_id") else None,
+        limit=max(1, min(_int(args.get("limit") or 15, "limit"), 30)),
+    )
+    names = {c.id: c.name for c in db.scalars(select(ClientProfile))}
+    return {"signals": [signal_svc.signal_dict(s, names) for s in rows]}
+
+
+def _client_fields(args: dict) -> dict:
+    fields = {}
+    for key in ("name", "website", "offer", "icp", "notes"):
+        if args.get(key) not in (None, ""):
+            fields[key] = _clip(args[key], 3000)
+    for key in ("signal_types", "keywords", "locations"):
+        if args.get(key) not in (None, ""):
+            fields[key] = args[key]
+    return fields
 
 
 # --------------------------------------------------------------------------- #
@@ -549,13 +732,20 @@ READ_TOOLS: dict[str, Callable[[Session, dict], dict]] = {
     "lead_details": tool_lead_details,
     "recent_jobs": tool_recent_jobs,
     "data_providers": tool_data_providers,
+    "web_search": tool_web_search,
+    "find_signals": tool_find_signals,
+    "check_company": tool_check_company,
+    "list_clients": tool_list_clients,
+    "list_signals": tool_list_signals,
 }
 WRITE_TOOLS = {"create_campaign", "update_campaign", "set_campaign_status", "start_discovery", "ai_analyze",
-               "website_check", "move_leads", "save_note", "cancel_job"}
+               "website_check", "move_leads", "save_note", "cancel_job",
+               "create_client", "update_client", "add_signals_to_campaign", "scan_campaign_signals"}
 CLIENT_TOOLS = {"open_view", "open_lead", "export_csv", "draft_email"}
 
 SYSTEM_PROMPT = """You are RINGO AI, the built-in assistant of RINGO, a B2B prospecting app for a sales agency.
-You help the user find companies, manage campaigns and work their outreach pipeline. Today is {today}.
+You help the user find companies, find buying signals on the live internet, manage campaigns and work their outreach pipeline. Today is {today}.
+RINGO is the user's own outbound agency (ringooutbound.com). The user also runs signal hunting for their B2B clients; each has a client profile (what they sell, who they target).
 {context}
 
 Reply ONLY with a JSON object: {{"reply": "<message for the user>", "calls": [{{"tool": "<name>", "args": {{...}}}}]}}
@@ -569,6 +759,11 @@ Lookups (run instantly; you then see the result and answer):
 - lead_details {{lead_id}}: full lead incl. decision-makers, AI summary and icebreaker
 - recent_jobs {{campaign_id?}}: discovery job history
 - data_providers {{}}: which data sources are ready and their pricing
+- web_search {{query, news?: true|false, days?}}: search the live internet (free). Use it for any question about companies, people, news or markets outside RINGO's database.
+- find_signals {{client?: id|name|"ringo" (default ringo), signal_types?: [hiring|funding|expansion|leadership|launch|contract|intent], location?, focus?: "segment, e.g. SaaS 20-200 employees", days? (default 30), limit? (max 30)}}: hunt the web for companies showing buying signals for RINGO or a client. Results are saved to the Signals tab automatically. Slow (~20s): call it at most once per reply.
+- check_company {{company?, website?, client?}}: signals for ONE company: open jobs (job boards), email setup (SPF/DMARC), tech stack, SEC Form D funding, recent news. Saved to the Signals tab.
+- list_clients {{}}: client profiles (RINGO + B2B clients)
+- list_signals {{client?, status?: new|saved|added|dismissed, signal_type?, campaign_id?, limit?}}
 Actions (the user must approve them; they do NOT run until approved):
 - create_campaign {{name, industry, location, description?, targeting?: {{country?, states?, cities?, keywords?, excluded_keywords?, decision_maker_titles?, require_website?}}}}
 - update_campaign {{campaign_id, name?, industry?, location?, description?, targeting?}} (targeting keys you pass replace those lists)
@@ -579,8 +774,12 @@ Actions (the user must approve them; they do NOT run until approved):
 - move_leads {{lead_ids: [..], stage: new|contacted|replied|meeting|won|lost, note?}}
 - save_note {{lead_id, note}}
 - cancel_job {{job_id}}
+- create_client {{name, website?, offer: "what they sell", icp: "who buys it", signal_types?: [..], keywords?: [..], locations?: [..]}}
+- update_client {{client, name?, website?, offer?, icp?, signal_types?, keywords?, locations?}}
+- add_signals_to_campaign {{signal_ids: [..], campaign_id}}: turn signal companies into campaign leads
+- scan_campaign_signals {{campaign_id, limit? (max 40), client?}}: check a campaign's top leads for signals in the background
 UI (run in the browser instantly):
-- open_view {{view: overview|campaigns|leads|pipeline|audits|activity|providers|settings, campaign_id?}}
+- open_view {{view: overview|campaigns|leads|pipeline|audits|activity|providers|settings|signals, campaign_id?}}
 - open_lead {{lead_id}}
 - export_csv {{campaign_id}}
 
@@ -592,7 +791,8 @@ RULES
 5. Prefer free tools. Never suggest paid services. Nothing can be deleted through you; tell the user to use the Leads page for deletions.
 6. If the request is unclear and a wrong guess would waste work, ask one short question instead of acting.
 7. If the user asks for an email or message, write it in "reply" using the lead's real details (and its AI icebreaker if present).
-8. Be concise and friendly. Plain text; "- " bullets and **bold** are fine. When listing leads include company, city and score. Max {max_calls} calls per reply.
+8. Signals: "my company", "us", "RINGO" mean client "ringo". If the user wants signals for a client with no profile (check list_clients), propose create_client with a thoughtful offer, icp and signal_types, and say you'll hunt once it's approved. When you report signals give company, what happened, date and source, and offer to add them to a campaign (add_signals_to_campaign with the signal ids). Never invent signals: only report what the tools returned.
+9. Be concise and friendly. Plain text; "- " bullets and **bold** are fine. When listing leads include company, city and score. Max {max_calls} calls per reply.
 """
 
 
@@ -678,6 +878,7 @@ def run_assistant(db: Session, messages: list[dict], context: dict | None = None
     scratch: list[str] = []
     lookups: list[dict] = []
     leads_seen: dict[int, dict] = {}
+    signals_seen: dict[int, dict] = {}
     model = ""
     reply = ""
     calls: list[dict] = []
@@ -704,9 +905,19 @@ def run_assistant(db: Session, messages: list[dict], context: dict | None = None
             except AssistantError as exc:
                 result = {"error": str(exc)}
                 status = "error"
+            except Exception as exc:  # noqa: BLE001 - a broken lookup must not crash the chat
+                db.rollback()
+                result = {"error": f"lookup failed ({type(exc).__name__})"}
+                status = "error"
             for lead in result.get("leads", []) if isinstance(result, dict) else []:
                 leads_seen[lead["id"]] = lead
-            text = json.dumps(result, default=str, ensure_ascii=False)
+            model_view = result
+            if isinstance(result, dict) and isinstance(result.get("signals"), list):
+                for item in result["signals"]:
+                    if isinstance(item, dict) and item.get("id"):
+                        signals_seen[item["id"]] = item
+                model_view = {**result, "signals": [_signal_brief(item) for item in result["signals"][:20]]}
+            text = json.dumps(model_view, default=str, ensure_ascii=False)
             if len(text) > MAX_TOOL_RESULT_CHARS:
                 text = text[:MAX_TOOL_RESULT_CHARS] + "…(truncated)"
             scratch.append(f"{call['tool']}({json.dumps(call['args'], ensure_ascii=False)}) -> {text}")
@@ -739,6 +950,7 @@ def run_assistant(db: Session, messages: list[dict], context: dict | None = None
         "client_actions": client_actions,
         "lookups": lookups,
         "leads": (mentioned or list(leads_seen.values()))[:12],
+        "signals": sorted(signals_seen.values(), key=lambda item: -(item.get("strength") or 0))[:15],
         "model": model,
     }
 
@@ -758,6 +970,16 @@ def _lookup_label(tool: str, args: dict, result: Any) -> str:
         return f"Read {len(result.get('jobs', []))} discovery job(s)"
     if tool == "data_providers":
         return "Checked data sources"
+    if tool == "web_search":
+        return f"Searched the web for “{_clip(args.get('query'), 50)}” · {len(result.get('results', []))} result(s)"
+    if tool == "find_signals":
+        return f"Hunted signals for {result.get('client')} · read {result.get('results_read', 0)} pages · {result.get('new_signals', 0)} new"
+    if tool == "check_company":
+        return f"Checked {result.get('company') or result.get('domain')} · {len(result.get('signals', []))} signal(s)"
+    if tool == "list_clients":
+        return f"Read {len(result.get('clients', []))} client profile(s)"
+    if tool == "list_signals":
+        return f"Read {len(result.get('signals', []))} saved signal(s)"
     return "Read workspace overview"
 
 

@@ -76,6 +76,11 @@ class Settings(BaseSettings):
     # dashboard usage meter (provider:requests, comma separated).
     ai_daily_limits: str = "groq:1000,gemini:500,openrouter:50"
     ai_track_usage: bool = True
+    # Live web search for buying signals. Tavily works without a key
+    # (free, rate-limited); a free key (1,000 searches/month) is more reliable.
+    web_search_enabled: bool = True
+    tavily_api_key: str = ""
+    web_search_timeout_seconds: float = 20.0
 
     auth_session_ttl_days: int = 7
     auth_cookie_secure: bool = False

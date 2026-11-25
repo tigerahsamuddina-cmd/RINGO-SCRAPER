@@ -16,10 +16,14 @@ from app.models.entities import (
     ApifyWorkerHeartbeat,
     PublicCompanyDataCache,
     AIUsageDaily,
+    ClientProfile,
+    Signal,
 )
 
 __all__ = [
     "AIUsageDaily",
+    "ClientProfile",
+    "Signal",
     "Campaign",
     "DiscoveryJob",
     "Lead",

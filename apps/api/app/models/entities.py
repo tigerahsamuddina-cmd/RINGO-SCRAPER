@@ -523,3 +523,52 @@ class AIUsageDaily(Base):
     requests: Mapped[int] = mapped_column(Integer, default=0, nullable=False)
     failures: Mapped[int] = mapped_column(Integer, default=0, nullable=False)
     updated_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow, onupdate=utcnow, nullable=False)
+
+
+class ClientProfile(Base):
+    """Who we hunt signals for: RINGO itself or one of its B2B clients."""
+
+    __tablename__ = "client_profiles"
+
+    id: Mapped[int] = mapped_column(Integer, primary_key=True)
+    name: Mapped[str] = mapped_column(String(160), nullable=False)
+    website: Mapped[str | None] = mapped_column(String(500), nullable=True)
+    offer: Mapped[str | None] = mapped_column(Text, nullable=True)
+    icp: Mapped[str | None] = mapped_column(Text, nullable=True)
+    signal_types: Mapped[list] = mapped_column(JSON, default=list, nullable=False)
+    keywords: Mapped[list] = mapped_column(JSON, default=list, nullable=False)
+    locations: Mapped[list] = mapped_column(JSON, default=list, nullable=False)
+    notes: Mapped[str | None] = mapped_column(Text, nullable=True)
+    is_self: Mapped[bool] = mapped_column(Boolean, default=False, nullable=False)
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow, nullable=False)
+    updated_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow, onupdate=utcnow, nullable=False)
+
+
+class Signal(Base):
+    """A dated buying signal found on the public web for one company."""
+
+    __tablename__ = "signals"
+    __table_args__ = (
+        UniqueConstraint("client_id", "dedupe_key", name="uq_signal_client_dedupe"),
+        Index("ix_signals_client_created", "client_id", "created_at"),
+    )
+
+    id: Mapped[int] = mapped_column(Integer, primary_key=True)
+    client_id: Mapped[int | None] = mapped_column(ForeignKey("client_profiles.id", ondelete="CASCADE"), nullable=True)
+    campaign_id: Mapped[int | None] = mapped_column(ForeignKey("campaigns.id", ondelete="SET NULL"), nullable=True)
+    lead_id: Mapped[int | None] = mapped_column(ForeignKey("leads.id", ondelete="SET NULL"), nullable=True)
+    dedupe_key: Mapped[str] = mapped_column(String(400), nullable=False)
+    company: Mapped[str] = mapped_column(String(240), nullable=False)
+    domain: Mapped[str | None] = mapped_column(String(255), nullable=True)
+    location: Mapped[str | None] = mapped_column(String(180), nullable=True)
+    signal_type: Mapped[str] = mapped_column(String(40), nullable=False)
+    title: Mapped[str] = mapped_column(String(400), nullable=False)
+    summary: Mapped[str | None] = mapped_column(Text, nullable=True)
+    why_relevant: Mapped[str | None] = mapped_column(Text, nullable=True)
+    url: Mapped[str | None] = mapped_column(String(1000), nullable=True)
+    source: Mapped[str | None] = mapped_column(String(160), nullable=True)
+    published: Mapped[str | None] = mapped_column(String(40), nullable=True)
+    strength: Mapped[int] = mapped_column(Integer, default=50, nullable=False)
+    status: Mapped[str] = mapped_column(String(24), default="new", server_default=text("'new'"), nullable=False)
+    found_by: Mapped[str | None] = mapped_column(String(40), nullable=True)
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow, nullable=False)
