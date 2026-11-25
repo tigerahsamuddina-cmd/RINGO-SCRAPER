@@ -182,7 +182,11 @@ begin
       v_email := nullif(lower(trim(coalesce(v_item->>'email', ''))), '');
       v_phone := nullif(trim(coalesce(v_item->>'phone', '')), '');
       v_phone_norm := public.normalize_phone(v_phone);
-      v_ringo := coalesce(v_item->'custom_fields', '{}'::jsonb);
+      -- extra info: only flat ringo_* keys, stored as text so the CRM's "Custom Fields" panel shows them as-is
+      select coalesce(jsonb_object_agg(k, left(case when jsonb_typeof(v) = 'string' then v #>> '{}' else v::text end, 1500)), '{}'::jsonb)
+        into v_ringo
+        from jsonb_each(coalesce(v_item->'custom_fields', '{}'::jsonb)) as e(k, v)
+       where k like 'ringo\_%' and jsonb_typeof(v) <> 'null';
       v_found := false;
 
       if coalesce(trim(v_item->>'company_name'), '') = '' or coalesce(trim(v_item->>'contact_name'), '') = '' then
@@ -206,7 +210,7 @@ begin
             v_existing := v_phone_owner; v_found := true;
           else
             -- shared company line already used by another person: keep the number in custom fields only
-            v_ringo := v_ringo || jsonb_build_object('company_phone', v_phone);
+            v_ringo := v_ringo || jsonb_build_object('ringo_company_phone', v_phone);
             v_phone := null; v_phone_norm := null;
           end if;
         end if;
@@ -238,7 +242,7 @@ begin
           city          = coalesce(nullif(city, ''), nullif(v_item->>'city', '')),
           state         = coalesce(nullif(state, ''), nullif(v_item->>'state', '')),
           tags          = array(select distinct t from unnest(tags || v_tags) t),
-          custom_fields = custom_fields || jsonb_build_object('ringo_scraper', coalesce(custom_fields->'ringo_scraper', '{}'::jsonb) || v_ringo),
+          custom_fields = coalesce(custom_fields, '{}'::jsonb) || v_ringo,  -- only ringo_* keys are written
           assigned_to   = coalesce(assigned_to, v_rep)
         where id = v_existing.id;
         v_updated := v_updated + 1;
@@ -258,7 +262,7 @@ begin
           coalesce(nullif(v_item->>'lead_timezone', ''), ringo_private.state_timezone(v_item->>'state'), 'America/New_York'),
           'ringo_scraper', 'new', 'cold', v_rep, v_tags, nullif(v_item->>'notes', ''),
           coalesce((v_item->>'email_verified')::boolean, false), v_batch, null,
-          jsonb_build_object('ringo_scraper', v_ringo)
+          v_ringo
         ) returning id into v_new_id;
         v_created := v_created + 1;
         v_results := v_results || jsonb_build_object('ref', v_item->>'ref', 'action', 'created', 'crm_id', v_new_id,
@@ -293,7 +297,7 @@ begin
            'assigned_to', (select p.full_name from public.profiles p where p.id = l.assigned_to))), '[]'::jsonb)
     into v
     from public.leads l
-   where l.id = any(p_ids) and (l.source = 'ringo_scraper' or l.custom_fields ? 'ringo_scraper');
+   where l.id = any(p_ids) and (l.source = 'ringo_scraper' or l.custom_fields ? 'ringo_lead_id');
   insert into ringo_private.sync_log (action, details) values ('lead_updates', jsonb_build_object('asked', coalesce(array_length(p_ids, 1), 0)));
   return v;
 end $$;
@@ -310,14 +314,22 @@ declare
 begin
   perform ringo_private.check_secret(p_secret);
   select * into v_lead from public.leads where id = p_lead_id and deleted_at is null
-     and (source = 'ringo_scraper' or custom_fields ? 'ringo_scraper');
+     and (source = 'ringo_scraper' or custom_fields ? 'ringo_lead_id');
   if not found then raise exception 'Lead not found in the CRM (send it first)'; end if;
 
   insert into public.lead_activities (lead_id, user_id, type, details, user_name)
-  values (v_lead.id, null, 'email_reply', coalesce(p_details, '{}'::jsonb) || jsonb_build_object('source', 'ringo_scraper'), 'RINGO Scraper')
+  values (v_lead.id, null, 'email_reply',
+          coalesce(p_details, '{}'::jsonb) || jsonb_build_object('source', 'ringo_scraper',
+            'note', left('Email reply: ' || coalesce(nullif(p_details->>'snippet', ''), '(no text)'), 500)),
+          'RINGO Scraper')
   returning id into v_activity;
 
-  update public.leads set temperature = case when temperature = 'cold' then 'warm'::lead_temperature else temperature end
+  -- warm up + show the reply on the lead's Custom Fields panel (the CRM lead history only lists calls)
+  update public.leads set
+         temperature = case when temperature = 'cold' then 'warm'::lead_temperature else temperature end,
+         custom_fields = coalesce(custom_fields, '{}'::jsonb) || jsonb_build_object(
+           'ringo_last_reply', left(to_char(now() at time zone 'UTC', 'Mon DD') || ': ' || coalesce(p_details->>'snippet', ''), 1500),
+           'ringo_last_reply_subject', left(coalesce(p_details->>'subject', ''), 300))
    where id = v_lead.id;
 
   select full_name into v_rep_name from public.profiles where id = v_lead.assigned_to;

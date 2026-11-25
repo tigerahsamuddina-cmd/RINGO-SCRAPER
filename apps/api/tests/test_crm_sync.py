@@ -123,9 +123,12 @@ def test_build_contacts_people_and_main_line(crm):
         dana, sam, bad = rows
         assert dana["email"] == "dana@coolbreeze.com" and dana["email_verified"] is True
         assert dana["phone"] == "+1 214-555-0100"  # office line on first contact only
-        assert "phone" not in sam and sam["custom_fields"]["company_phone"] == "+1 214-555-0100"
+        assert "phone" not in sam and sam["custom_fields"]["ringo_company_phone"] == "+1 214-555-0100"
         assert "email" not in bad  # invalid address is never sent
-        assert dana["custom_fields"]["score"] == 82 and dana["custom_fields"]["ai_summary"].startswith("Family")
+        cf = dana["custom_fields"]
+        assert cf["ringo_score"] == "82/100" and cf["ringo_ai_summary"].startswith("Family")
+        assert cf["ringo_lead_id"] == str(with_people) and cf["ringo_campaign"] == "Dallas HVAC"
+        assert all(k.startswith("ringo_") and isinstance(v, str) for k, v in cf.items())  # renders as text in the CRM
         assert dana["state"] == "TX" and dana["country"] == "United States" and dana["tags"] == ["Dallas HVAC"]
         assert dana["ref"] == f"{with_people}|dana@coolbreeze.com" and sam["ref"] == f"{with_people}|name:sam lee"
 

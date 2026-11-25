@@ -131,30 +131,31 @@ def person_key(email: str | None, name: str | None) -> str:
 
 
 def _company_extras(db: Session, lead: Lead, campaign: Campaign | None) -> dict:
-    signals = db.scalars(select(Signal).where(Signal.lead_id == lead.id).order_by(Signal.created_at.desc()).limit(5)).all()
+    """Extra info for the CRM's "Custom Fields" panel: flat ringo_* keys with plain text values."""
+    signals = db.scalars(select(Signal).where(Signal.lead_id == lead.id).order_by(Signal.created_at.desc()).limit(3)).all()
     emails_sent = db.scalar(select(func.count()).select_from(OutreachMessage).where(
         OutreachMessage.lead_id == lead.id, OutreachMessage.sent_at.is_not(None))) or 0
+    website = None
+    if lead.website_status and lead.website_status != "not_checked":
+        website = lead.website_status.replace("_", " ") + (f" ({lead.website_status_reason})" if lead.website_status_reason else "")
     extras = {
-        "scraper_lead_id": lead.id,
-        "campaign": campaign.name if campaign else None,
-        "score": lead.score,
-        "ai_summary": lead.ai_summary,
-        "ai_fit_reason": lead.ai_fit_reason,
-        "icebreaker": lead.ai_icebreaker,
-        "website_status": lead.website_status,
-        "website_issue": lead.website_status_reason,
-        "company_emails": [str(e) for e in (lead.emails or [])][:5],
-        "company_phones": [str(p) for p in (lead.phones or [])][:5],
-        "company_linkedin": lead.linkedin_url,
-        "address": lead.address,
-        "employee_range": lead.employee_range,
-        "annual_revenue": lead.annual_revenue,
-        "signals": [{"type": s.signal_type, "title": s.title, "url": s.url, "date": s.published} for s in signals],
-        "emails_sent": int(emails_sent),
-        "outreach_stage": lead.outreach_stage,
-        "sent_at": _now().isoformat(timespec="seconds"),
+        "ringo_lead_id": str(lead.id),
+        "ringo_campaign": campaign.name if campaign else None,
+        "ringo_score": f"{lead.score}/100" if lead.score is not None else None,
+        "ringo_ai_summary": lead.ai_summary,
+        "ringo_fit_reason": lead.ai_fit_reason,
+        "ringo_icebreaker": lead.ai_icebreaker,
+        "ringo_website_check": website,
+        "ringo_company_emails": " · ".join(str(e) for e in (lead.emails or [])[:5]) or None,
+        "ringo_company_phones": " · ".join(str(p) for p in (lead.phones or [])[:5]) or None,
+        "ringo_company_linkedin": lead.linkedin_url,
+        "ringo_address": lead.address,
+        "ringo_revenue": lead.annual_revenue,
+        "ringo_signals": " · ".join(f"{s.title}{f' ({s.published})' if s.published else ''}" for s in signals) or None,
+        "ringo_emails_sent": str(int(emails_sent)) if emails_sent else None,
+        "ringo_sent_at": _now().strftime("%Y-%m-%d"),
     }
-    return {k: v for k, v in extras.items() if v not in (None, "", [], {})}
+    return {k: str(v)[:1500] for k, v in extras.items() if v not in (None, "")}
 
 
 def build_contacts(db: Session, lead: Lead, campaign: Campaign | None, only_email: str | None = None) -> list[dict]:
@@ -207,7 +208,7 @@ def build_contacts(db: Session, lead: Lead, campaign: Campaign | None, only_emai
                 phone = company_phone  # the office line goes on the first contact only (CRM keeps phones unique)
                 company_phone_used = True
             elif company_phone:
-                custom["company_phone"] = company_phone
+                custom["ringo_company_phone"] = company_phone
             rows.append({**base, "contact_name": person["contact_name"], "job_title": person["job_title"],
                          "email": person["email"], "email_verified": person["email_verified"], "phone": phone,
                          "linkedin_url": person["linkedin_url"], "custom_fields": custom})
