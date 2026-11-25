@@ -128,9 +128,82 @@ def ai_available() -> bool:
     return bool(_setting("ai_enabled", True)) and bool(configured_models())
 
 
+def _today() -> str:
+    return datetime.now(timezone.utc).strftime("%Y-%m-%d")
+
+
+def daily_limits() -> dict[str, int]:
+    limits: dict[str, int] = {}
+    for item in str(_setting("ai_daily_limits", "") or "").split(","):
+        if ":" not in item:
+            continue
+        provider, value = item.split(":", 1)
+        try:
+            limits[provider.strip().lower()] = max(0, int(value.strip()))
+        except ValueError:
+            continue
+    return limits
+
+
+def record_usage(spec: "ModelSpec", ok: bool) -> None:
+    """Count one AI request for today's usage meter. Never raises."""
+
+    if not bool(_setting("ai_track_usage", True)):
+        return
+    try:
+        from app.db.session import SessionLocal
+        from app.models.entities import AIUsageDaily
+
+        with SessionLocal() as db:
+            day = _today()
+            row = db.query(AIUsageDaily).filter_by(day=day, model=spec.label).one_or_none()
+            if row is None:
+                row = AIUsageDaily(day=day, provider=spec.provider, model=spec.label, requests=0, failures=0)
+                db.add(row)
+            row.requests = (row.requests or 0) + 1
+            if not ok:
+                row.failures = (row.failures or 0) + 1
+            db.commit()
+    except Exception:  # usage tracking must never break analysis
+        logger.debug("AI usage tracking skipped", exc_info=True)
+
+
+def usage_today() -> list[dict]:
+    """Requests made today per provider, with the approximate free allowance."""
+
+    chain = parse_model_chain()
+    limits = daily_limits()
+    counts: dict[str, int] = {}
+    try:
+        from app.db.session import SessionLocal
+        from app.models.entities import AIUsageDaily
+
+        with SessionLocal() as db:
+            for row in db.query(AIUsageDaily).filter_by(day=_today()).all():
+                counts[row.provider] = counts.get(row.provider, 0) + int(row.requests or 0)
+    except Exception:
+        logger.debug("AI usage lookup skipped", exc_info=True)
+
+    providers: list[str] = []
+    for spec in chain:
+        if spec.provider not in providers:
+            providers.append(spec.provider)
+    return [
+        {
+            "provider": provider,
+            "label": PROVIDERS[provider]["label"],
+            "configured": _provider_configured(provider),
+            "requests": counts.get(provider, 0),
+            "daily_limit": limits.get(provider),
+        }
+        for provider in providers
+    ]
+
+
 def ai_status() -> dict:
     chain = parse_model_chain()
     return {
+        "usage_today": usage_today(),
         "enabled": bool(_setting("ai_enabled", True)),
         "available": ai_available(),
         "auto_analyze_after_discovery": bool(_setting("ai_auto_analyze", True)),
@@ -342,6 +415,7 @@ def complete_json(system: str, user: str, max_tokens: int = 2000) -> tuple[Any, 
         for attempt in range(2):
             try:
                 text = _call_model(spec, system, user, max_tokens)
+                record_usage(spec, ok=True)
                 return extract_json(text), spec.label
             except ValueError as exc:  # bad JSON: retry the same model once
                 errors.append(f"{spec.label}: {exc}")
@@ -353,6 +427,7 @@ def complete_json(system: str, user: str, max_tokens: int = 2000) -> tuple[Any, 
                 errors.append(f"{spec.label}: network error {exc.__class__.__name__}")
                 break
             except RuntimeError as exc:
+                record_usage(spec, ok=False)
                 errors.append(str(exc))
                 break
 
@@ -669,3 +744,79 @@ def analyze_campaign_leads(
 
     report["errors"] = report["errors"][:5]
     return report
+
+
+# --------------------------------------------------------------------------- #
+# Natural-language campaign drafting ("Ask RINGO AI")
+# --------------------------------------------------------------------------- #
+
+CAMPAIGN_DRAFT_PROMPT = """You turn a short request from a B2B sales agency into a prospecting campaign.
+Reply with ONE JSON object only, using exactly these keys:
+{"name": str, "industry": str, "location": str, "description": str,
+ "country": str|null, "states": [str], "cities": [str],
+ "keywords": [str], "excluded_keywords": [str],
+ "decision_maker_titles": [str], "require_website": bool,
+ "website_focus": "none"|"no_website"|"weak_website"}
+Rules:
+- name: short and human, e.g. "Houston Roofing Contractors" (max 60 chars).
+- industry: the core business category in plain words (max 60 chars).
+- location: "City, ST" or the region the user named. If none was given use "United States".
+- cities/states: only places the user actually mentioned. Use 2-letter US state codes.
+- keywords: 2-6 search terms that describe matching businesses.
+- decision_maker_titles: 2-4 typical owner/executive titles for this industry.
+- website_focus: "no_website" if they want businesses without a website, "weak_website" for slow,
+  broken or outdated websites, otherwise "none".
+- description: one sentence describing the ideal customer.
+Never invent company names, numbers or facts."""
+
+
+def _clean_list(value: Any, limit: int, item_chars: int = 60) -> list[str]:
+    if not isinstance(value, list):
+        return []
+    out: list[str] = []
+    for item in value:
+        text = " ".join(str(item or "").split())[:item_chars]
+        if text and text.casefold() not in {existing.casefold() for existing in out}:
+            out.append(text)
+        if len(out) >= limit:
+            break
+    return out
+
+
+def draft_campaign(prompt: str) -> tuple[dict, str]:
+    """Return a campaign draft (not saved) built from a natural-language request."""
+
+    data, model = complete_json(CAMPAIGN_DRAFT_PROMPT, f"Request: {prompt[:400]}", max_tokens=900)
+    if not isinstance(data, dict):
+        raise AIUnavailableError("The AI reply was not a campaign object")
+
+    def text_field(key: str, limit: int, fallback: str = "") -> str:
+        value = " ".join(str(data.get(key) or "").split())[:limit]
+        return value or fallback
+
+    industry = text_field("industry", 60)
+    location = text_field("location", 120, "United States")
+    name = text_field("name", 60) or (f"{location.split(',')[0]} {industry}".strip() if industry else "")
+    focus = str(data.get("website_focus") or "none").strip().lower()
+    if focus not in {"none", "no_website", "weak_website"}:
+        focus = "none"
+
+    draft = {
+        "name": name,
+        "industry": industry,
+        "location": location,
+        "description": text_field("description", 280),
+        "website_focus": focus,
+        "targeting": {
+            "country": (text_field("country", 60) or None),
+            "states": [s.upper()[:2] if len(s) <= 3 else s for s in _clean_list(data.get("states"), 10, 40)],
+            "cities": _clean_list(data.get("cities"), 20, 60),
+            "keywords": _clean_list(data.get("keywords"), 8),
+            "excluded_keywords": _clean_list(data.get("excluded_keywords"), 8),
+            "decision_maker_titles": _clean_list(data.get("decision_maker_titles"), 6),
+            "require_website": bool(data.get("require_website")) and focus != "no_website",
+        },
+    }
+    if not draft["industry"]:
+        raise AIUnavailableError("The AI could not work out an industry from that request")
+    return draft, model

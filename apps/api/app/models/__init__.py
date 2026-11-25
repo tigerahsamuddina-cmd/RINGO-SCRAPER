@@ -15,9 +15,11 @@ from app.models.entities import (
     CampaignApifyDatasetItem,
     ApifyWorkerHeartbeat,
     PublicCompanyDataCache,
+    AIUsageDaily,
 )
 
 __all__ = [
+    "AIUsageDaily",
     "Campaign",
     "DiscoveryJob",
     "Lead",

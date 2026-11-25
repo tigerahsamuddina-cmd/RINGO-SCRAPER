@@ -72,6 +72,10 @@ class Settings(BaseSettings):
     ai_min_confidence: float = 0.7
     ai_timeout_seconds: float = 60.0
     ai_min_interval_seconds: float = 2.0
+    # Approximate free daily request allowance per provider, shown in the
+    # dashboard usage meter (provider:requests, comma separated).
+    ai_daily_limits: str = "groq:1000,gemini:500,openrouter:50"
+    ai_track_usage: bool = True
 
     auth_session_ttl_days: int = 7
     auth_cookie_secure: bool = False

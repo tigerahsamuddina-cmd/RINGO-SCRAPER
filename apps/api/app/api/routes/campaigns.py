@@ -23,7 +23,8 @@ from app.schemas.entities import (
     ApifyExecutionPolicyUpdate, ApifyRunApproval, ApifyRunRejection,
     ApifyRunRequestCreate, ApifyRunRequestRead, ApifySpendLedgerRead,
     CampaignCreate, CampaignRead,
-    DiscoveryRequest, JobRead, LeadBulkDeleteRequest, LeadRead,
+    DiscoveryRequest, JobRead, LeadBulkDeleteRequest, LeadOutreachUpdate, LeadRead,
+    OUTREACH_STAGES,
 )
 from app.services.auth import get_current_user, require_owner
 from app.services.apify_accounting import ApifyAccountingError, settle_apify_run
@@ -64,7 +65,16 @@ router = APIRouter(
 
 @router.get("", response_model=list[CampaignRead])
 def list_campaigns(db: Session = Depends(get_db)):
-    return list(db.scalars(select(Campaign).order_by(Campaign.created_at.desc())).all())
+    campaigns = list(db.scalars(select(Campaign).order_by(Campaign.created_at.desc())).all())
+    counts = dict(db.execute(
+        select(Lead.campaign_id, func.count(Lead.id)).group_by(Lead.campaign_id)
+    ).all())
+    result = []
+    for campaign in campaigns:
+        payload = CampaignRead.model_validate(campaign)
+        payload.lead_count = int(counts.get(campaign.id, 0))
+        result.append(payload)
+    return result
 
 
 @router.post("", response_model=CampaignRead, status_code=201)
@@ -2867,6 +2877,108 @@ def analyze_website_opportunities(
             "are returned per company. These checks measure the listed URL; they do not "
             "independently prove that the domain belongs to the business."
         ),
+    }
+
+
+@router.patch("/{campaign_id}/leads/{lead_id}/outreach", response_model=LeadRead)
+def update_lead_outreach(
+    campaign_id: int,
+    lead_id: int,
+    payload: LeadOutreachUpdate,
+    db: Session = Depends(get_db),
+):
+    """Move a lead through the outreach pipeline (and optionally save a note)."""
+
+    lead = db.get(Lead, lead_id)
+    if lead is None or lead.campaign_id != campaign_id:
+        raise HTTPException(404, "Lead not found")
+
+    lead.outreach_stage = payload.stage
+    if payload.note is not None:
+        lead.outreach_note = payload.note.strip() or None
+    lead.outreach_updated_at = datetime.now(timezone.utc)
+    db.commit()
+    db.refresh(lead)
+    return LeadRead.model_validate(lead)
+
+
+@router.get("/{campaign_id}/insights")
+def campaign_insights(
+    campaign_id: int,
+    days: int = Query(default=30, ge=7, le=180),
+    db: Session = Depends(get_db),
+):
+    """Aggregates for the campaign dashboard: momentum, cities, pipeline, audits."""
+
+    campaign = db.get(Campaign, campaign_id)
+    if campaign is None:
+        raise HTTPException(404, "Campaign not found")
+
+    rows = db.execute(
+        select(
+            Lead.created_at, Lead.city, Lead.region, Lead.outreach_stage,
+            Lead.website_status, Lead.score, Lead.ai_analyzed_at,
+        ).where(Lead.campaign_id == campaign_id)
+    ).all()
+
+    today = datetime.now(timezone.utc).date()
+    start = today - timedelta(days=days - 1)
+    previous_start = start - timedelta(days=days)
+    per_day = {start + timedelta(days=offset): 0 for offset in range(days)}
+    previous_per_day = {previous_start + timedelta(days=offset): 0 for offset in range(days)}
+
+    cities: dict[str, int] = {}
+    stages = {stage: 0 for stage in OUTREACH_STAGES}
+    website: dict[str, int] = {}
+    ai_analyzed = 0
+    added_today = 0
+
+    for created_at, city, region, stage, website_status, score, ai_analyzed_at in rows:
+        if created_at is not None:
+            created_day = (created_at if created_at.tzinfo else created_at.replace(tzinfo=timezone.utc)).astimezone(timezone.utc).date()
+            if created_day in per_day:
+                per_day[created_day] += 1
+            elif created_day in previous_per_day:
+                previous_per_day[created_day] += 1
+            if created_day == today:
+                added_today += 1
+        if city:
+            label = f"{city.strip()}, {region.strip()}" if region else city.strip()
+            cities[label] = cities.get(label, 0) + 1
+        stage_key = stage if stage in stages else "new"
+        stages[stage_key] += 1
+        status_key = website_status or "not_checked"
+        website[status_key] = website.get(status_key, 0) + 1
+        if ai_analyzed_at is not None:
+            ai_analyzed += 1
+
+    contacted = stages["contacted"] + stages["replied"] + stages["meeting"] + stages["won"] + stages["lost"]
+    replied = stages["replied"] + stages["meeting"] + stages["won"]
+    website_issues = sum(
+        count for status, count in website.items()
+        if status in {"broken_website", "listed_url_unavailable", "no_website_listed", "needs_improvement"}
+    )
+
+    return {
+        "campaign_id": campaign_id,
+        "total": len(rows),
+        "added_today": added_today,
+        "ai_analyzed": ai_analyzed,
+        "momentum": {
+            "days": [day.isoformat() for day in per_day],
+            "current": list(per_day.values()),
+            "previous": list(previous_per_day.values()),
+        },
+        "top_cities": [
+            {"label": label, "count": count}
+            for label, count in sorted(cities.items(), key=lambda item: (-item[1], item[0]))[:6]
+        ],
+        "pipeline": stages,
+        "reply_rate": round(replied / contacted * 100, 1) if contacted else None,
+        "contacted": contacted,
+        "replied": replied,
+        "website": website,
+        "website_issues": website_issues,
     }
 
 

@@ -1,7 +1,7 @@
 from __future__ import annotations
 
 from datetime import datetime
-from typing import Any
+from typing import Any, Literal
 from urllib.parse import urlsplit
 from pydantic import BaseModel, ConfigDict, Field, field_validator, model_validator
 from app.core.config import settings
@@ -104,6 +104,7 @@ class CampaignRead(BaseModel):
     targeting: CampaignTargeting = Field(default_factory=CampaignTargeting)
     status: str
     created_at: datetime
+    lead_count: int = 0
 
 
 class DiscoveryRequest(BaseModel):
@@ -230,6 +231,9 @@ class LeadRead(BaseModel):
     ai_fit_reason: str | None = None
     ai_icebreaker: str | None = None
     ai_model: str | None = None
+    outreach_stage: str = "new"
+    outreach_note: str | None = None
+    outreach_updated_at: datetime | None = None
     ai_analyzed_at: datetime | None = None
     created_at: datetime
 
@@ -511,3 +515,23 @@ class ApifySpendLedgerRead(BaseModel):
     note: str | None = None
     created_by_email: str
     created_at: datetime
+
+
+OUTREACH_STAGES = ("new", "contacted", "replied", "meeting", "won", "lost")
+
+
+class LeadOutreachUpdate(BaseModel):
+    stage: Literal["new", "contacted", "replied", "meeting", "won", "lost"]
+    note: str | None = Field(default=None, max_length=2000)
+
+
+class AICampaignDraftRequest(BaseModel):
+    prompt: str = Field(min_length=4, max_length=400)
+
+    @field_validator("prompt")
+    @classmethod
+    def strip_prompt(cls, value: str) -> str:
+        value = " ".join(value.split())
+        if len(value) < 4:
+            raise ValueError("Describe the companies you want to find")
+        return value

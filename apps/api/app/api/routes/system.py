@@ -7,7 +7,8 @@ from app.db.session import get_db
 from app.models import EmailFinderLookup
 from importlib.util import find_spec
 from app.core.config import settings
-from app.services.ai import ai_available, ai_status
+from app.services.ai import AIUnavailableError, ai_available, ai_status, draft_campaign
+from app.schemas.entities import AICampaignDraftRequest
 from app.services.auth import get_current_user
 from app.services.providers.apify import ApifyProvider, ApifyProviderError
 from app.services.email_finder import PROVIDER_LABELS, configured_email_provider_names, configured_provider_slugs
@@ -466,3 +467,22 @@ def ai_status_route():
     """Which free AI models are configured and whether any are rate limited."""
 
     return ai_status()
+
+
+@router.post("/ai/campaign-draft", dependencies=[Depends(get_current_user)])
+def ai_campaign_draft(payload: AICampaignDraftRequest):
+    """Turn a plain-English request into a campaign draft. Nothing is saved."""
+
+    if not ai_available():
+        raise HTTPException(
+            status_code=503,
+            detail="AI is not configured. Add a free GROQ_API_KEY or GEMINI_API_KEY to the API environment variables.",
+        )
+    try:
+        draft, model = draft_campaign(payload.prompt)
+    except AIUnavailableError as exc:
+        raise HTTPException(
+            status_code=503,
+            detail="RINGO AI couldn't draft that campaign right now. Try rephrasing, or fill in the form manually.",
+        ) from exc
+    return {"draft": draft, "model": model}

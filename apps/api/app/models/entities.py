@@ -84,6 +84,10 @@ class Lead(Base):
     ai_model: Mapped[str | None] = mapped_column(String(120), nullable=True)
     ai_input_hash: Mapped[str | None] = mapped_column(String(64), nullable=True)
     ai_analyzed_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+    # Outreach pipeline: new -> contacted -> replied -> meeting -> won / lost
+    outreach_stage: Mapped[str] = mapped_column(String(24), default="new", server_default=text("'new'"), nullable=False)
+    outreach_note: Mapped[str | None] = mapped_column(Text, nullable=True)
+    outreach_updated_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow, nullable=False)
     updated_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow, onupdate=utcnow, nullable=False)
 
@@ -504,3 +508,18 @@ class PublicCompanyDataCache(Base):
         DateTime(timezone=True), default=utcnow,
         onupdate=utcnow, nullable=False
     )
+
+
+class AIUsageDaily(Base):
+    """Per-day request counters for each free AI model (powers the usage meter)."""
+
+    __tablename__ = "ai_usage_daily"
+    __table_args__ = (UniqueConstraint("day", "model", name="uq_ai_usage_day_model"),)
+
+    id: Mapped[int] = mapped_column(Integer, primary_key=True)
+    day: Mapped[str] = mapped_column(String(10), nullable=False, index=True)  # YYYY-MM-DD (UTC)
+    provider: Mapped[str] = mapped_column(String(40), nullable=False)
+    model: Mapped[str] = mapped_column(String(160), nullable=False)
+    requests: Mapped[int] = mapped_column(Integer, default=0, nullable=False)
+    failures: Mapped[int] = mapped_column(Integer, default=0, nullable=False)
+    updated_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow, onupdate=utcnow, nullable=False)

@@ -6,18 +6,24 @@ import { useCallback, useEffect, useMemo, useState } from "react";
 import type { FormEvent } from "react";
 import type { LucideIcon } from "lucide-react";
 import {
-  Activity, ArrowDownToLine, ArrowRight, ArrowUpRight, BarChart3,
+  Activity, ArrowDownToLine, ArrowRight,
   Building2, CheckCircle2, ChevronDown, ChevronRight,
-  Clock3, Database, Gauge, Globe2, LayoutDashboard,
-  LoaderCircle, Mail, MapPin, Menu, Plus, RadioTower, RefreshCw,
+  Database, Gauge, Globe2,
+  LoaderCircle, Mail, MapPin, Menu, Plus, RefreshCw,
   Search, ShieldCheck, Sparkles, Target, Users,
-  X, XCircle, Zap, Phone, TrendingUp, ExternalLink, BriefcaseBusiness, Copy,
+  X, XCircle, Zap, Phone, ExternalLink, BriefcaseBusiness, Copy,
   SlidersHorizontal, Network, CalendarDays, Layers3, LogOut,
   Moon, Sun, Trash2, Settings, Type, Palette, Pencil, Ban, Bot,
+  Command, Kanban, House,
 } from "lucide-react";
 import { RingoAuthGate, useRingoAuth, ringoApi, ringoDownload, AccessManagement } from "./ringo-auth";
+import { AreaChart, MiniBars, ProgressRing, Sparkline } from "./ringo-charts";
+import {
+  AIDraftBanner, AIUsageMeter, AskAIBox, CommandPalette, OUTREACH_STAGES, PipelineBoard, WebsiteAudits, stageOf,
+} from "./ringo-workspace";
+import type { AIUsageItem, OutreachStage, PaletteAction } from "./ringo-workspace";
 
-type View = "overview" | "campaigns" | "leads" | "activity" | "providers" | "actors" | "access" | "settings";
+type View = "overview" | "campaigns" | "leads" | "pipeline" | "audits" | "activity" | "providers" | "actors" | "access" | "settings";
 
 type Campaign = {
   id: number;
@@ -25,6 +31,7 @@ type Campaign = {
   industry: string;
   location: string;
   status: string;
+  lead_count?: number;
   description?: string | null;
   targeting?: {
     country?: string | null;
@@ -170,7 +177,57 @@ type Lead = {
   ai_icebreaker?: string | null;
   ai_model?: string | null;
   ai_analyzed_at?: string | null;
+  outreach_stage?: string | null;
+  outreach_note?: string | null;
+  outreach_updated_at?: string | null;
 };
+
+type CampaignInsights = {
+  campaign_id: number;
+  total: number;
+  added_today: number;
+  ai_analyzed: number;
+  momentum: { days: string[]; current: number[]; previous: number[] };
+  top_cities: { label: string; count: number }[];
+  pipeline: Record<OutreachStage, number>;
+  reply_rate: number | null;
+  contacted: number;
+  replied: number;
+  website: Record<string, number>;
+  website_issues: number;
+};
+
+type AIStatus = {
+  enabled: boolean;
+  available: boolean;
+  usage_today?: AIUsageItem[];
+  models?: { model: string; provider: string; configured: boolean; cooling_down: boolean }[];
+};
+
+type AICampaignDraft = {
+  name: string;
+  industry: string;
+  location: string;
+  description: string;
+  website_focus: "none" | "no_website" | "weak_website";
+  targeting: {
+    country: string | null;
+    states: string[];
+    cities: string[];
+    keywords: string[];
+    excluded_keywords: string[];
+    decision_maker_titles: string[];
+    require_website: boolean;
+  };
+};
+
+const INDUSTRY_OPTIONS = [
+  "Information Technology", "Software", "IT Services", "Healthcare", "Financial Services", "FinTech",
+  "Real Estate", "E-commerce", "Manufacturing", "Construction", "Logistics", "HVAC", "Plumbing",
+  "Roofing", "Electrical", "Other",
+];
+
+const CAMPAIGN_DOT_COLORS = ["#f0c674", "#4fd1c5", "#a78bfa", "#f472b6", "#60a5fa", "#5ee0a8"];
 
 type ProviderLog = {
   provider: string;
@@ -474,14 +531,6 @@ async function api<T>(path: string, init?: RequestInit): Promise<T> {
   return ringoApi<T>(path, init);
 }
 
-const navItems: { id: View; label: string; icon: LucideIcon }[] = [
-  { id: "overview", label: "Overview", icon: LayoutDashboard },
-  { id: "campaigns", label: "Campaigns", icon: Target },
-  { id: "leads", label: "Prospect database", icon: Users },
-  { id: "activity", label: "Discovery activity", icon: Activity },
-  { id: "providers", label: "Data providers", icon: Network },
-];
-
 function Badge({
   children,
   tone = "neutral",
@@ -490,32 +539,6 @@ function Badge({
   tone?: string;
 }) {
   return <span className={`badge ${tone}`}>{children}</span>;
-}
-
-function MetricCard({
-  label,
-  value,
-  detail,
-  icon: Icon,
-  tone,
-}: {
-  label: string;
-  value: string | number;
-  detail: string;
-  icon: LucideIcon;
-  tone: string;
-}) {
-  return (
-    <article className="metric-card">
-      <div className="metric-top">
-        <div className={`metric-icon ${tone}`}><Icon size={19} /></div>
-        <span className="metric-detail-icon"><TrendingUp size={14} /></span>
-      </div>
-      <div className="metric-label">{label}</div>
-      <div className="metric-value">{value.toLocaleString()}</div>
-      <div className="metric-foot">{detail}</div>
-    </article>
-  );
 }
 
 function initials(value: string) {
@@ -630,7 +653,7 @@ function DashboardWorkspace() {
   const [actorUsage, setActorUsage] = useState<ApifyAccountUsage | null>(null);
   const [actorUsageLoading, setActorUsageLoading] = useState(false);
   const [actorUsageMessage, setActorUsageMessage] = useState("");
-  const [summary, setSummary] = useState<Summary>({
+  const [, setSummary] = useState<Summary>({
     campaigns: 0, leads: 0, qualified: 0, needs_review: 0,
     with_email: 0, with_phone: 0, recent_jobs: [],
   });
@@ -665,6 +688,13 @@ function DashboardWorkspace() {
   const [decisionMakerMessage, setDecisionMakerMessage] = useState("");
   const [analyzingAI, setAnalyzingAI] = useState(false);
   const [aiMessage, setAiMessage] = useState("");
+  const [insights, setInsights] = useState<CampaignInsights | null>(null);
+  const [aiStatus, setAiStatus] = useState<AIStatus | null>(null);
+  const [paletteOpen, setPaletteOpen] = useState(false);
+  const [askingAI, setAskingAI] = useState(false);
+  const [aiDraft, setAiDraft] = useState<{ prompt: string; model: string } | null>(null);
+  const [movingLeadId, setMovingLeadId] = useState<number | null>(null);
+  const [campaignFilter, setCampaignFilter] = useState("");
   const [enrichingDecisionMakerLeadId, setEnrichingDecisionMakerLeadId] = useState<number | null>(null);
   const [decisionMakerLeadMessages, setDecisionMakerLeadMessages] = useState<Record<number, string>>({});
   const [enrichingDecisionMakerSelection, setEnrichingDecisionMakerSelection] = useState(false);
@@ -702,7 +732,7 @@ function DashboardWorkspace() {
   const [refreshing, setRefreshing] = useState(false);
   const [exporting, setExporting] = useState(false);
   const [mobileMenu, setMobileMenu] = useState(false);
-  const [searchLocations, setSearchLocations] = useState("");
+  const [searchLocations] = useState("");
   const [showDiscoverySetup, setShowDiscoverySetup] = useState(false);
   const [selectedDiscoveryProviders, setSelectedDiscoveryProviders] = useState<string[]>(["OpenStreetMap / Overpass"]);
   const [discoveryLimit, setDiscoveryLimit] = useState(50);
@@ -782,13 +812,95 @@ function DashboardWorkspace() {
   function closeCampaignEditor() {
     setShowCreate(false);
     setEditingCampaignId(null);
+    setAiDraft(null);
   }
+
+  async function askRingoAI(prompt: string) {
+    if (askingAI) return;
+    setAskingAI(true);
+    setError("");
+    try {
+      const result = await api<{ draft: AICampaignDraft; model: string }>("/ai/campaign-draft", {
+        method: "POST",
+        body: JSON.stringify({ prompt }),
+      });
+      const draft = result.draft;
+      const lines = (values?: string[]) => (values || []).join("\n");
+      const focusNote = draft.website_focus === "no_website"
+        ? " Focus: businesses without a website."
+        : draft.website_focus === "weak_website"
+          ? " Focus: businesses with slow or broken websites."
+          : "";
+      setEditingCampaignId(null);
+      setCampaignForm({
+        name: draft.name,
+        industry: draft.industry,
+        location: draft.location,
+        country: draft.targeting.country || draft.location,
+        description: `${draft.description || ""}${focusNote}`.trim(),
+        states: lines(draft.targeting.states),
+        cities: lines(draft.targeting.cities),
+        zip_codes: "",
+        industries: "",
+        sub_industries: "",
+        keywords: lines(draft.targeting.keywords),
+        excluded_keywords: lines(draft.targeting.excluded_keywords),
+        require_website: draft.targeting.require_website,
+        decision_maker_departments: "Executive",
+        decision_maker_titles: lines(draft.targeting.decision_maker_titles),
+        max_decision_makers_per_company: "3",
+        company_sizes: [],
+      });
+      setAiDraft({ prompt, model: result.model });
+      setShowCreate(true);
+    } catch (err) {
+      setError(err instanceof Error ? err.message : "RINGO AI couldn't draft that campaign.");
+    } finally {
+      setAskingAI(false);
+    }
+  }
+
+  async function moveLeadStage(leadId: number, stage: OutreachStage) {
+    if (activeId === null) return;
+    const current = leads.find((lead) => lead.id === leadId);
+    if (!current || stageOf(current) === stage) return;
+    const previous = current.outreach_stage || "new";
+    setMovingLeadId(leadId);
+    setLeads((items) => items.map((lead) => (lead.id === leadId ? { ...lead, outreach_stage: stage } : lead)));
+    try {
+      await api<Lead>(`/campaigns/${activeId}/leads/${leadId}/outreach`, {
+        method: "PATCH",
+        body: JSON.stringify({ stage }),
+      });
+      api<CampaignInsights>(`/campaigns/${activeId}/insights`).then(setInsights).catch(() => undefined);
+    } catch (err) {
+      setLeads((items) => items.map((lead) => (lead.id === leadId ? { ...lead, outreach_stage: previous } : lead)));
+      setError(err instanceof Error ? err.message : "Could not update the pipeline stage.");
+    } finally {
+      setMovingLeadId(null);
+    }
+  }
+
+  useEffect(() => {
+    function onKey(event: KeyboardEvent) {
+      if ((event.metaKey || event.ctrlKey) && event.key.toLowerCase() === "k") {
+        event.preventDefault();
+        setPaletteOpen((open) => !open);
+      }
+    }
+    window.addEventListener("keydown", onKey);
+    return () => window.removeEventListener("keydown", onKey);
+  }, []);
 
   useEffect(() => {
     const savedTheme = window.localStorage.getItem("ringo-theme");
     const savedFontStyle = window.localStorage.getItem("ringo-font-style");
     const savedDensity = window.localStorage.getItem("ringo-density");
-    const nextTheme: "light" | "dark" | "night" = savedTheme === "dark" || savedTheme === "night" ? savedTheme as "dark" | "night" : "light";
+    const auroraSeen = window.localStorage.getItem("ringo-aurora-v1") === "1";
+    if (!auroraSeen) window.localStorage.setItem("ringo-aurora-v1", "1");
+    const nextTheme: "light" | "dark" | "night" = !auroraSeen
+      ? "dark"
+      : savedTheme === "light" || savedTheme === "night" ? savedTheme : "dark";
     const nextFontStyle = ["modern", "clean", "classic", "editorial"].includes(savedFontStyle || "")
       ? savedFontStyle as "modern" | "clean" | "classic" | "editorial"
       : "modern";
@@ -820,7 +932,7 @@ function DashboardWorkspace() {
   }
 
   function resetAppearance() {
-    applyTheme("light");
+    applyTheme("dark");
     applyFontStyle("modern");
     applyDensity("comfortable");
   }
@@ -847,6 +959,7 @@ function DashboardWorkspace() {
       setError("");
 
       setActiveId((current) => current ?? campaignData[0]?.id ?? null);
+      api<AIStatus>("/ai/status").then(setAiStatus).catch(() => setAiStatus(null));
     } catch (err) {
       setHealth("offline");
       setError(err instanceof Error ? err.message : "Could not connect to the API.");
@@ -881,6 +994,9 @@ function DashboardWorkspace() {
       ]);
       setLeads(leadData);
       setJobs(jobData);
+      api<CampaignInsights>(`/campaigns/${id}/insights`)
+        .then((data) => setInsights(data.campaign_id === id ? data : null))
+        .catch(() => setInsights(null));
     } catch (err) {
       setError(err instanceof Error ? err.message : "Could not load campaign data.");
     }
@@ -2368,113 +2484,192 @@ function DashboardWorkspace() {
       title: "Workspace settings",
       subtitle: "Personalize the RINGO dashboard, typography and display preferences.",
     },
+    pipeline: {
+      title: "Outreach pipeline",
+      subtitle: "Move leads from first contact to booked meetings.",
+    },
+    audits: {
+      title: "Website audits",
+      subtitle: "Businesses with broken, missing or slow websites: your easiest pitches.",
+    },
   };
 
   const currentPage = pageTitles[activeView];
 
+  const railItems: { id: View; label: string; icon: LucideIcon }[] = [
+    { id: "overview", label: "Overview", icon: House },
+    { id: "campaigns", label: "Campaigns", icon: Target },
+    { id: "leads", label: "Prospects", icon: Users },
+    { id: "pipeline", label: "Outreach pipeline", icon: Kanban },
+    { id: "audits", label: "Website audits", icon: Globe2 },
+    { id: "activity", label: "Discovery activity", icon: Activity },
+    { id: "providers", label: "Data providers", icon: Database },
+    { id: "actors", label: "Actor marketplace", icon: Layers3 },
+  ];
+  const campaignViews: View[] = ["overview", "leads", "pipeline", "audits", "activity"];
+  const isCampaignView = campaignViews.includes(activeView);
+  const auditStatuses = ["broken_website", "listed_url_unavailable", "no_website_listed", "needs_improvement", "verification_pending"];
+  const auditLeads = leads.filter((lead) => auditStatuses.includes(lead.website_status));
+  const pipelineActive = leads.filter((lead) => stageOf(lead) !== "new").length;
+  const campaignTabs: { id: View; label: string; count?: number }[] = [
+    { id: "overview", label: "Overview" },
+    { id: "leads", label: "Prospects", count: leads.length },
+    { id: "pipeline", label: "Pipeline", count: pipelineActive },
+    { id: "audits", label: "Website audits", count: auditLeads.length },
+    { id: "activity", label: "Activity" },
+  ];
+  const filteredCampaigns = campaigns.filter((campaign) => {
+    const term = campaignFilter.trim().toLowerCase();
+    return !term || `${campaign.name} ${campaign.industry} ${campaign.location}`.toLowerCase().includes(term);
+  });
+
+  const qualifiedInCampaign = leads.filter((lead) => lead.status === "qualified").length;
+  const qualifiedPct = leads.length ? Math.round((qualifiedInCampaign / leads.length) * 100) : 0;
+  const momentumCurrent = insights?.momentum.current || [];
+  const momentumPrevious = insights?.momentum.previous || [];
+  const momentumLabels = (() => {
+    const days = insights?.momentum.days || [];
+    if (days.length < 2) return [];
+    const picks = [0, Math.floor(days.length / 4), Math.floor(days.length / 2), Math.floor((days.length * 3) / 4), days.length - 1];
+    return picks.map((index) => new Date(`${days[index]}T12:00:00`).toLocaleDateString(undefined, { month: "short", day: "numeric" }));
+  })();
+  const jobProgress = activeJob
+    ? Math.min(99, activeJob.requested_limit ? (activeJob.discovered_count / activeJob.requested_limit) * 100 : 35)
+    : 0;
+  const lastFinishedJob = jobs.find((job) => job.status !== "running" && job.status !== "queued" && job.status !== "cancelling") || null;
+  const cityMax = Math.max(1, ...(insights?.top_cities || []).map((city) => city.count));
+
+  const paletteActions: PaletteAction[] = [
+    { id: "new-campaign", label: "Create a new campaign", group: "Actions", icon: Plus, keywords: "add campaign", run: openCreateCampaign },
+    { id: "find-leads", label: "Find more leads", group: "Actions", icon: Zap, hint: activeCampaign?.name, keywords: "discovery run scrape", disabled: !activeId || !!activeJob || health !== "online", run: () => setShowDiscoverySetup(true) },
+    { id: "ai-analyze", label: "Run AI Analyze on this campaign", group: "Actions", icon: Sparkles, keywords: "ai score icebreaker", disabled: !activeId || leads.length === 0 || analyzingAI, run: () => void runAIAnalysis() },
+    { id: "export", label: "Export prospects to CSV", group: "Actions", icon: ArrowDownToLine, keywords: "download csv", disabled: !activeId || leads.length === 0, run: () => void exportLeads() },
+    { id: "theme", label: `Switch theme (now ${theme})`, group: "Actions", icon: theme === "light" ? Moon : Sun, keywords: "dark light night", run: toggleTheme },
+    { id: "refresh", label: "Refresh data", group: "Actions", icon: RefreshCw, run: () => void refreshAll() },
+    ...railItems.map((item) => ({ id: `go-${item.id}`, label: `Go to ${item.label}`, group: "Navigate", icon: item.icon, run: () => setActiveView(item.id) })),
+    { id: "go-settings", label: "Go to Settings", group: "Navigate", icon: Settings, run: () => setActiveView("settings") },
+    ...campaigns.map((campaign) => ({
+      id: `campaign-${campaign.id}`,
+      label: campaign.name,
+      group: "Switch campaign",
+      icon: Target,
+      hint: `${campaign.industry} · ${campaign.location}`,
+      keywords: `${campaign.industry} ${campaign.location}`,
+      run: () => { setActiveId(campaign.id); setActiveView("overview"); },
+    })),
+  ];
+
   return (
-    <main className="app-shell">
+    <main className="app-shell aurora-shell">
       {mobileMenu && <button className="mobile-scrim" onClick={() => setMobileMenu(false)} aria-label="Close navigation" />}
 
-      <aside className={`sidebar ${mobileMenu ? "mobile-open" : ""}`}>
-        <div className="brand-lockup">
-          <div className="brand-logo-frame"><Image src="/ringo-logo.png" alt="RINGO logo" width={56} height={56} priority /></div>
-          <div>
-            <div className="brand-name">RINGO<span>.</span></div>
-            <div className="brand-product">SALES INTELLIGENCE</div>
-          </div>
-          <button className="mobile-close" onClick={() => setMobileMenu(false)} aria-label="Close menu"><X size={19} /></button>
-        </div>
-
-        <div className="workspace-switcher">
-          <div className="workspace-avatar">R</div>
-          <div className="workspace-meta">
-            <strong>RINGO Agency</strong>
-            <span>Local workspace</span>
-          </div>
-          <ChevronDown size={15} />
-        </div>
-
-        <div className="nav-section-label">WORKSPACE</div>
-        <nav className="main-nav">
-          {navItems.map(({ id, label, icon: Icon }) => (
+      <div className={`aurora-nav ${mobileMenu ? "mobile-open" : ""}`}>
+        <nav className="aurora-rail" aria-label="Main navigation">
+          <button className="rail-logo" onClick={() => { setActiveView("overview"); setMobileMenu(false); }} aria-label="RINGO home">
+            <Image src="/ringo-logo.png" alt="RINGO logo" width={44} height={44} priority />
+          </button>
+          {railItems.map(({ id, label, icon: Icon }) => (
             <button
               key={id}
-              className={`nav-link ${activeView === id ? "active" : ""}`}
-              onClick={() => {
-                setActiveView(id);
-                setMobileMenu(false);
-              }}
+              className={`rail-item ${activeView === id ? "active" : ""}`}
+              onClick={() => { setActiveView(id); setMobileMenu(false); }}
+              aria-label={label}
+              aria-current={activeView === id ? "page" : undefined}
+              data-tip={label}
             >
-              <Icon size={18} strokeWidth={1.9} />
-              <span>{label}</span>
-              {id === "campaigns" && <span className="nav-count">{campaigns.length}</span>}
-              {id === "leads" && <span className="nav-count">{summary.leads}</span>}
+              <Icon size={20} strokeWidth={1.9} />
             </button>
           ))}
-        </nav>
-
-        <div className="nav-section-label manage-label">MANAGE</div>
-        <nav className="main-nav">
-          <button className={`nav-link ${activeView === "actors" ? "active" : ""}`} onClick={() => { setActiveView("actors"); setMobileMenu(false); }}>
-            <Layers3 size={18} strokeWidth={1.9} /><span>Actor marketplace</span>
-          </button>
-          <button className="nav-link" onClick={() => { setActiveView("providers"); setMobileMenu(false); }}>
-            <RadioTower size={18} strokeWidth={1.9} /><span>Integrations</span>
-          </button>
-          <button className={`nav-link ${activeView === "settings" ? "active" : ""}`} onClick={() => { setActiveView("settings"); setMobileMenu(false); }}>
-            <Settings size={18} strokeWidth={1.9} /><span>Settings</span>
-          </button>
-          <button className="nav-link" onClick={() => { setActiveView("activity"); setMobileMenu(false); }}>
-            <BarChart3 size={18} strokeWidth={1.9} /><span>Reports & activity</span>
+          <div className="rail-spacer" />
+          <button className={`rail-item ${activeView === "settings" ? "active" : ""}`} onClick={() => { setActiveView("settings"); setMobileMenu(false); }} aria-label="Settings" data-tip="Settings">
+            <Settings size={20} strokeWidth={1.9} />
           </button>
           {user.role === "owner" && (
-            <button className={`nav-link ${activeView === "access" ? "active" : ""}`} onClick={() => { setActiveView("access"); setMobileMenu(false); }}>
-              <ShieldCheck size={18} strokeWidth={1.9} /><span>Access management</span>
+            <button className={`rail-item ${activeView === "access" ? "active" : ""}`} onClick={() => { setActiveView("access"); setMobileMenu(false); }} aria-label="Access management" data-tip="Access management">
+              <ShieldCheck size={20} strokeWidth={1.9} />
             </button>
           )}
+          <button className="rail-avatar" onClick={() => void logout()} aria-label={`Signed in as ${user.display_name}. Sign out`} data-tip="Sign out">
+            {initials(user.display_name)}
+          </button>
         </nav>
 
-        <div className="sidebar-spacer" />
-
-        <div className="sidebar-callout">
-          <div className="callout-glow" />
-          <div className="callout-icon"><Sparkles size={17} /></div>
-          <strong>Prospecting, in focus.</strong>
-          <p>One clear view of companies, people and every discovery run.</p>
-          <button onClick={() => setActiveView("providers")}>Explore providers <ArrowUpRight size={14} /></button>
-        </div>
-
-        <div className="sidebar-profile">
-          <div className="profile-avatar">{initials(user.display_name)}</div>
-          <div className="profile-info">
-            <strong>{user.display_name}</strong>
-            <span>{user.role === "owner" ? "Founder" : user.role === "cofounder" ? "Co-founder" : "Member"}</span>
+        <aside className="aurora-panel" aria-label="Campaigns">
+          <div className="panel-brand">
+            <div>
+              <div className="brand-name">RINGO<span>.</span></div>
+              <div className="brand-product">SALES INTELLIGENCE</div>
+            </div>
+            <button className="mobile-close" onClick={() => setMobileMenu(false)} aria-label="Close menu"><X size={19} /></button>
           </div>
-          <button className="profile-menu" onClick={() => void logout()} aria-label="Sign out" title="Sign out"><LogOut size={17} /></button>
-        </div>
-      </aside>
+
+          <label className="panel-search">
+            <Search size={15} />
+            <input value={campaignFilter} onChange={(event) => setCampaignFilter(event.target.value)} placeholder="Find a campaign…" aria-label="Find a campaign" />
+          </label>
+
+          <div className="panel-label">
+            <span>CAMPAIGNS</span>
+            <button onClick={openCreateCampaign} aria-label="New campaign" title="New campaign"><Plus size={14} /></button>
+          </div>
+
+          <div className="panel-campaigns">
+            {campaigns.length === 0 && <p className="panel-empty">No campaigns yet. Create one or ask RINGO AI.</p>}
+            {filteredCampaigns.map((campaign) => {
+              const index = campaigns.findIndex((item) => item.id === campaign.id);
+              const color = CAMPAIGN_DOT_COLORS[index % CAMPAIGN_DOT_COLORS.length];
+              const isActive = campaign.id === activeId;
+              const isRunning = isActive && !!activeJob;
+              return (
+                <button
+                  key={campaign.id}
+                  className={`panel-campaign ${isActive ? "active" : ""}`}
+                  onClick={() => {
+                    setActiveId(campaign.id);
+                    if (!campaignViews.includes(activeView)) setActiveView("overview");
+                    setMobileMenu(false);
+                  }}
+                  aria-current={isActive ? "true" : undefined}
+                >
+                  <i className="panel-dot" style={{ background: color, boxShadow: `0 0 12px ${color}` }} />
+                  <span className="panel-campaign-copy">
+                    <b>{campaign.name}</b>
+                    <small>{campaign.industry} · {campaign.location}</small>
+                  </span>
+                  <span className="panel-campaign-meta">
+                    <em>{(isActive ? leads.length : campaign.lead_count ?? 0).toLocaleString()}</em>
+                    {isRunning ? <span className="panel-tag running">Running</span> : campaign.status !== "active" ? <span className="panel-tag">{campaign.status}</span> : null}
+                  </span>
+                </button>
+              );
+            })}
+          </div>
+
+          <AIUsageMeter usage={aiStatus?.usage_today || []} available={!!aiStatus?.available} />
+        </aside>
+      </div>
 
       <section className="main-area">
         <header className="topbar">
           <div className="topbar-left">
             <button className="mobile-menu-button" onClick={() => setMobileMenu(true)} aria-label="Open menu"><Menu size={20} /></button>
-            <div className="breadcrumb"><span>Workspace</span><ChevronRight size={14} /><strong>{currentPage.title}</strong></div>
+            <div className="breadcrumb">
+              {isCampaignView && activeCampaign ? (
+                <><span>Campaigns</span><ChevronRight size={14} /><strong>{activeCampaign.name}</strong></>
+              ) : (
+                <><span>Workspace</span><ChevronRight size={14} /><strong>{currentPage.title}</strong></>
+              )}
+            </div>
           </div>
 
           <div className="topbar-right">
-            <div className={`connection-pill ${health}`}>
-              <span className="connection-dot" />
-              {health === "online" ? "API connected" : health === "checking" ? "Connecting" : "API offline"}
-            </div>
-            <button
-              className="top-icon-button"
-              onClick={() => setActiveView("settings")}
-              aria-label="Open dashboard settings"
-              title="Dashboard settings"
-            >
-              <Settings size={18} />
+            <button className="command-trigger" onClick={() => setPaletteOpen(true)} aria-label="Open quick actions">
+              <Command size={15} /><span>Quick actions</span><kbd>⌘ K</kbd>
             </button>
+            <div className={`connection-pill ${health}`} title={health === "online" ? "API connected" : health === "checking" ? "Connecting" : "API offline"}>
+              <span className="connection-dot" />
+              <span className="connection-label">{health === "online" ? "API connected" : health === "checking" ? "Connecting" : "API offline"}</span>
+            </div>
             <button
               className="top-icon-button theme-toggle"
               onClick={toggleTheme}
@@ -2484,10 +2679,9 @@ function DashboardWorkspace() {
             >
               {theme === "light" ? <Moon size={18} /> : <Sun size={18} />}
             </button>
-            <button className="top-icon-button" onClick={() => void refreshAll()} aria-label="Refresh data">
+            <button className="top-icon-button" onClick={() => void refreshAll()} aria-label="Refresh data" title="Refresh data">
               <RefreshCw size={17} className={refreshing ? "spin" : ""} />
             </button>
-            <div className="top-avatar">{initials(user.display_name)}</div>
           </div>
         </header>
 
@@ -2507,306 +2701,166 @@ function DashboardWorkspace() {
             </div>
           )}
 
-          <div className="page-heading">
-            <div>
-              <div className="eyebrow"><span className="eyebrow-dot" /> RINGO WORKSPACE <span className="eyebrow-divider">/</span> {activeView.toUpperCase()}</div>
-              <h1>{currentPage.title}</h1>
-              <p>{currentPage.subtitle}</p>
+          {isCampaignView && activeCampaign ? (
+            <div className="campaign-hero">
+              <div className="campaign-hero-row">
+                <div className="campaign-hero-copy">
+                  <span className={`live-chip ${activeJob ? "running" : ""}`}><i />{activeJob ? "Discovery running" : "Campaign active"}</span>
+                  <h1>{activeCampaign.name}</h1>
+                  <div className="campaign-hero-meta">
+                    <span><BriefcaseBusiness size={14} /> {activeCampaign.industry}</span>
+                    <span><MapPin size={14} /> {activeCampaign.location}{(activeCampaign.targeting?.cities?.length || 0) > 0 ? ` + ${activeCampaign.targeting?.cities?.length} ${activeCampaign.targeting?.cities?.length === 1 ? "city" : "cities"}` : ""}</span>
+                    <span><Users size={14} /> {leads.length.toLocaleString()} prospects</span>
+                  </div>
+                </div>
+                <div className="campaign-hero-actions">
+                  <button className="button button-ai" disabled={!activeId || leads.length === 0 || analyzingAI || !!activeJob} onClick={() => void runAIAnalysis()} title="Free AI check: verifies industry fit, summarises each company and writes a cold-email opening line.">
+                    {analyzingAI ? <LoaderCircle size={16} className="spin" /> : <Sparkles size={16} />}
+                    {analyzingAI ? "AI analyzing…" : "AI Analyze"}
+                  </button>
+                  <button className="button button-secondary" disabled={!activeId || leads.length === 0 || exporting} onClick={() => void exportLeads()}>
+                    {exporting ? <LoaderCircle size={16} className="spin" /> : <ArrowDownToLine size={16} />} Export
+                  </button>
+                  <button className="button button-primary" disabled={!activeId || running || !!activeJob || health !== "online"} onClick={() => setShowDiscoverySetup(true)}>
+                    {running || activeJob ? <LoaderCircle size={16} className="spin" /> : <Zap size={16} />}
+                    {activeJob ? "Finding leads…" : "Find more leads"}
+                  </button>
+                </div>
+              </div>
+              <nav className="campaign-tabs" aria-label="Campaign sections">
+                {campaignTabs.map((tab) => (
+                  <button key={tab.id} className={activeView === tab.id ? "active" : ""} onClick={() => setActiveView(tab.id)} aria-current={activeView === tab.id ? "page" : undefined}>
+                    {tab.label}{typeof tab.count === "number" && <em>{tab.count.toLocaleString()}</em>}
+                  </button>
+                ))}
+              </nav>
             </div>
-            <div className="heading-actions">
-              <button className="button button-secondary" onClick={() => void refreshAll()}><RefreshCw size={16} /> Refresh</button>
-              {activeView !== "access" && <button className="button button-primary" onClick={openCreateCampaign}><Plus size={17} /> New campaign</button>}
+          ) : (
+            <div className="page-heading">
+              <div>
+                <div className="eyebrow"><span className="eyebrow-dot" /> RINGO WORKSPACE <span className="eyebrow-divider">/</span> {currentPage.title.toUpperCase()}</div>
+                <h1>{currentPage.title}</h1>
+                <p>{currentPage.subtitle}</p>
+              </div>
+              <div className="heading-actions">
+                {activeView !== "access" && <button className="button button-primary" onClick={openCreateCampaign}><Plus size={17} /> New campaign</button>}
+              </div>
             </div>
-          </div>
+          )}
 
           {activeView === "overview" && (
             <>
-              <section className="welcome-banner">
-                <div className="welcome-copy">
-                  <Badge tone="welcome"><Sparkles size={12} /> PROSPECTING WORKSPACE</Badge>
-                  <h2>Better prospects.<br /><span>Better conversations.</span></h2>
-                  <p>Build your pipeline with company discovery and decision-maker intelligence, all in one place.</p>
-                  <div className="welcome-actions">
-                    <button className="button button-white" onClick={openCreateCampaign}><Plus size={16} /> Create campaign</button>
-                    <button className="welcome-text-button" onClick={() => setActiveView("leads")}>Explore prospects <ArrowRight size={15} /></button>
+              {!activeCampaign ? (
+                <section className="aurora-welcome">
+                  <div className="aurora-welcome-copy">
+                    <span className="live-chip"><i />Prospecting workspace</span>
+                    <h2>Better prospects.<br /><span>Better conversations.</span></h2>
+                    <p>Describe the companies you want and RINGO AI drafts the campaign. Then discover them, find the decision-makers and track every conversation.</p>
+                    <div className="welcome-actions">
+                      <button className="button button-primary" onClick={openCreateCampaign}><Plus size={16} /> Create campaign</button>
+                    </div>
                   </div>
-                </div>
-                <div className="welcome-art" aria-hidden="true">
-                  <div className="art-orbit orbit-one" />
-                  <div className="art-orbit orbit-two" />
-                  <div className="art-ring ring-one" />
-                  <div className="art-ring ring-two" />
-                  <div className="art-core"><Network size={43} /></div>
-                  <div className="art-node node-one"><Building2 size={19} /></div>
-                  <div className="art-node node-two"><Users size={19} /></div>
-                  <div className="art-node node-three"><Target size={18} /></div>
-                  <div className="art-node node-four"><Zap size={18} /></div>
-                </div>
-                <div className="welcome-footer"><span><span className="live-pulse" /> YOUR WORKSPACE IS {health === "online" ? "CONNECTED" : "SYNCING"}</span><span>LOCAL ENVIRONMENT <ShieldCheck size={13} /></span></div>
-              </section>
-
-              <section className="metrics-grid">
-                <MetricCard label="Total prospects" value={summary.leads} detail="Companies in your database" icon={Building2} tone="blue" />
-                <MetricCard label="Qualified leads" value={summary.qualified} detail="Meeting your score threshold" icon={CheckCircle2} tone="green" />
-                <MetricCard label="Need review" value={summary.needs_review} detail="Ready for human review" icon={Clock3} tone="amber" />
-                <MetricCard label="Decision-makers" value={peopleCount} detail="People identified in this campaign" icon={Users} tone="violet" />
-              </section>
-
-              <div className="overview-grid">
-                <section className="surface-panel discovery-panel">
-                  <div className="section-heading">
-                    <div><div className="section-kicker">QUICK ACTION</div><h2>Start a discovery run</h2><p>Choose a campaign and let RINGO find matching companies.</p></div>
-                    <div className="heading-icon blue"><Zap size={19} /></div>
-                  </div>
-
-                  <label className="field-label">SELECT CAMPAIGN</label>
-                  <div className="select-wrap">
-                    <Target size={17} />
-                    <select value={activeId ?? ""} onChange={(event) => setActiveId(event.target.value ? Number(event.target.value) : null)}>
-                      <option value="">Choose a campaign</option>
-                      {campaigns.map((campaign) => <option key={campaign.id} value={campaign.id}>{campaign.name}</option>)}
-                    </select>
-                    <ChevronDown size={15} />
-                  </div>
-
-                  <div className="discovery-fields">
-                    <label className="discovery-field">
-                      <span className="field-label">COMPANY LIMIT</span>
-                      <div className="input-with-icon">
-                        <Layers3 size={16} />
-                        <select
-                          value={customDiscoveryLimit ? "custom" : String(discoveryLimit)}
-                          onChange={(event) => {
-                            const selected = event.target.value;
-                            if (selected === "custom") {
-                              setCustomDiscoveryLimit(true);
-                            } else {
-                              setCustomDiscoveryLimit(false);
-                              setDiscoveryLimit(Number(selected));
-                            }
-                          }}
-                        >
-                          <option value={4}>4 companies</option>
-                          <option value={50}>50 companies</option>
-                          <option value={100}>100 companies</option>
-                          <option value={200}>200 companies</option>
-                          <option value={300}>300 companies</option>
-                          <option value={500}>500 companies</option>
-                          <option value={1000}>1,000 companies</option>
-                          <option value="custom">Custom amount</option>
-                        </select>
-                        <ChevronDown size={14} />
-                      </div>
-                      {customDiscoveryLimit && (
-                        <div className="input-with-icon custom-limit-input">
-                          <Layers3 size={16} />
-                          <input
-                            aria-label="Custom company limit"
-                            type="number"
-                            min={1}
-                            max={1000}
-                            step={1}
-                            value={discoveryLimit}
-                            onChange={(event) => setDiscoveryLimit(Number(event.target.value))}
-                            placeholder="Enter 1–1,000"
-                          />
+                  <AskAIBox onAsk={(prompt) => void askRingoAI(prompt)} busy={askingAI} available={!!aiStatus?.available} />
+                </section>
+              ) : (
+                <>
+                  <section className="bento">
+                    <article className={`tile tile-job ${activeJob ? "live" : ""}`}>
+                      <div className="tile-head"><span>{activeJob ? "Live discovery job" : "Discovery"}</span><span className="tile-icon gold"><Zap size={16} /></span></div>
+                      {activeJob ? (
+                        <div className="tile-job-body">
+                          <ProgressRing value={jobProgress} />
+                          <ul className="job-steps">
+                            <li className="done"><CheckCircle2 size={14} /> {activeJob.discovered_count.toLocaleString()} companies found</li>
+                            <li className={activeJob.inserted_count > 0 ? "done" : "now"}><CheckCircle2 size={14} /> {activeJob.inserted_count.toLocaleString()} new saved</li>
+                            <li className="now"><RefreshCw size={14} className="spin" /> {activeJob.status === "queued" ? "Waiting to start" : activeJob.status === "cancelling" ? "Stopping…" : "Searching providers"}</li>
+                          </ul>
+                        </div>
+                      ) : (
+                        <div className="tile-job-idle">
+                          <strong>{lastFinishedJob ? `Last run found ${lastFinishedJob.discovered_count.toLocaleString()} companies` : "No discovery runs yet"}</strong>
+                          <span>{lastFinishedJob ? `${formatDate(lastFinishedJob.created_at)} · ${lastFinishedJob.status}` : "Start a run to fill this campaign with companies."}</span>
+                          <button className="button button-primary" disabled={running || health !== "online"} onClick={() => setShowDiscoverySetup(true)}><Zap size={15} /> Find more leads</button>
                         </div>
                       )}
-                      <small className="builder-help">
-                        Requested maximum: 200, 300, 500 or up to 1,000 companies. Actual results depend on provider coverage, supported categories, locations, filters and deduplication.
-                      </small>
-                    </label>
-                    <label className="discovery-field">
-                      <span className="field-label">ADDITIONAL LOCATIONS</span>
-                      <div className="input-with-icon"><MapPin size={16} /><input value={searchLocations} onChange={(event) => setSearchLocations(event.target.value)} placeholder={activeCampaign?.location || "Optional locations"} /></div>
-                    </label>
-                  </div>
-
-                  <div className="discovery-foot">
-                    <span>
-                      <ShieldCheck size={14} />
-                      Company discovery and contact enrichment run separately.
-                    </span>
-
-                    <div className="discovery-actions">
-                      <button
-                        className="button button-primary"
-                        disabled={
-                          !activeId ||
-                          running ||
-                          enrichingDecisionMakers ||
-                          !!activeJob ||
-                          health !== "online"
-                        }
-                        onClick={() => void runDiscovery()}
-                      >
-                        {running || activeJob ? (
-                          <LoaderCircle size={16} className="spin" />
-                        ) : (
-                          <Zap size={16} />
-                        )}
-                        {activeJob ? "Run in progress" : "Run discovery"}
-                      </button>
-
-                      <button
-                        className="button button-secondary"
-                        disabled={
-                          !activeId ||
-                          leads.length === 0 ||
-                          running ||
-                          enrichingDecisionMakers ||
-                          enrichingDecisionMakerLeadId !== null ||
-                          !!activeJob ||
-                          health !== "online"
-                        }
-                        onClick={() => void findDecisionMakers()}
-                        title="Find CEOs, owners, founders and other targeted contacts among existing prospects. Does not run company discovery."
-                      >
-                        {enrichingDecisionMakers ? (
-                          <LoaderCircle size={16} className="spin" />
-                        ) : (
-                          <Sparkles size={16} />
-                        )}
-                        {enrichingDecisionMakers
-                          ? "Finding decision makers..."
-                          : "Find Decision Makers"}
-                      </button>
-
-                      <button
-                        className="button button-secondary"
-                        disabled={!activeId || leads.length === 0 || !providers.some((p) => p.name === "Hunter.io" && p.implemented && p.configured) || running || enrichingDecisionMakers || enrichingDecisionMakerLeadId !== null || enrichingHunter || !!activeJob || health !== "online"}
-                        onClick={() => void findBusinessEmails()}
-                        title="Search up to 25 company domains with Hunter.io. Credit use depends on returned results."
-                      >
-                        {enrichingHunter ? <LoaderCircle size={16} className="spin" /> : <Mail size={16} />}
-                        {enrichingHunter ? "Finding business emails..." : "Find Business Emails"}
-                      </button>
-
-                      <button
-                        className="button button-secondary"
-                        disabled={!activeId || leads.length === 0 || running || enrichingDecisionMakers || enrichingDecisionMakerLeadId !== null || enrichingHunter || analyzingAI || !!activeJob || health !== "online"}
-                        onClick={() => void runAIAnalysis()}
-                        title="Free AI check: verifies industry fit, summarises each company and writes a cold-email opening line. Unchanged leads are skipped to save free quota."
-                      >
-                        {analyzingAI ? <LoaderCircle size={16} className="spin" /> : <Bot size={16} />}
-                        {analyzingAI ? "AI analyzing..." : "AI Analyze"}
-                      </button>
-                    </div>
-                  </div>
-
-                  {aiMessage && (
-                    <div className="inline-progress decision-maker-result" role="status" aria-live="polite">
-                      <Bot size={15} />
-                      {aiMessage}
-                    </div>
-                  )}
-
-                  {decisionMakerMessage && (
-                    <div
-                      className="inline-progress decision-maker-result"
-                      role="status"
-                      aria-live="polite"
-                    >
-                      <CheckCircle2 size={15} />
-                      {decisionMakerMessage}
-                    </div>
-                  )}
-                  {hunterMessage && (
-                    <div className="inline-progress decision-maker-result" role="status" aria-live="polite">
-                      <Mail size={15} />
-                      {hunterMessage}
-                    </div>
-                  )}
-
-                  {activeJob && (
-                    <div className="inline-progress">
-                      <span />
-                      Discovery job #{activeJob.id} is running. Your workspace will refresh automatically.
-                    </div>
-                  )}
-                </section>
-
-                <section className="surface-panel activity-panel">
-                  <div className="section-heading">
-                    <div><div className="section-kicker">RECENT ACTIVITY</div><h2>Latest discovery runs</h2><p>Your campaign activity, updated automatically.</p></div>
-                    <button className="round-action" onClick={() => setActiveView("activity")} aria-label="View all activity"><ArrowUpRight size={17} /></button>
-                  </div>
-                  {summary.recent_jobs.length === 0 ? (
-                    <div className="empty-activity"><div className="empty-visual"><Activity size={22} /></div><strong>No discovery runs yet</strong><span>Your latest activity will appear here.</span></div>
-                  ) : (
-                    <div className="compact-jobs">
-                      {summary.recent_jobs.slice(0, 4).map((job) => (
-                        <div className="compact-job" key={job.id}>
-                          <div className={`job-icon ${job.status}`}><Activity size={16} /></div>
-                          <div className="job-copy"><strong>Discovery run #{job.id}</strong><span>{job.discovered_count} companies · {formatDate(job.created_at)}</span></div>
-                          <Badge tone={statusTone(job.status)}>{job.status}</Badge>
-                        {(job.status === "running" || job.status === "queued") && (
-                          <button
-                            type="button"
-                            className="button button-secondary"
-                            onClick={() => void cancelDiscoveryRun(job)}
-                            disabled={cancellingJobId !== null}
-                            title="Stop this discovery run after its current provider request finishes"
-                          >
-                            {cancellingJobId === job.id
-                              ? <LoaderCircle size={14} className="spin" />
-                              : <Ban size={14} />}
-                            {cancellingJobId === job.id ? "Cancelling…" : "Cancel run"}
-                          </button>
-                        )}
-                        {job.status === "cancelling" && <Badge tone="warning">Cancelling…</Badge>}
-                        </div>
-                      ))}
-                    </div>
-                  )}
-                  <button className="panel-bottom-link" onClick={() => setActiveView("activity")}>View all activity <ArrowRight size={14} /></button>
-                </section>
-              </div>
-
-              <div className="bottom-grid">
-                <section className="surface-panel campaign-overview">
-                  <div className="section-heading">
-                    <div><div className="section-kicker">YOUR PIPELINE</div><h2>Recent campaigns</h2><p>Choose a campaign to explore its prospect records.</p></div>
-                    <button className="text-link" onClick={() => setActiveView("campaigns")}>All campaigns <ArrowUpRight size={15} /></button>
-                  </div>
-                  {campaigns.length === 0 ? (
-                    <div className="empty-activity"><div className="empty-visual"><Target size={22} /></div><strong>No campaigns created</strong><span>Create a campaign to get started.</span></div>
-                  ) : (
-                    <div className="campaign-rows">
-                      {campaigns.slice(0, 5).map((campaign) => (
-                        <button className={`campaign-row ${activeId === campaign.id ? "selected" : ""}`} key={campaign.id} onClick={() => { setActiveId(campaign.id); setActiveView("leads"); }}>
-                          <div className="campaign-initial">{initials(campaign.name)}</div>
-                          <div className="campaign-row-copy"><strong>{campaign.name}</strong><span>{campaign.industry} <i>·</i> {campaign.location}</span></div>
-                          <Badge tone={campaign.status === "active" ? "green" : "neutral"}>{campaign.status}</Badge>
-                          <ChevronRight size={16} className="row-chevron" />
-                        </button>
-                      ))}
-                    </div>
-                  )}
-                </section>
-
-                <section className="surface-panel health-panel">
-                  <div className="section-heading">
-                    <div><div className="section-kicker">SYSTEM STATUS</div><h2>Data infrastructure</h2><p>Connected sources powering your workspace.</p></div>
-                    <button className="round-action" onClick={() => setActiveView("providers")} aria-label="View providers"><ArrowUpRight size={17} /></button>
-                  </div>
-                  <div className="health-summary"><div className="health-number">{providers.filter((provider) => provider.configured).length}<span> / {providers.length}</span></div><span>Providers configured</span></div>
-                  <div className="provider-mini-list">
-                    {providers.slice(0, 4).map((provider) => (
-                      <div className="provider-mini" key={provider.name}>
-                        <span className={`provider-dot ${provider.configured ? "on" : ""}`} />
-                        <span>{provider.name}</span>
-                        <strong>{provider.configured ? "Ready" : "Not configured"}</strong>
+                    </article>
+                    <article className="tile">
+                      <div className="tile-head"><span>Prospects</span><span className="tile-icon teal"><Users size={16} /></span></div>
+                      <div className="tile-value">{leads.length.toLocaleString()}</div>
+                      <div className="tile-delta">{insights && insights.added_today > 0 ? <><b>+{insights.added_today}</b> today</> : `${peopleCount.toLocaleString()} decision-makers`}</div>
+                      <Sparkline values={momentumCurrent.slice(-14)} color="var(--a-teal)" />
+                    </article>
+                    <article className="tile">
+                      <div className="tile-head"><span>Qualified</span><span className="tile-icon green"><CheckCircle2 size={16} /></span></div>
+                      <div className="tile-value">{qualifiedPct}%</div>
+                      <div className="tile-delta"><b>{qualifiedInCampaign.toLocaleString()}</b> of {leads.length.toLocaleString()} leads{insights ? ` · ${insights.ai_analyzed} AI-checked` : ""}</div>
+                      <div className="tile-meter"><i style={{ width: `${qualifiedPct}%` }} /></div>
+                    </article>
+                    <article className="tile">
+                      <div className="tile-head"><span>Reply rate</span><span className="tile-icon violet"><Mail size={16} /></span></div>
+                      <div className="tile-value">{insights?.reply_rate != null ? `${insights.reply_rate}%` : "—"}</div>
+                      <div className="tile-delta">
+                        {insights && insights.contacted > 0
+                          ? <><b>{insights.replied}</b> replies from {insights.contacted} contacted</>
+                          : <button className="tile-link" onClick={() => setActiveView("pipeline")}>Track outreach in the pipeline <ArrowRight size={13} /></button>}
                       </div>
-                    ))}
-                  </div>
-                </section>
-              </div>
+                      <MiniBars values={OUTREACH_STAGES.slice(0, 5).map((stage) => insights?.pipeline[stage.id] || 0)} highlight={4} />
+                    </article>
+                  </section>
+
+                  <section className="aurora-row">
+                    <article className="tile tile-chart">
+                      <div className="tile-title">
+                        <div><h3>Discovery momentum</h3><p>New prospects added per day · last 30 days</p></div>
+                        <div className="chart-legend"><span><i className="gold" />This month</span><span><i className="muted" />Previous</span></div>
+                      </div>
+                      {momentumCurrent.some((value) => value > 0) ? (
+                        <AreaChart values={momentumCurrent} compare={momentumPrevious} labels={momentumLabels} height={170} ariaLabel="Prospects added per day over the last 30 days" />
+                      ) : (
+                        <div className="tile-empty"><Activity size={20} /><span>Run discovery to see your momentum chart.</span></div>
+                      )}
+                    </article>
+                    <article className="tile">
+                      <div className="tile-title"><div><h3>Top cities</h3><p>Where this campaign&apos;s leads are</p></div></div>
+                      {(insights?.top_cities || []).length === 0 ? (
+                        <div className="tile-empty"><MapPin size={20} /><span>No locations yet.</span></div>
+                      ) : (
+                        <div className="city-bars">
+                          {(insights?.top_cities || []).map((city) => (
+                            <div className="city-bar" key={city.label}>
+                              <span title={city.label}>{city.label}</span>
+                              <div><i style={{ width: `${(city.count / cityMax) * 100}%` }} /></div>
+                              <b>{city.count}</b>
+                            </div>
+                          ))}
+                        </div>
+                      )}
+                    </article>
+                  </section>
+
+                  <section className="tile tile-pipeline">
+                    <div className="tile-title">
+                      <div><h3>Outreach pipeline</h3><p>Drag leads as conversations progress. Open the Pipeline tab for every stage.</p></div>
+                      <button className="button button-secondary" onClick={() => setActiveView("pipeline")}><Kanban size={15} /> Open pipeline</button>
+                    </div>
+                    <PipelineBoard
+                      leads={leads}
+                      stages={["new", "contacted", "replied", "meeting"]}
+                      perColumn={3}
+                      compact
+                      movingId={movingLeadId}
+                      onMove={(id, stage) => void moveLeadStage(id, stage)}
+                      onOpen={(id) => setSelectedLead(id)}
+                    />
+                  </section>
+                </>
+              )}
             </>
           )}
 
           {activeView === "campaigns" && (
             <section className="view-section">
+              <AskAIBox onAsk={(prompt) => void askRingoAI(prompt)} busy={askingAI} available={!!aiStatus?.available} />
               <div className="view-toolbar">
                 <div><span className="result-caption">{campaigns.length} CAMPAIGNS IN WORKSPACE</span><h2>All campaigns</h2></div>
               </div>
@@ -2822,7 +2876,7 @@ function DashboardWorkspace() {
                         <p>{campaign.description || "Company discovery and prospect intelligence campaign."}</p>
                         <div className="campaign-card-meta"><span><BriefcaseBusiness size={14} /> {campaign.industry}</span><span><MapPin size={14} /> {campaign.location}</span></div>
                         <div className="campaign-card-bottom">
-                          <span>{campaign.id === activeId ? `${leads.length} prospect${leads.length === 1 ? "" : "s"} loaded` : "Open to view prospects"}</span>
+                          <span>{((campaign.id === activeId ? leads.length : campaign.lead_count) ?? 0).toLocaleString()} prospects</span>
                           <div className="campaign-card-actions">
                             <button
                               type="button"
@@ -2853,7 +2907,7 @@ function DashboardWorkspace() {
           {activeView === "leads" && (
             <section className="surface-panel leads-surface">
               <div className="leads-titlebar">
-                <div><div className="section-kicker">COMPANY & CONTACT INTELLIGENCE</div><h2>{activeCampaign?.name || "Prospect directory"}</h2><p>{activeCampaign ? `${activeCampaign.industry} · ${activeCampaign.location}` : "Select a campaign to see prospects."}</p></div>
+                {!activeCampaign && <div><div className="section-kicker">COMPANY & CONTACT INTELLIGENCE</div><h2>Prospect directory</h2><p>Select a campaign to see prospects.</p></div>}
                 <div className="leads-title-actions">
                   <button className="button button-secondary" disabled={!activeCampaign} onClick={() => activeCampaign && openEditCampaign(activeCampaign)}>
                     <Pencil size={16} /> Edit campaign
@@ -3202,6 +3256,24 @@ function DashboardWorkspace() {
                 </div>
                 <div className="lead-drawer-content">
                   <div className="lead-drawer-score"><span>LEAD SCORE</span><strong>{activeLead.score}/100</strong><Badge tone={statusTone(activeLead.status)}>{activeLead.status.replaceAll("_", " ")}</Badge></div>
+                  <section className="lead-drawer-section drawer-stage">
+                    <h3><Kanban size={15} /> Outreach stage</h3>
+                    <div className="stage-pills" role="radiogroup" aria-label="Outreach stage">
+                      {OUTREACH_STAGES.map((stage) => (
+                        <button
+                          key={stage.id}
+                          role="radio"
+                          aria-checked={stageOf(activeLead) === stage.id}
+                          className={stageOf(activeLead) === stage.id ? "active" : ""}
+                          style={{ ["--c" as string]: stage.color }}
+                          disabled={movingLeadId === activeLead.id}
+                          onClick={() => void moveLeadStage(activeLead.id, stage.id)}
+                        >
+                          <i />{stage.label}
+                        </button>
+                      ))}
+                    </div>
+                  </section>
                   {activeLead.ai_analyzed_at && (
                     <section className="lead-drawer-section ai-insight">
                       <h3><Bot size={14} /> AI insight
@@ -3316,6 +3388,70 @@ function DashboardWorkspace() {
                 </div>
               </aside>
             </>
+          )}
+
+          {activeView === "pipeline" && (
+            <section className="view-section pipeline-view">
+              {!activeCampaign ? (
+                <div className="large-empty"><div className="empty-visual"><Kanban size={25} /></div><h3>Pick a campaign</h3><p>Choose a campaign on the left to see its outreach pipeline.</p></div>
+              ) : leads.length === 0 ? (
+                <div className="large-empty"><div className="empty-visual"><Kanban size={25} /></div><h3>No leads to work yet</h3><p>Find leads first, then move them from New to Contacted, Replied and Meeting booked.</p><button className="button button-primary" onClick={() => setShowDiscoverySetup(true)}><Zap size={16} /> Find more leads</button></div>
+              ) : (
+                <>
+                  <div className="pipeline-summary">
+                    {OUTREACH_STAGES.map((stage) => (
+                      <div key={stage.id} className="pipeline-stat">
+                        <i style={{ background: stage.color }} />
+                        <span>{stage.label}</span>
+                        <b>{(insights?.pipeline[stage.id] ?? leads.filter((lead) => stageOf(lead) === stage.id).length).toLocaleString()}</b>
+                      </div>
+                    ))}
+                    <div className="pipeline-stat highlight"><Mail size={14} /><span>Reply rate</span><b>{insights?.reply_rate != null ? `${insights.reply_rate}%` : "—"}</b></div>
+                  </div>
+                  <p className="pipeline-help"><Kanban size={14} /> Drag a card to another column, or use its stage menu. Click a card to see the full lead with the AI icebreaker.</p>
+                  <PipelineBoard
+                    leads={leads}
+                    movingId={movingLeadId}
+                    onMove={(id, stage) => void moveLeadStage(id, stage)}
+                    onOpen={(id) => setSelectedLead(id)}
+                  />
+                </>
+              )}
+            </section>
+          )}
+
+          {activeView === "audits" && (
+            <section className="view-section audits-view">
+              {!activeCampaign ? (
+                <div className="large-empty"><div className="empty-visual"><Globe2 size={25} /></div><h3>Pick a campaign</h3><p>Choose a campaign on the left to audit its websites.</p></div>
+              ) : (
+                <>
+                  <div className="audit-toolbar">
+                    <div className="audit-stats">
+                      <div><b>{(insights?.website.broken_website || 0) + (insights?.website.listed_url_unavailable || 0)}</b><span>Broken / unreachable</span></div>
+                      <div><b>{insights?.website.no_website_listed || 0}</b><span>No website</span></div>
+                      <div><b>{insights?.website.needs_improvement || 0}</b><span>Needs improvement</span></div>
+                      <div><b>{insights?.website.has_website || 0}</b><span>Working sites</span></div>
+                    </div>
+                    <div className="audit-actions">
+                      <button className="button button-secondary" disabled={!activeId || leads.length === 0 || checkingWebsites || !!activeJob} onClick={() => void runWebsiteOpportunityCheck()}>
+                        {checkingWebsites ? <LoaderCircle size={16} className="spin" /> : <Globe2 size={16} />} {checkingWebsites ? "Checking…" : "Check websites"}
+                      </button>
+                      <button className="button button-secondary" disabled={!activeId || leads.length === 0 || discoveringDomains || !!activeJob} onClick={() => void runOfficialDomainDiscovery()}>
+                        {discoveringDomains ? <LoaderCircle size={16} className="spin" /> : <Search size={16} />} {discoveringDomains ? "Searching…" : "Find official domains"}
+                      </button>
+                      <button className="button button-primary" disabled={!activeId || leads.length === 0 || analyzingWebsiteQuality || !!activeJob} onClick={() => void runWebsiteQualityAnalysis()}>
+                        {analyzingWebsiteQuality ? <LoaderCircle size={16} className="spin" /> : <Gauge size={16} />} {analyzingWebsiteQuality ? "Analyzing…" : "Analyze site quality"}
+                      </button>
+                    </div>
+                  </div>
+                  {[websiteCheckMessage, domainDiscoveryMessage, websiteQualityMessage].filter(Boolean).map((message) => (
+                    <div className="inline-progress decision-maker-result" role="status" key={message}><CheckCircle2 size={15} />{message}</div>
+                  ))}
+                  <WebsiteAudits leads={auditLeads} onOpen={(id) => setSelectedLead(id)} />
+                </>
+              )}
+            </section>
           )}
 
           {activeView === "activity" && (
@@ -4277,6 +4413,10 @@ function DashboardWorkspace() {
               </button>
             </div>
 
+            {aiDraft && !editingCampaignId && (
+              <AIDraftBanner prompt={aiDraft.prompt} model={aiDraft.model} onDismiss={() => setAiDraft(null)} />
+            )}
+
             <div className="campaign-builder-grid">
               <section className="builder-section">
                 <div className="builder-section-heading">
@@ -4311,22 +4451,8 @@ function DashboardWorkspace() {
                         industry: event.target.value,
                       })}
                     >
-                      <option>Information Technology</option>
-                      <option>Software</option>
-                      <option>IT Services</option>
-                      <option>Healthcare</option>
-                      <option>Financial Services</option>
-                      <option>FinTech</option>
-                      <option>Real Estate</option>
-                      <option>E-commerce</option>
-                      <option>Manufacturing</option>
-                      <option>Construction</option>
-                      <option>Logistics</option>
-                      <option>HVAC</option>
-                      <option>Plumbing</option>
-                      <option>Roofing</option>
-                      <option>Electrical</option>
-                      <option>Other</option>
+                      {!INDUSTRY_OPTIONS.includes(campaignForm.industry) && campaignForm.industry && <option>{campaignForm.industry}</option>}
+                      {INDUSTRY_OPTIONS.map((option) => <option key={option}>{option}</option>)}
                     </select>
                   </label>
 
@@ -4645,6 +4771,14 @@ function DashboardWorkspace() {
           </form>
         </div>
       )}
+
+      <CommandPalette
+        open={paletteOpen}
+        onClose={() => setPaletteOpen(false)}
+        actions={paletteActions}
+        onAskAI={(prompt) => void askRingoAI(prompt)}
+        aiAvailable={!!aiStatus?.available}
+      />
     </main>
   );
 }

@@ -20,6 +20,7 @@ def run_migrations(engine: Engine) -> None:
     }
 
     _add_lead_ai_columns(engine)
+    _add_lead_outreach_columns(engine)
 
     if "targeting" not in columns:
         with engine.begin() as connection:
@@ -308,3 +309,23 @@ def _add_lead_ai_columns(engine: Engine) -> None:
     with engine.begin() as connection:
         for name, kind in missing:
             connection.execute(text(f"ALTER TABLE leads ADD COLUMN {name} {kind} NULL"))
+
+
+def _add_lead_outreach_columns(engine: Engine) -> None:
+    """Add outreach pipeline columns to existing lead tables."""
+
+    inspector = inspect(engine)
+    if "leads" not in inspector.get_table_names():
+        return
+
+    existing = {column["name"] for column in inspector.get_columns("leads")}
+    is_postgres = engine.dialect.name == "postgresql"
+    timestamp = "TIMESTAMP WITH TIME ZONE" if is_postgres else "DATETIME"
+
+    with engine.begin() as connection:
+        if "outreach_stage" not in existing:
+            connection.execute(text("ALTER TABLE leads ADD COLUMN outreach_stage VARCHAR(24) NOT NULL DEFAULT 'new'"))
+        if "outreach_note" not in existing:
+            connection.execute(text("ALTER TABLE leads ADD COLUMN outreach_note TEXT NULL"))
+        if "outreach_updated_at" not in existing:
+            connection.execute(text(f"ALTER TABLE leads ADD COLUMN outreach_updated_at {timestamp} NULL"))
