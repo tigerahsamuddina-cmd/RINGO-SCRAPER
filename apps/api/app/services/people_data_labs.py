@@ -67,6 +67,28 @@ def _error_reason(error: Exception) -> str:
     return "invalid_provider_response"
 
 
+def _error_detail(error: Exception) -> str | None:
+    """Extract a bounded provider error message while redacting the configured key."""
+    if not isinstance(error, httpx.HTTPStatusError):
+        return None
+    try:
+        body = error.response.json()
+    except ValueError:
+        return None
+    if not isinstance(body, dict):
+        return None
+    detail = body.get("error")
+    if isinstance(detail, dict):
+        detail = detail.get("message") or detail.get("type")
+    if not isinstance(detail, str) or not detail.strip():
+        detail = body.get("message")
+    if not isinstance(detail, str) or not detail.strip():
+        return None
+    api_key = settings.peopledatalabs_api_key
+    safe = " ".join(detail.replace(api_key, "[redacted]").split()) if api_key else " ".join(detail.split())
+    return safe[:240]
+
+
 class PeopleDataLabsProvider:
     """PDL Person Search for company-matched decision-maker discovery.
 
@@ -154,6 +176,7 @@ class PeopleDataLabsProvider:
             "people_found": 0,
             "errors": 0,
             "error_reasons": {},
+            "error_details": {},
             "skipped": 0,
             "cache_hits": 0,
             "cache_misses": 0,
@@ -269,6 +292,10 @@ class PeopleDataLabsProvider:
                     reason = _error_reason(exc)
                     error_reasons = report["error_reasons"]
                     error_reasons[reason] = error_reasons.get(reason, 0) + 1
+                    detail = _error_detail(exc)
+                    if detail:
+                        error_details = report["error_details"]
+                        error_details[detail] = error_details.get(detail, 0) + 1
                     continue
 
                 # PDL charges one search credit per profile returned. Count all

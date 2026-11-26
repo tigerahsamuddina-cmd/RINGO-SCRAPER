@@ -2261,7 +2261,12 @@ function DashboardWorkspace() {
         companies_with_websites: number;
         decision_makers_found: number;
         updated_leads: number;
-        provider_report: { errors?: number; estimated_credits?: number; error_reasons?: Record<string, number> };
+        provider_report: {
+          errors?: number;
+          estimated_credits?: number;
+          error_reasons?: Record<string, number>;
+          error_details?: Record<string, number>;
+        };
       }>(`/campaigns/${campaignId}/decision-makers?limit=${selectedDecisionMakerProvider === "pdl" ? 8 : 500}&provider=${selectedDecisionMakerProvider}`, {
         method: "POST",
       });
@@ -2271,9 +2276,13 @@ function DashboardWorkspace() {
       const companies = result.companies_with_websites;
       const updated = result.updated_leads;
       const providerErrors = result.provider_report?.errors ?? 0;
-      const providerErrorDetails = Object.entries(result.provider_report?.error_reasons ?? {})
+      const providerErrorReasons = Object.entries(result.provider_report?.error_reasons ?? {})
         .map(([reason, count]) => `${reason.replaceAll("_", " ")} ×${count}`)
         .join("; ");
+      const providerErrorDetails = Object.entries(result.provider_report?.error_details ?? {})
+        .map(([detail, count]) => `${detail} ×${count}`)
+        .join("; ");
+      const providerDiagnostics = [providerErrorReasons, providerErrorDetails].filter(Boolean).join(" — ");
       const usage = selectedDecisionMakerProvider === "pdl"
         ? ` Estimated PDL profile credits: ${result.provider_report?.estimated_credits ?? 0}; maximum 24 per action.`
         : "";
@@ -2283,7 +2292,7 @@ function DashboardWorkspace() {
         `${updated} existing prospect record${updated === 1 ? "" : "s"} updated.` + usage;
       setDecisionMakerMessage(
         providerErrors > 0
-          ? `${message} ${providerErrors} provider request(s) reported errors${providerErrorDetails ? `: ${providerErrorDetails}` : ""}.`
+          ? `${message} ${providerErrors} provider request(s) reported errors${providerDiagnostics ? `: ${providerDiagnostics}` : ""}.`
           : message
       );
     } catch (err) {
