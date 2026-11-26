@@ -23,6 +23,7 @@ import smtplib
 import socket
 import ssl
 from http.server import BaseHTTPRequestHandler
+from urllib.parse import parse_qs
 
 VERSION = "2.0-vercel"
 SMTP_PORTS = {465, 587, 2525}
@@ -173,7 +174,10 @@ def imap_open(body: dict) -> imaplib.IMAP4:
             imap.shutdown()
         except Exception:
             pass
-        raise RelayError(f"LOGIN failed: {exc}", "auth") from exc
+        detail = exc.args[0] if exc.args else exc
+        if isinstance(detail, bytes):
+            detail = detail.decode(errors="replace")
+        raise RelayError(f"LOGIN failed: {detail}", "auth") from exc
     return imap
 
 
@@ -233,10 +237,13 @@ ROUTES = {"/smtp/send": smtp_send, "/smtp/test": smtp_test, "/imap/test": imap_t
 
 
 def route_path(raw_path: str) -> str:
-    path = raw_path.split("?", 1)[0].rstrip("/") or "/"
+    """Original request path. vercel.json rewrites every path to /api/index?path=/<original>."""
+    base, _, query = raw_path.partition("?")
+    original = parse_qs(query).get("path", [""])[0]
+    path = (original or base).rstrip("/") or "/"
     if path.startswith("/api/index"):
         path = path[len("/api/index"):] or "/"
-    return path
+    return "/" + path.lstrip("/")
 
 
 class handler(BaseHTTPRequestHandler):  # Vercel looks for a class named `handler`
