@@ -119,10 +119,8 @@ class PeopleDataLabsProvider:
             headers={"X-Api-Key": api_key, "Accept": "application/json"},
             json=payload,
         )
-        # PDL uses 404 when a valid search returns no records; that is a no-match,
-        # not an API failure and does not return billable profiles.
-        if response.status_code == 404:
-            return []
+        # PDL documents valid searches without matches as HTTP 200 with an empty
+        # data array; any non-200 HTTP response remains an explicit provider error.
         response.raise_for_status()
         result = response.json()
         if not isinstance(result, dict):

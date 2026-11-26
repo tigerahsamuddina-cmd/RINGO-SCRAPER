@@ -177,13 +177,13 @@ def test_pdl_handles_rate_limit_errors_without_inventing_contacts(monkeypatch):
 
 
 
-def test_pdl_treats_no_records_404_as_a_clean_no_match(monkeypatch):
+def test_pdl_surfaces_unexpected_http_404_as_provider_error(monkeypatch):
     monkeypatch.setattr(people_data_labs.settings, "peopledatalabs_api_key", "test-pdl-key")
     monkeypatch.setattr(people_data_labs, "_wait_for_rate_slot", lambda: None)
 
     def handler(request):
         assert request.method == "POST"
-        return httpx.Response(404, json={"status": 404, "message": "No records found"}, request=request)
+        return httpx.Response(404, json={"status": 404, "message": "Unexpected response"}, request=request)
 
     real_client = httpx.Client
     def mock_client(*args, **kwargs):
@@ -194,6 +194,6 @@ def test_pdl_treats_no_records_404_as_a_clean_no_match(monkeypatch):
     report = people_data_labs.PeopleDataLabsProvider().enrich_candidates([candidate()])
 
     assert report["api_requests"] == 1
-    assert report["errors"] == 0
-    assert report["error_reasons"] == {}
+    assert report["errors"] == 1
+    assert report["error_reasons"] == {"http_404_provider_error": 1}
     assert report["estimated_credits"] == 0
