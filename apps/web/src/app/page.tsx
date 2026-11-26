@@ -2261,7 +2261,7 @@ function DashboardWorkspace() {
         companies_with_websites: number;
         decision_makers_found: number;
         updated_leads: number;
-        provider_report: { errors?: number; estimated_credits?: number };
+        provider_report: { errors?: number; estimated_credits?: number; error_reasons?: Record<string, number> };
       }>(`/campaigns/${campaignId}/decision-makers?limit=${selectedDecisionMakerProvider === "pdl" ? 8 : 500}&provider=${selectedDecisionMakerProvider}`, {
         method: "POST",
       });
@@ -2271,6 +2271,9 @@ function DashboardWorkspace() {
       const companies = result.companies_with_websites;
       const updated = result.updated_leads;
       const providerErrors = result.provider_report?.errors ?? 0;
+      const providerErrorDetails = Object.entries(result.provider_report?.error_reasons ?? {})
+        .map(([reason, count]) => `${reason.replaceAll("_", " ")} ×${count}`)
+        .join("; ");
       const usage = selectedDecisionMakerProvider === "pdl"
         ? ` Estimated PDL profile credits: ${result.provider_report?.estimated_credits ?? 0}; maximum 24 per action.`
         : "";
@@ -2279,7 +2282,9 @@ function DashboardWorkspace() {
         `${companies} compan${companies === 1 ? "y" : "ies"}. ` +
         `${updated} existing prospect record${updated === 1 ? "" : "s"} updated.` + usage;
       setDecisionMakerMessage(
-        providerErrors > 0 ? `${message} ${providerErrors} provider request(s) reported errors.` : message
+        providerErrors > 0
+          ? `${message} ${providerErrors} provider request(s) reported errors${providerErrorDetails ? `: ${providerErrorDetails}` : ""}.`
+          : message
       );
     } catch (err) {
       setError(err instanceof Error ? err.message : "Could not find decision-makers.");

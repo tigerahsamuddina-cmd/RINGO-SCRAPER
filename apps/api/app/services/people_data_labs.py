@@ -41,6 +41,32 @@ def _wait_for_rate_slot() -> None:
         _last_request_at = time.monotonic()
 
 
+def _error_reason(error: Exception) -> str:
+    """Return a safe, actionable error code without exposing provider response bodies."""
+    if isinstance(error, httpx.HTTPStatusError):
+        status_code = error.response.status_code
+        known = {
+            400: "http_400_invalid_search_request",
+            401: "http_401_invalid_api_key",
+            402: "http_402_account_limit_reached",
+            403: "http_403_access_denied",
+            405: "http_405_method_not_allowed",
+            429: "http_429_rate_limited",
+        }
+        if status_code in known:
+            return known[status_code]
+        if status_code >= 500:
+            return "http_5xx_provider_unavailable"
+        return f"http_{status_code}_provider_error"
+    if isinstance(error, httpx.TimeoutException):
+        return "request_timeout"
+    if isinstance(error, httpx.RequestError):
+        return "network_error"
+    if isinstance(error, ValueError):
+        return "invalid_json_response"
+    return "invalid_provider_response"
+
+
 class PeopleDataLabsProvider:
     """PDL Person Search for company-matched decision-maker discovery.
 
@@ -86,12 +112,17 @@ class PeopleDataLabsProvider:
         }
 
         _wait_for_rate_slot()
-        response = client.request(
-            "GET",
+        # PDL supports a JSON-body POST for Person Search. Sending this payload
+        # as a GET body is not supported consistently by HTTP clients/proxies.
+        response = client.post(
             API_URL,
             headers={"X-Api-Key": api_key, "Accept": "application/json"},
             json=payload,
         )
+        # PDL uses 404 when a valid search returns no records; that is a no-match,
+        # not an API failure and does not return billable profiles.
+        if response.status_code == 404:
+            return []
         response.raise_for_status()
         result = response.json()
         if not isinstance(result, dict):
@@ -120,6 +151,7 @@ class PeopleDataLabsProvider:
             "companies_matched": 0,
             "people_found": 0,
             "errors": 0,
+            "error_reasons": {},
             "skipped": 0,
             "cache_hits": 0,
             "cache_misses": 0,
@@ -230,8 +262,11 @@ class PeopleDataLabsProvider:
                 report["api_requests"] += 1
                 try:
                     people = self._search(client, domain, titles, max_people)
-                except (httpx.HTTPError, ValueError, RuntimeError):
+                except (httpx.HTTPError, ValueError, RuntimeError) as exc:
                     report["errors"] += 1
+                    reason = _error_reason(exc)
+                    error_reasons = report["error_reasons"]
+                    error_reasons[reason] = error_reasons.get(reason, 0) + 1
                     continue
 
                 # PDL charges one search credit per profile returned. Count all

@@ -24,6 +24,7 @@ def test_pdl_search_requests_only_profile_fields_and_matches_employer(monkeypatc
     def handler(request):
         requests.append(request)
         assert request.url.path == "/v5/person/search"
+        assert request.method == "POST"
         assert request.headers["X-Api-Key"] == "test-pdl-key"
         payload = json.loads(request.content)
         assert payload["size"] == 2
@@ -170,5 +171,29 @@ def test_pdl_handles_rate_limit_errors_without_inventing_contacts(monkeypatch):
     leads = [candidate()]
     report = people_data_labs.PeopleDataLabsProvider().enrich_candidates(leads)
     assert report["errors"] == 1
+    assert report["error_reasons"] == {"http_429_rate_limited": 1}
     assert report["people_found"] == 0
     assert leads[0]["decision_makers"] == []
+
+
+
+def test_pdl_treats_no_records_404_as_a_clean_no_match(monkeypatch):
+    monkeypatch.setattr(people_data_labs.settings, "peopledatalabs_api_key", "test-pdl-key")
+    monkeypatch.setattr(people_data_labs, "_wait_for_rate_slot", lambda: None)
+
+    def handler(request):
+        assert request.method == "POST"
+        return httpx.Response(404, json={"status": 404, "message": "No records found"}, request=request)
+
+    real_client = httpx.Client
+    def mock_client(*args, **kwargs):
+        kwargs["transport"] = httpx.MockTransport(handler)
+        return real_client(*args, **kwargs)
+    monkeypatch.setattr(people_data_labs.httpx, "Client", mock_client)
+
+    report = people_data_labs.PeopleDataLabsProvider().enrich_candidates([candidate()])
+
+    assert report["api_requests"] == 1
+    assert report["errors"] == 0
+    assert report["error_reasons"] == {}
+    assert report["estimated_credits"] == 0
