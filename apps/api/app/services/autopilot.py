@@ -580,7 +580,8 @@ def stats(db: Session, mission: AutopilotMission) -> dict:
         owners = sum(1 for lead in leads if any(isinstance(p, dict) and p.get("email")
                                                  for p in lead.decision_makers or []) or lead.emails)
     rows = db.execute(select(OutreachMessage.sequence_id, OutreachMessage.step, OutreachMessage.status,
-                             OutreachMessage.verification, OutreachMessage.to_email, OutreachMessage.sent_at)
+                             OutreachMessage.verification, OutreachMessage.to_email, OutreachMessage.sent_at,
+                             OutreachMessage.replied_at)
                       .where(OutreachMessage.sequence_id.in_(seq_ids or [-1]))).all()
     verified = sum(1 for r in rows if r.step == 1 and r.status != "skipped")
     emailed_set = {r.to_email for r in rows if r.step == 1 and r.status in ("sent", "replied", "bounced")}
@@ -648,10 +649,13 @@ def stats(db: Session, mission: AutopilotMission) -> dict:
         box["sent_total"] = sent
         box["bounce_rate"] = round(100 * bounce_by_box.get(box["id"], 0) / sent, 1) if sent else None
     days = []
-    for back in range(13, -1, -1):
+    span = 14
+    if launched:
+        span = max(7, min(14, (utcnow().date() - launched.date()).days + 1))
+    for back in range(span - 1, -1, -1):
         day = (utcnow() - timedelta(days=back)).date()
         day_sent = sum(1 for r in rows if r.sent_at and _aware(r.sent_at).date() == day)
-        day_replies = sum(1 for r in replies if _aware(r.created_at).date() == day)
+        day_replies = sum(1 for r in rows if r.replied_at and r.step == 1 and _aware(r.replied_at).date() == day)
         days.append({"day": day.isoformat(), "sent": day_sent, "replies": day_replies})
     return {
         "funnel": {"found": found, "qualified": qualified, "owners": owners, "verified": verified,

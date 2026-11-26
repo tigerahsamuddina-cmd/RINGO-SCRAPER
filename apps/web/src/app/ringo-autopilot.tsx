@@ -68,7 +68,7 @@ type Decision = {
 };
 type Approvals = {
   drafts: DraftEmail[]; batch: { number: number; status: string } | null; replies: ReplyItem[]; decisions: Decision[];
-  send_window: string; prospect_tz: string | null; next_window: string;
+  send_window: number[]; prospect_tz: string | null; next_window: string;
 };
 type MeetingItem = {
   id: number; email: string | null; name: string | null; company: string | null; start_at: string | null;
@@ -122,6 +122,12 @@ const fmtWhen = (iso: string | null | undefined, tz?: string | null) => {
   } catch {
     return new Date(iso).toLocaleString();
   }
+};
+const hour12 = (h: number) => `${h % 12 || 12} ${h < 12 || h === 24 ? "AM" : "PM"}`;
+const fmtWindow = (w: number[] | null | undefined) => {
+  if (!w || w.length < 2) return "8–11 AM";
+  const [a, b] = w;
+  return (a < 12) === (b < 12 || b === 24) ? `${a % 12 || 12}–${hour12(b)}` : `${hour12(a)}–${hour12(b)}`;
 };
 const firstName = (name: string | null | undefined) => (name || "").split(" ")[0] || "them";
 
@@ -674,7 +680,7 @@ function NewMission({ status, editing, busy, onBack, onSaved, onNotice, onCalend
                     <span className={`ap-angle-tag a-${angle.key}`}>{angle.key}</span>
                     <input value={angle.name} aria-label={`Angle ${angle.key} name`}
                       onChange={(e) => setPlan({ angles: plan.angles.map((a, i) => (i === index ? { ...a, name: e.target.value } : a)) })} />
-                    <input value={angle.pitch} aria-label={`Angle ${angle.key} pitch`} className="wide"
+                    <textarea rows={2} value={angle.pitch} aria-label={`Angle ${angle.key} pitch`} className="wide"
                       onChange={(e) => setPlan({ angles: plan.angles.map((a, i) => (i === index ? { ...a, pitch: e.target.value } : a)) })} />
                   </div>
                 ))}
@@ -919,43 +925,6 @@ function MissionControl({ mission, onReview, onDecide, onAngle, onOpenLead }: {
           <small className="ap-faint">{stats.forecast ? <>Forecast: goal hit around <b>{fmtDate(stats.forecast)}</b></> : mission.deadline ? `Deadline ${fmtDate(mission.deadline)}` : ""}</small>
         </section>
 
-        <section className="ap-card ap-pipeline">
-          <div className="ap-card-head">
-            <h3>Pipeline <span className="ap-faint">live</span></h3>
-            <div className="ap-row-gap">
-              <span className="ap-chip">Reply rate <b className="good">{stats.reply_rate ?? "—"}{stats.reply_rate !== null ? "%" : ""}</b></span>
-              <span className="ap-chip">Bounce <b className={(stats.bounce_rate || 0) > 3 ? "bad" : "good"}>{stats.bounce_rate ?? "—"}{stats.bounce_rate !== null ? "%" : ""}</b></span>
-            </div>
-          </div>
-          <div className="ap-stages">
-            {STAGES.map((stage) => (
-              <div key={stage.key} className={`ap-stage ${stage.key === "meetings" ? "gold" : ""}`}>
-                <b>{stats.funnel[stage.key].toLocaleString()}</b><small>{stage.label}</small>
-              </div>
-            ))}
-          </div>
-          <div className="ap-kpis">
-            <div><span>Sent today</span><b>{stats.sent_today}<small> / {stats.daily_cap} cap</small></b></div>
-            <div><span>Pipeline left</span><b>{stats.pipeline_days ?? "—"} days<small> {stats.pipeline_left} ready</small></b></div>
-            <div><span>Spend</span><b className="good">$0.00</b></div>
-          </div>
-          <div className="ap-chart">
-            <div className="ap-card-head"><span className="ap-eyebrow">Last {stats.days.length} days</span>
-              <span className="ap-legend"><i className="t" />sent <i className="g" />replies</span></div>
-            <div className="ap-bars">
-              {stats.days.map((day) => (
-                <div key={day.day} className="ap-bar" title={`${fmtDate(day.day)}: ${day.sent} sent, ${day.replies} replies`}>
-                  <div className="ap-bar-pair">
-                    <i className="t" style={{ height: `${Math.max(2, (100 * day.sent) / maxDay)}%` }} />
-                    <i className="g" style={{ height: `${Math.max(2, (100 * day.replies) / Math.max(1, maxDay / 6))}%` }} />
-                  </div>
-                  <small>{new Date(`${day.day}T12:00:00`).getDate()}</small>
-                </div>
-              ))}
-            </div>
-          </div>
-        </section>
-
         <section className={`ap-card ap-needs ${needCount ? "hot" : ""}`}>
           <div className="ap-card-head"><h3>Needs you today {needCount > 0 && <span className="ap-count">{needCount}</span>}</h3></div>
           {needCount === 0 && <p className="ap-faint ap-calm"><Check size={15} /> Nothing waiting. Autopilot writes the next batch tomorrow morning.</p>}
@@ -980,7 +949,45 @@ function MissionControl({ mission, onReview, onDecide, onAngle, onOpenLead }: {
               )} />
           ))}
         </section>
+
       </div>
+
+      <section className="ap-card ap-pipeline">
+        <div className="ap-card-head">
+          <h3>Pipeline <span className="ap-faint">live</span></h3>
+          <div className="ap-row-gap">
+            <span className="ap-chip">Reply rate <b className="good">{stats.reply_rate ?? "—"}{stats.reply_rate !== null ? "%" : ""}</b></span>
+            <span className="ap-chip">Bounce <b className={(stats.bounce_rate || 0) > 3 ? "bad" : "good"}>{stats.bounce_rate ?? "—"}{stats.bounce_rate !== null ? "%" : ""}</b></span>
+          </div>
+        </div>
+        <div className="ap-stages">
+          {STAGES.map((stage) => (
+            <div key={stage.key} className={`ap-stage ${stage.key === "meetings" ? "gold" : ""}`}>
+              <b>{stats.funnel[stage.key].toLocaleString()}</b><small>{stage.label}</small>
+            </div>
+          ))}
+        </div>
+        <div className="ap-kpis">
+          <div><span>Sent today</span><b>{stats.sent_today}<small> / {stats.daily_cap} cap</small></b></div>
+          <div><span>Pipeline left</span><b>{stats.pipeline_days ?? "—"} days<small> {stats.pipeline_left} ready</small></b></div>
+          <div><span>Spend</span><b className="good">$0.00</b></div>
+        </div>
+        <div className="ap-chart">
+          <div className="ap-card-head"><span className="ap-eyebrow">Last {stats.days.length} days</span>
+            <span className="ap-legend"><i className="t" />sent <i className="g" />replies</span></div>
+          <div className="ap-bars">
+            {stats.days.map((day) => (
+              <div key={day.day} className="ap-bar" title={`${fmtDate(day.day)}: ${day.sent} sent, ${day.replies} replies`}>
+                <div className="ap-bar-pair">
+                  <i className="t" style={{ height: `${Math.max(2, (100 * day.sent) / maxDay)}%` }} />
+                  <i className="g" style={{ height: `${Math.max(2, (100 * day.replies) / Math.max(1, maxDay / 6))}%` }} />
+                </div>
+                <small>{new Date(`${day.day}T12:00:00`).getDate()}</small>
+              </div>
+            ))}
+          </div>
+        </div>
+      </section>
 
       <div className="ap-bottom-grid">
         <section className="ap-card ap-timeline">
@@ -1137,7 +1144,7 @@ function ApprovalsView({ mission, tab, setTab, version, onChanged, onNotice, onO
           {data.batch ? `Batch #${data.batch.number}` : "Emails"} <span>{data.drafts.length}</span></button>
         <button type="button" className={tab === "replies" ? "on" : ""} onClick={() => setTab("replies")}>Replies <span>{pendingReplies.length}</span></button>
         <button type="button" className={tab === "decisions" ? "on" : ""} onClick={() => setTab("decisions")}>Decisions <span>{pendingDecisions.length}</span></button>
-        <small className="ap-faint">Sends {data.send_window} · next window {fmtWhen(data.next_window, data.prospect_tz)}</small>
+        <small className="ap-faint">Sends {fmtWindow(data.send_window)} their time · next window {fmtWhen(data.next_window, data.prospect_tz)}</small>
       </div>
 
       {tab === "batch" && (data.drafts.length === 0 ? (
@@ -1174,7 +1181,7 @@ function ApprovalsView({ mission, tab, setTab, version, onChanged, onNotice, onO
           </div>
           <div className="ap-sticky">
             <span>
-              <b>{picked.length}</b> emails · sent {data.send_window} their time from your mailboxes
+              <b>{picked.length}</b> emails · sent {fmtWindow(data.send_window)} their time from your mailboxes
               {data.drafts.some((d) => d.risky) && <span className="ap-faint"> · risky addresses are unticked</span>}
             </span>
             <div className="ap-row-gap">
@@ -1282,7 +1289,7 @@ function ReplyCard({ reply, tz, busy, onSend, onDismiss, onBook, onOpenLead }: {
     <article className={`ap-card ap-reply c-${reply.category}`}>
       <div className="ap-reply-head">
         <div>
-          <b>{reply.to_name || reply.to_email}</b>{reply.company && <span className="ap-faint"> · {reply.company}</span>}
+          <span><b>{reply.to_name || reply.to_email}</b>{reply.company && <span className="ap-faint"> · {reply.company}</span>}</span>
           <small>{reply.summary}</small>
         </div>
         <span className={`ap-tag ${positive ? "good" : ""}`}>{CATEGORY_LABEL[reply.category] || reply.category}</span>
@@ -1293,7 +1300,7 @@ function ReplyCard({ reply, tz, busy, onSend, onDismiss, onBook, onOpenLead }: {
       <div className="ap-reply-draft">
         <span className="ap-eyebrow">Autopilot&apos;s answer</span>
         <input value={subject} onChange={(e) => setSubject(e.target.value)} aria-label="Subject" />
-        <textarea rows={6} value={body} onChange={(e) => setBody(e.target.value)} aria-label="Answer" />
+        <textarea rows={9} value={body} onChange={(e) => setBody(e.target.value)} aria-label="Answer" />
       </div>
       {positive && times.length > 0 && (
         <div className="ap-slots">
