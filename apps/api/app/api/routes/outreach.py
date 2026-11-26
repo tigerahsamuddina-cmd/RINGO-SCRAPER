@@ -65,6 +65,8 @@ class DraftIn(BaseModel):
 class MessagePatch(BaseModel):
     subject: str | None = None
     body: str | None = None
+    to_email: str | None = None
+    to_name: str | None = None
     status: str | None = None
     force: bool = False
 
@@ -239,6 +241,15 @@ def messages(sequence_id: int | None = None, status: str | None = None, limit: i
     rows = db.scalars(query.order_by(OutreachMessage.updated_at.desc(), OutreachMessage.id.desc())
                       .limit(max(1, min(1000, limit)))).all()
     return [svc.message_dict(m) for m in rows]
+
+
+@router.get("/messages/{message_id}/addresses")
+def message_addresses(message_id: int, db: Session = Depends(get_db), _user: User = Depends(get_current_user)):
+    """Addresses this email could go to: the company's decision-makers and inboxes."""
+    message = db.get(OutreachMessage, message_id)
+    if not message:
+        raise HTTPException(404, "Email not found")
+    return svc.address_options(db, message)
 
 
 @router.patch("/messages/{message_id}")

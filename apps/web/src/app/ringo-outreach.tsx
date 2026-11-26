@@ -276,6 +276,23 @@ export function RingoOutreach({
     }
   }
 
+  async function changeRecipient(message: Message, patch: RecipientPatch): Promise<boolean> {
+    try {
+      const updated = await ringoApi<Message>(`/outreach/messages/${message.id}`, { method: "PATCH", body: JSON.stringify(patch) });
+      setMessages((rows) => rows.map((row) => (row.id === message.id ? { ...row, ...updated } : row)));
+      setNotice({
+        kind: "good",
+        text: updated.to_email === message.to_email
+          ? `Name updated to ${updated.to_name || "none"}.`
+          : `This email will now go to ${updated.to_email}. Run Verify before approving.`,
+      });
+      return true;
+    } catch (error) {
+      setNotice({ kind: "bad", text: error instanceof Error ? error.message : "Could not change the address." });
+      return false;
+    }
+  }
+
   async function bulk(action: "approve" | "skip" | "verify" | "unapprove", ids: number[]) {
     if (!ids.length) return;
     const labels = { approve: "approve", skip: "skip", verify: "verify", unapprove: "unapprove" } as const;
@@ -499,12 +516,13 @@ export function RingoOutreach({
                 )}
                 {messages.map((message) => (
                   <MessageCard
-                    key={message.id}
+                    key={`${message.id}:${message.to_email}:${message.to_name || ""}`}
                     message={message}
                     mailbox={message.mailbox_id ? boxById[message.mailbox_id] : undefined}
                     selected={selected.includes(message.id)}
                     onToggle={() => setSelected((current) => (current.includes(message.id) ? current.filter((id) => id !== message.id) : [...current, message.id]))}
                     onSave={(patch) => void saveMessage(message, patch)}
+                    onChangeRecipient={(patch) => changeRecipient(message, patch)}
                     onApprove={() => void bulk("approve", [message.id])}
                     onSkip={() => void bulk("skip", [message.id])}
                     onRestore={() => void saveMessage(message, { status: "draft" }).then(reload)}
@@ -720,17 +738,128 @@ const STATUS_LABEL: Record<string, string> = {
   failed: "Failed", stopped: "Stopped",
 };
 
+type AddressOption = {
+  email: string; name: string | null; title: string | null; kind: "person" | "company" | "other";
+  verification: string | null; current: boolean; blocked: boolean; blocked_reason: string | null; used: boolean;
+};
+type AddressChoices = { current: string; can_change: boolean; reason: string | null; company: string | null; options: AddressOption[] };
+type RecipientPatch = { to_email: string; to_name?: string | null };
+
+const OPTION_KIND: Record<string, string> = { person: "Decision-maker", company: "Company inbox", other: "Added by you" };
+
+function RecipientPicker({ messageId, onPick, onClose }: {
+  messageId: number; onPick: (patch: RecipientPatch) => Promise<boolean>; onClose: () => void;
+}) {
+  const [data, setData] = useState<AddressChoices | null>(null);
+  const [failed, setFailed] = useState("");
+  const [choice, setChoice] = useState("");
+  const [otherEmail, setOtherEmail] = useState("");
+  const [otherName, setOtherName] = useState("");
+  const [saving, setSaving] = useState(false);
+
+  useEffect(() => {
+    let alive = true;
+    ringoApi<AddressChoices>(`/outreach/messages/${messageId}/addresses`)
+      .then((result) => {
+        if (!alive) return;
+        setData(result);
+        setChoice(result.options.find((option) => option.current)?.email || "__other");
+      })
+      .catch((error) => { if (alive) setFailed(error instanceof Error ? error.message : "Could not load the addresses."); });
+    return () => { alive = false; };
+  }, [messageId]);
+
+  const otherValid = /^[^@\s<>(),;:"']+@[^@\s]+\.[^@\s]+$/.test(otherEmail.trim());
+  const picked = data?.options.find((option) => option.email === choice);
+  const unchanged = choice !== "__other" && !!picked?.current;
+  const canSave = !saving && (choice === "__other" ? otherValid : !!picked && !picked.blocked && !picked.used && !unchanged);
+
+  async function save() {
+    if (!canSave) return;
+    setSaving(true);
+    const patch: RecipientPatch = choice === "__other"
+      ? { to_email: otherEmail.trim(), to_name: otherName.trim() || null }
+      : { to_email: choice };
+    const ok = await onPick(patch);
+    setSaving(false);
+    if (ok) onClose();
+  }
+
+  return (
+    <div className="ob-pick" role="group" aria-label="Choose who receives this email">
+      <div className="ob-pick-head">
+        <b><Mail size={13} /> Send this email to</b>
+        <button type="button" className="ob-pick-x" onClick={onClose} aria-label="Close"><X size={14} /></button>
+      </div>
+      {failed && <small className="ob-error"><CircleAlert size={12} /> {failed}</small>}
+      {!data && !failed && <div className="ob-pick-loading"><Loader2 size={14} className="spin" /> Loading addresses…</div>}
+      {data && !data.can_change && <small className="ob-pick-note">{data.reason}</small>}
+      {data && data.can_change && (
+        <>
+          <div className="ob-pick-list">
+            {data.options.map((option) => {
+              const off = option.blocked || option.used;
+              return (
+                <label key={option.email} className={`ob-pick-opt ${choice === option.email ? "on" : ""} ${off ? "off" : ""}`}>
+                  <input type="radio" name={`to-${messageId}`} value={option.email} checked={choice === option.email}
+                    disabled={off} onChange={() => setChoice(option.email)} />
+                  <span className="ob-pick-copy">
+                    <b>{option.name || (option.kind === "company" ? "Company inbox" : option.email)}</b>
+                    <small>{option.email}{option.title ? ` · ${option.title}` : ""}</small>
+                  </span>
+                  <span className="ob-pick-tags">
+                    {option.current && <em className="cur">Current</em>}
+                    <em>{OPTION_KIND[option.kind] || option.kind}</em>
+                    {option.verification && ["valid", "verified", "deliverable"].includes(option.verification) && <em className="ok">Verified</em>}
+                    {option.verification && ["invalid", "undeliverable"].includes(option.verification) && <em className="bad">Failed check</em>}
+                    {option.blocked && <em className="bad">Do not contact</em>}
+                    {option.used && <em>Already in this sequence</em>}
+                  </span>
+                </label>
+              );
+            })}
+            <label className={`ob-pick-opt ${choice === "__other" ? "on" : ""}`}>
+              <input type="radio" name={`to-${messageId}`} value="__other" checked={choice === "__other"} onChange={() => setChoice("__other")} />
+              <span className="ob-pick-copy"><b>Another email address</b><small>Type any address, for example someone the company told you to contact</small></span>
+            </label>
+          </div>
+          {choice === "__other" && (
+            <div className="ob-pick-other">
+              <input type="email" value={otherEmail} onChange={(event) => setOtherEmail(event.target.value)} placeholder="name@company.com"
+                aria-label="Email address" autoFocus onKeyDown={(event) => { if (event.key === "Enter") void save(); }} />
+              <input value={otherName} onChange={(event) => setOtherName(event.target.value)} placeholder="Their name (optional, used in “Hi …,”)"
+                aria-label="Their name" onKeyDown={(event) => { if (event.key === "Enter") void save(); }} />
+            </div>
+          )}
+          <div className="ob-pick-foot">
+            <small>The greeting updates to the new name. Use <b>Verify</b> before approving.</small>
+            <div>
+              <button type="button" className="button button-secondary" onClick={onClose}>Cancel</button>
+              <button type="button" className="button button-primary" onClick={() => void save()} disabled={!canSave}>
+                {saving ? <Loader2 size={13} className="spin" /> : <Check size={13} />} Use this address
+              </button>
+            </div>
+          </div>
+        </>
+      )}
+    </div>
+  );
+}
+
 function MessageCard({
-  message, mailbox, selected, onToggle, onSave, onApprove, onSkip, onRestore, onOpenLead, onSendToCrm, busy,
+  message, mailbox, selected, onToggle, onSave, onChangeRecipient, onApprove, onSkip, onRestore, onOpenLead, onSendToCrm, busy,
 }: {
   message: Message; mailbox?: MailboxItem; selected: boolean; onToggle: () => void; onSave: (patch: Partial<Message>) => void;
+  onChangeRecipient: (patch: RecipientPatch) => Promise<boolean>;
   onApprove: () => void; onSkip: () => void; onRestore: () => void; onOpenLead?: (leadId: number) => void;
   onSendToCrm?: () => void; busy: boolean;
 }) {
   const editable = message.status === "draft";
   const [subject, setSubject] = useState(message.subject);
   const [body, setBody] = useState(message.body);
+  const [picking, setPicking] = useState(false);
   const words = body.trim() ? body.trim().split(/\s+/).length : 0;
+  const canPick = message.step === 1 && ["draft", "skipped", "failed"].includes(message.status);
   return (
     <article className={`ob-msg s-${message.status} ${selected ? "selected" : ""}`}>
       {editable && <label className="sg-check"><input type="checkbox" checked={selected} onChange={onToggle} aria-label={`Select email to ${message.to_email}`} /><span><Check size={12} /></span></label>}
@@ -749,7 +878,15 @@ function MessageCard({
             {!editable && <span className={`ob-badge st-${message.status}`}>{STATUS_LABEL[message.status] || message.status}</span>}
           </div>
         </div>
-        <small className="ob-email"><AtSignIcon /> {message.to_email}{mailbox && <> · from {mailbox.email}</>}{message.sent_at && <> · sent {timeAgo(message.sent_at)}</>}</small>
+        <div className="ob-email-row">
+          <small className="ob-email"><AtSignIcon /> {message.step === 1 && canPick && <span className="ob-to-label">To</span>} {message.to_email}{mailbox && <> · from {mailbox.email}</>}{message.sent_at && <> · sent {timeAgo(message.sent_at)}</>}</small>
+          {canPick && !picking && (
+            <button type="button" className="ob-change-to" onClick={() => setPicking(true)} disabled={busy} title="Send this email to a different address">
+              <Pencil size={11} /> Change
+            </button>
+          )}
+        </div>
+        {picking && <RecipientPicker messageId={message.id} onPick={onChangeRecipient} onClose={() => setPicking(false)} />}
         {editable ? (
           <>
             <input className="ob-subject" value={subject} onChange={(event) => setSubject(event.target.value)} onBlur={() => subject !== message.subject && onSave({ subject })} aria-label="Subject" />

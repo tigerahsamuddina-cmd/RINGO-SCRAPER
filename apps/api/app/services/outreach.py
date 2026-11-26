@@ -605,9 +605,125 @@ def message_dict(message: OutreachMessage) -> dict:
     }
 
 
+# ============================================================== choosing the address
+
+EMAIL_RE = re.compile(r"^[^@\s<>(),;:\"']+@[A-Za-z0-9](?:[A-Za-z0-9-]*[A-Za-z0-9])?(?:\.[A-Za-z0-9](?:[A-Za-z0-9-]*[A-Za-z0-9])?)+$")
+GREETING_RE = re.compile(r"^(\s*(?:Hi|Hello|Hey|Dear)\s+)([^\s,!]+)(\s*[,!])", re.IGNORECASE)
+
+
+def _clean_email(value: Any) -> str:
+    return str(value or "").strip().strip("<>").strip().lower()
+
+
+def _swap_greeting(body: str, old_first: str | None, new_first: str | None) -> str:
+    """'Hi Dana,' -> 'Hi Sam,' (or 'Hi there,') when the email is moved to someone else."""
+    match = GREETING_RE.match(body or "")
+    if not match:
+        return body
+    current = match.group(2)
+    if current.lower() not in {(old_first or "").lower(), "there"}:
+        return body  # the greeting was written by hand: leave it alone
+    return body[:match.start(2)] + (new_first or "there") + body[match.end(2):]
+
+
+def address_options(db: Session, message: OutreachMessage) -> dict:
+    """Every address RINGO knows for this prospect's company, plus whether each one can be used."""
+    lead = db.get(Lead, message.lead_id) if message.lead_id else None
+    taken = {
+        e.lower() for e in db.scalars(select(OutreachMessage.to_email).where(
+            OutreachMessage.sequence_id == message.sequence_id, OutreachMessage.id != message.id)).all()
+    }
+    options: list[dict] = []
+    seen: set[str] = set()
+
+    def add(email: Any, name: Any, title: Any, kind: str, checked: Any = None) -> None:
+        address = _clean_email(email)
+        if not address or address in seen or not EMAIL_RE.match(address):
+            return
+        seen.add(address)
+        blocked = suppression_hit(db, address)
+        status = str(checked or "").lower() or None
+        options.append({
+            "email": address, "name": (str(name).strip() or None) if name else None,
+            "title": (str(title).strip() or None) if title else None, "kind": kind,
+            "verification": status,
+            "current": address == message.to_email.lower(),
+            "blocked": bool(blocked), "blocked_reason": blocked.reason if blocked else None,
+            "used": address in taken and address != message.to_email.lower(),
+        })
+
+    add(message.to_email, message.to_name, message.to_title, "current", message.verification)
+    if lead is not None:
+        for person in lead.decision_makers or []:
+            if isinstance(person, dict):
+                add(person.get("email"), person.get("name"), person.get("title"), "person",
+                    person.get("email_verification_status"))
+        for email in lead.emails or []:
+            add(email, None, None, "company")
+    if options and options[0]["kind"] == "current":
+        # describe the current address by what it is, not just "current"
+        match = next((o for o in options[1:] if o["email"] == options[0]["email"]), None)
+        options[0]["kind"] = match["kind"] if match else ("person" if message.to_name else "other")
+    can_change = message.step == 1 and message.status in ("draft", "approved", "skipped", "failed")
+    reason = None
+    if message.step != 1:
+        reason = "Follow-ups always go to the same address as the first email, so the thread stays together."
+    elif not can_change:
+        reason = "This email has already been sent."
+    return {"current": message.to_email, "can_change": can_change, "reason": reason,
+            "company": message.company, "options": options}
+
+
+def _change_recipient(db: Session, message: OutreachMessage, data: dict) -> None:
+    address = _clean_email(data.get("to_email"))
+    name_given = "to_name" in data
+    new_name = str(data.get("to_name") or "").strip()[:200] or None
+    if address == message.to_email.lower():
+        if name_given and new_name != message.to_name:
+            old_first = _first_name(message.to_name)
+            message.to_name = new_name
+            if "body" not in data:
+                message.body = _swap_greeting(message.body, old_first, _first_name(new_name))
+        return
+    if message.step != 1:
+        raise OutreachError("Follow-ups always go to the same address as the first email. Change the first email instead.")
+    if not EMAIL_RE.match(address):
+        raise OutreachError("That doesn't look like a full email address (name@company.com).")
+    blocked = suppression_hit(db, address)
+    if blocked:
+        raise OutreachError(f"{address} is on the do-not-contact list ({blocked.reason.replace('_', ' ')}).")
+    duplicate = db.scalar(select(OutreachMessage.id).where(
+        OutreachMessage.sequence_id == message.sequence_id, OutreachMessage.id != message.id,
+        func.lower(OutreachMessage.to_email) == address))
+    if duplicate:
+        raise OutreachError(f"{address} already has an email in this sequence.")
+    lead = db.get(Lead, message.lead_id) if message.lead_id else None
+    person = next((p for p in (lead.decision_makers or []) if isinstance(p, dict)
+                   and _clean_email(p.get("email")) == address), None) if lead else None
+    old_first = _first_name(message.to_name)
+    if name_given:
+        name = new_name
+    else:
+        name = (str(person.get("name") or "").strip() or None) if person else None
+    message.to_email = address
+    message.to_name = name
+    message.to_title = (str(person.get("title") or "").strip() or None) if person else None
+    message.verification = None  # the new address hasn't been checked yet
+    message.verification_note = None
+    if message.status == "approved":
+        message.status = "draft"  # new recipient: approve it again
+        message.scheduled_at = None
+    if "body" not in data:
+        message.body = _swap_greeting(message.body, old_first, _first_name(name))
+
+
 def edit_message(db: Session, message: OutreachMessage, data: dict) -> OutreachMessage:
     if message.status not in ("draft", "approved", "skipped", "failed"):
         raise OutreachError("Only unsent emails can be edited.")
+    if "to_email" in data or "to_name" in data:
+        if "to_email" not in data:
+            data = {**data, "to_email": message.to_email}
+        _change_recipient(db, message, data)
     if "subject" in data:
         message.subject = str(data["subject"] or "").strip()[:300]
     if "body" in data:

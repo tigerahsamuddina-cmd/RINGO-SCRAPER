@@ -339,3 +339,87 @@ def test_made_up_claims_are_rewritten_for_thin_prospects(monkeypatch):
         results, _ = svc._write(db, sequence, [{"key": "k1", "name": "Ana Diaz", "title": "Owner"}], 1)
     assert len(calls) == 2 and "warning" in calls[1] and calls[1]["today"]
     assert "blog" not in results["k1"]["body"] and "slammed" in results["k1"]["body"]
+
+
+def test_change_recipient_to_another_person_or_any_address(scripted_ai, gmail):
+    campaign_id = _campaign()
+    _import(campaign_id)
+    with SessionLocal() as db:
+        lead = db.query(Lead).filter_by(domain="coolbreeze.com").one()
+        lead.emails = ["info@coolbreeze.com"]
+        db.commit()
+    sequence = _sequence(campaign_id, _mailbox())
+    client.post(f"/api/outreach/sequences/{sequence['id']}/draft", json={"limit": 10})
+    drafts = client.get("/api/outreach/messages", params={"sequence_id": sequence["id"], "status": "draft"}).json()
+    dana = next(d for d in drafts if d["to_email"] == "dana@coolbreeze.com")
+    priya = next(d for d in drafts if d["to_email"] == "priya@lonestarair.com")
+
+    # Every known address for the company is offered, current one first.
+    options = client.get(f"/api/outreach/messages/{dana['id']}/addresses").json()
+    assert options["can_change"] is True
+    emails = [o["email"] for o in options["options"]]
+    assert emails == ["dana@coolbreeze.com", "sam@coolbreeze.com", "info@coolbreeze.com"]
+    assert options["options"][0]["current"] and options["options"][0]["kind"] == "person"
+    assert {o["email"]: o["kind"] for o in options["options"]}["info@coolbreeze.com"] == "company"
+
+    # Pick another decision-maker: name, title and greeting follow; verification resets.
+    client.post("/api/outreach/messages/verify", json={"ids": [dana["id"]]})
+    moved = client.patch(f"/api/outreach/messages/{dana['id']}", json={"to_email": "sam@coolbreeze.com"}).json()
+    assert moved["to_email"] == "sam@coolbreeze.com" and moved["to_name"] == "Sam Lee"
+    assert moved["to_title"] == "Office Manager" and moved["body"].startswith("Hi Sam,")
+    assert moved["verification"] is None
+
+    # Type any other address (with or without a name).
+    custom = client.patch(f"/api/outreach/messages/{dana['id']}",
+                          json={"to_email": "  Ops@Partner-Firm.com ", "to_name": ""}).json()
+    assert custom["to_email"] == "ops@partner-firm.com" and custom["to_name"] is None
+    assert custom["body"].startswith("Hi there,")
+    named = client.patch(f"/api/outreach/messages/{dana['id']}", json={"to_name": "Jordan Blake"}).json()
+    assert named["to_name"] == "Jordan Blake" and named["body"].startswith("Hi Jordan,")
+
+    # Bad, blocked or already-used addresses are refused with a clear reason.
+    bad = client.patch(f"/api/outreach/messages/{dana['id']}", json={"to_email": "jordan at partner"})
+    assert bad.status_code == 422 and "email address" in bad.json()["detail"]
+    client.post("/api/outreach/suppressions", json={"values": "stop@partner-firm.com"})
+    blocked = client.patch(f"/api/outreach/messages/{dana['id']}", json={"to_email": "stop@partner-firm.com"})
+    assert blocked.status_code == 422 and "do-not-contact" in blocked.json()["detail"]
+    used = client.patch(f"/api/outreach/messages/{dana['id']}", json={"to_email": priya["to_email"]})
+    assert used.status_code == 422 and "already has an email" in used.json()["detail"]
+
+    # A hand-written greeting is never touched.
+    client.patch(f"/api/outreach/messages/{dana['id']}", json={"body": "Hey team!\n\nQuick one."})
+    kept = client.patch(f"/api/outreach/messages/{dana['id']}", json={"to_email": "ceo@partner-firm.com"}).json()
+    assert kept["body"].startswith("Hey team!")
+
+    # It really goes to the chosen address.
+    assert client.post("/api/outreach/messages/approve", json={"ids": [dana["id"]]}).json()["approved"] == 1
+    with SessionLocal() as db:
+        assert svc.send_due(db) == 1
+    assert gmail.sent[0]["mime"]["To"].endswith("<ceo@partner-firm.com>") or gmail.sent[0]["mime"]["To"] == "ceo@partner-firm.com"
+
+    # Sent emails and follow-ups keep their address.
+    sent = client.patch(f"/api/outreach/messages/{dana['id']}", json={"to_email": "x@partner-firm.com"})
+    assert sent.status_code == 422
+    with SessionLocal() as db:
+        message = db.get(OutreachMessage, dana["id"])
+        message.sent_at = message.sent_at - timedelta(days=4)
+        db.commit()
+        assert svc.draft_follow_ups(db) == 1
+        follow = db.query(OutreachMessage).filter_by(to_email="ceo@partner-firm.com", step=2).one()
+        follow_id = follow.id
+    info = client.get(f"/api/outreach/messages/{follow_id}/addresses").json()
+    assert info["can_change"] is False and "same address" in info["reason"]
+    refused = client.patch(f"/api/outreach/messages/{follow_id}", json={"to_email": "other@partner-firm.com"})
+    assert refused.status_code == 422 and "same address" in refused.json()["detail"]
+
+
+def test_approved_email_goes_back_to_review_when_recipient_changes(scripted_ai, gmail):
+    campaign_id = _campaign()
+    _import(campaign_id)
+    sequence = _sequence(campaign_id, _mailbox())
+    client.post(f"/api/outreach/sequences/{sequence['id']}/draft", json={"limit": 10})
+    drafts = client.get("/api/outreach/messages", params={"sequence_id": sequence["id"], "status": "draft"}).json()
+    first = drafts[0]
+    client.post("/api/outreach/messages/approve", json={"ids": [first["id"]]})
+    moved = client.patch(f"/api/outreach/messages/{first['id']}", json={"to_email": "new.person@example.org"}).json()
+    assert moved["status"] == "draft" and moved["scheduled_at"] is None
