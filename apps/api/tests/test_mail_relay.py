@@ -134,3 +134,11 @@ def test_without_relay_smtp_still_direct(monkeypatch):
         assert events == []
     finally:
         mp.set_http(None)
+
+
+def test_cloudflare_blocked_host_gets_clear_hint(relay):
+    _, replies = relay
+    replies["/smtp/test"] = (502, {"ok": False, "kind": "connect", "error":
+                                   "Couldn't connect to smtp.hostinger.com:465 (proxy request failed, cannot connect to the specified address)"})
+    with pytest.raises(mp.MailboxError, match="Vercel mail relay"):
+        mp.test_connection("smtp", "ali@client.com", CREDS, SETTINGS)

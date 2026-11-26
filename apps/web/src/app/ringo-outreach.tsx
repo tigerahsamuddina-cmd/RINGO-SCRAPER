@@ -651,7 +651,7 @@ export function RingoOutreach({
               ))}
             </div>
             {status.relay
-              ? <div className="sg-banner good"><ShieldCheck size={15} /><span>Mail relay connected. This mailbox sends and checks replies through your free Cloudflare Worker, so it works on Railway&apos;s Hobby plan.</span></div>
+              ? <div className="sg-banner good"><ShieldCheck size={15} /><span>Mail relay connected. This mailbox sends and checks replies through your free RINGO mail relay, so it works on Railway&apos;s Hobby plan.</span></div>
               : <RelaySetup />}
             {[["email", "Email address", "ali@clientdomain.com"], ["display_name", "Sender name", "Ali from Client Co"], ["smtp_host", "SMTP server", "smtp.hostinger.com"], ["smtp_port", "SMTP port (465 or 587)", "465"], ["imap_host", "IMAP server (to detect replies)", "imap.hostinger.com"], ["username", "Username (if not the email)", ""], ["password", smtpForm.preset === "hostinger" ? "Mailbox password" : "Password or app password", ""]].map(([key, label, placeholder]) => (
               <label key={key} className="sg-field"><span>{label}</span><input type={key === "password" ? "password" : "text"} value={smtpForm[key] || ""} placeholder={placeholder} onChange={(event) => setSmtpForm({ ...smtpForm, [key]: event.target.value })} autoComplete="off" /></label>
@@ -849,7 +849,7 @@ const MAIL_PRESETS: Record<string, { label: string; fields: Record<string, strin
   other: { label: "Other", fields: { smtp_host: "", smtp_port: "587", imap_host: "" } },
 };
 
-const RELAY_SOURCE = "https://github.com/tigerahsamuddina-cmd/RINGO-SCRAPER/blob/feat/ringo-intelligence-platform/apps/mail-relay/worker.js";
+const RELAY_SOURCE = "https://github.com/tigerahsamuddina-cmd/RINGO-SCRAPER/tree/feat/ringo-intelligence-platform/apps/mail-relay-vercel";
 
 function newRelaySecret() {
   const bytes = new Uint8Array(24);
@@ -864,19 +864,18 @@ function RelaySetup() {
     <div className="mr-setup">
       <button type="button" className="mr-setup-head" onClick={() => setOpen(!open)} aria-expanded={open}>
         <CircleAlert size={15} />
-        <span><b>One-time step: set up the free mail relay</b><small>Railway&apos;s Hobby plan blocks mail ports. A free Cloudflare Worker passes mail on over HTTPS. About 5 minutes.</small></span>
+        <span><b>One-time step: set up the free mail relay</b><small>Railway&apos;s Hobby plan blocks mail ports. A small free Vercel function passes mail on over HTTPS. About 5 minutes.</small></span>
         <em>{open ? "Hide" : "Show steps"}</em>
       </button>
       {open && (
         <ol className="mr-steps">
-          <li>In Cloudflare, open <b>Workers &amp; Pages → Create → Start with Hello World</b>. Name it <code>ringo-mail-relay</code> and press <b>Deploy</b>.</li>
-          <li>Press <b>Edit code</b>, delete everything, and paste the code from <a href={RELAY_SOURCE} target="_blank" rel="noreferrer">apps/mail-relay/worker.js</a>. Press <b>Deploy</b>.</li>
+          <li>In Vercel, press <b>Add New → Project</b>, import the <b>RINGO-SCRAPER</b> repo, set <b>Root Directory</b> to <a href={RELAY_SOURCE} target="_blank" rel="noreferrer"><code>apps/mail-relay-vercel</code></a>, and press <b>Deploy</b>.</li>
           <li>
             Make a relay secret (it stays in your browser):{" "}
             {secret ? <CopyLine value={secret} /> : <button type="button" className="mr-gen" onClick={() => setSecret(newRelaySecret())}><KeyRound size={12} /> Generate</button>}
           </li>
-          <li>In the Worker&apos;s <b>Settings → Variables and Secrets</b>, add a <b>Secret</b> named <code>RELAY_SECRET</code> with that value.</li>
-          <li>In Railway → <b>ringo-api → Variables</b>, add <code>MAIL_RELAY_URL</code> (the Worker&apos;s <code>https://…workers.dev</code> address) and <code>MAIL_RELAY_SECRET</code> (the same secret). Railway redeploys by itself.</li>
+          <li>In the Vercel project&apos;s <b>Settings → Environment Variables</b>, add <code>RELAY_SECRET</code> with that value, then <b>Deployments → Redeploy</b>.</li>
+          <li>In Railway → <b>ringo-api → Variables</b>, add <code>MAIL_RELAY_URL</code> (the project&apos;s <code>https://…vercel.app</code> address) and <code>MAIL_RELAY_SECRET</code> (the same secret). Railway redeploys by itself.</li>
         </ol>
       )}
     </div>

@@ -4,7 +4,7 @@
 * Outlook / Microsoft 365: Microsoft Graph over HTTPS (OAuth, Mail.Send + Mail.Read).
 * SMTP/IMAP: any provider (Hostinger, cPanel, Titan...). Railway Hobby blocks mail ports, so
   when MAIL_RELAY_URL/MAIL_RELAY_SECRET are set, SMTP and IMAP go through the RINGO mail relay
-  (apps/mail-relay, a free Cloudflare Worker) over HTTPS instead of direct sockets.
+  (apps/mail-relay-vercel, a free Vercel function) over HTTPS instead of direct sockets.
 
 Tokens are encrypted at rest with RINGO_SECRET_KEY.
 """
@@ -157,18 +157,21 @@ def _relay(path: str, body: dict, timeout: float = 45.0) -> dict:
     except ValueError:
         data = {}
     if response.status_code == 401:
-        raise MailboxError("The mail relay rejected RINGO: MAIL_RELAY_SECRET doesn't match the Worker's RELAY_SECRET.")
+        raise MailboxError("The mail relay rejected RINGO: MAIL_RELAY_SECRET in Railway doesn't match RELAY_SECRET on the relay.")
     if response.status_code == 404 and not data:
-        raise MailboxError("MAIL_RELAY_URL doesn't point to the RINGO mail relay Worker.")
+        raise MailboxError("MAIL_RELAY_URL doesn't point to the RINGO mail relay.")
     if not data.get("ok"):
         kind = data.get("kind")
         error = str(data.get("error") or f"HTTP {response.status_code}")[:300]
         if kind == "auth":
             raise MailboxError(f"Mailbox login failed: check the email/password. ({error})")
         if kind == "connect":
+            if "proxy request failed" in error:
+                raise MailboxError("This mail server is on Cloudflare's network, which Cloudflare Workers can't reach "
+                                   "(Hostinger is). Use the Vercel mail relay instead (apps/mail-relay-vercel).")
             raise MailboxError(f"Couldn't reach the mail server: {error}")
         if kind == "config":
-            raise MailboxError("The mail relay Worker has no RELAY_SECRET set.")
+            raise MailboxError("The mail relay has no RELAY_SECRET set.")
         raise MailboxError(f"Mail relay error: {error}")
     return data
 

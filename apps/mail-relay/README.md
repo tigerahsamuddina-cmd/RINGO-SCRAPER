@@ -1,5 +1,9 @@
 # RINGO mail relay (free Cloudflare Worker)
 
+> **Use [`../mail-relay-vercel`](../mail-relay-vercel) for Hostinger.** Cloudflare Workers can't connect to
+> Cloudflare IP ranges, and Hostinger's mail servers are on Cloudflare's network. This Worker
+> still works for mail servers outside Cloudflare (Titan, Zoho paid, most cPanel hosts).
+
 Railway's Hobby plan blocks outgoing mail ports (25/465/587/2525), so RINGO can't talk to
 SMTP/IMAP mailboxes such as **Hostinger**, Titan or cPanel directly. This Worker runs on
 Cloudflare's free plan and passes mail on:
