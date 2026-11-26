@@ -1017,6 +1017,12 @@ def worker_tick() -> dict:
         if time.time() - _last_follow_up > 600:
             _last_follow_up = time.time()
             result["follow_ups"] = draft_follow_ups(db)
+    try:
+        from app.services import autopilot  # local import: autopilot imports this module
+
+        result["autopilot"] = autopilot.tick()
+    except Exception:  # Autopilot problems never stop sending
+        log.exception("autopilot tick failed")
     return result
 
 

@@ -24,9 +24,23 @@ from app.models.entities import (
     AIUsageDaily,
     ClientProfile,
     Signal,
+    AutopilotMission,
+    AutopilotEvent,
+    AutopilotBatch,
+    AutopilotReply,
+    AutopilotDecision,
+    AutopilotMeeting,
+    CalendarConnection,
 )
 
 __all__ = [
+    "AutopilotMission",
+    "AutopilotEvent",
+    "AutopilotBatch",
+    "AutopilotReply",
+    "AutopilotDecision",
+    "AutopilotMeeting",
+    "CalendarConnection",
     "CrmLink",
     "AIUsageDaily",
     "ClientProfile",

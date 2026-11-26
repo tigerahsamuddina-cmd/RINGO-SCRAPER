@@ -95,6 +95,14 @@ class Settings(BaseSettings):
     google_oauth_client_secret: str = ""
     microsoft_oauth_client_id: str = ""
     microsoft_oauth_client_secret: str = ""
+    # Autopilot meetings: calendars + video (all free tiers). Google reuses the Gmail OAuth client above.
+    zoom_oauth_client_id: str = ""
+    zoom_oauth_client_secret: str = ""
+    zoho_oauth_client_id: str = ""
+    zoho_oauth_client_secret: str = ""
+    zoho_accounts_url: str = "https://accounts.zoho.com"  # .in / .eu accounts are detected from the sign-in reply
+    calcom_webhook_secret: str = ""  # Cal.com -> Settings -> Developer -> Webhooks -> Secret
+    autopilot_enabled: bool = True
     reoon_api_key: str = ""  # free email verification (20/day)
     # RINGO CRM (Supabase) sync — manual buttons only. Values live in Railway Variables, never in code.
     crm_supabase_url: str = ""  # https://<project-ref>.supabase.co

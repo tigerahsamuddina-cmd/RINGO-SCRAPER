@@ -710,3 +710,142 @@ class CrmLink(Base):
     replies_logged: Mapped[list] = mapped_column(JSON, default=list, nullable=False)  # outreach message ids
     sent_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow, nullable=False)
     synced_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+
+
+# ============================================================== Autopilot (goal -> meetings)
+
+class AutopilotMission(Base):
+    """One goal ("book 10 meetings with roofers in Miami for X") that RINGO runs day by day.
+
+    Nothing is sent without a person approving it: Autopilot only finds, checks and drafts.
+    """
+
+    __tablename__ = "autopilot_missions"
+
+    id: Mapped[int] = mapped_column(Integer, primary_key=True)
+    name: Mapped[str] = mapped_column(String(160), nullable=False)
+    goal_text: Mapped[str] = mapped_column(Text, nullable=False)
+    # draft -> running <-> paused -> done | stopped
+    status: Mapped[str] = mapped_column(String(20), default="draft", nullable=False)
+    target_meetings: Mapped[int] = mapped_column(Integer, default=10, nullable=False)
+    deadline: Mapped[str | None] = mapped_column(String(10), nullable=True)  # YYYY-MM-DD
+    plan: Mapped[dict] = mapped_column(JSON, default=dict, nullable=False)  # editable plan (see autopilot.py)
+    campaign_id: Mapped[int | None] = mapped_column(ForeignKey("campaigns.id", ondelete="SET NULL"), nullable=True)
+    client_id: Mapped[int | None] = mapped_column(ForeignKey("client_profiles.id", ondelete="SET NULL"), nullable=True)
+    angles: Mapped[list] = mapped_column(JSON, default=list, nullable=False)  # [{key,name,pitch,sequence_id,weight,paused}]
+    state: Mapped[dict] = mapped_column(JSON, default=dict, nullable=False)  # working memory (searched ids, rates…)
+    busy: Mapped[str | None] = mapped_column(String(160), nullable=True)  # what it is doing right now
+    last_daily_run: Mapped[str | None] = mapped_column(String(10), nullable=True)  # YYYY-MM-DD (prospect time)
+    created_by_email: Mapped[str | None] = mapped_column(String(320), nullable=True)
+    launched_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+    finished_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow, nullable=False)
+    updated_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow, onupdate=utcnow, nullable=False)
+
+
+class AutopilotEvent(Base):
+    """'What Autopilot did' log line."""
+
+    __tablename__ = "autopilot_events"
+    __table_args__ = (Index("ix_autopilot_events_mission", "mission_id", "created_at"),)
+
+    id: Mapped[int] = mapped_column(Integer, primary_key=True)
+    mission_id: Mapped[int] = mapped_column(ForeignKey("autopilot_missions.id", ondelete="CASCADE"), nullable=False)
+    kind: Mapped[str] = mapped_column(String(30), nullable=False)  # found|people|wrote|sent|reply|meeting|learned|...
+    title: Mapped[str] = mapped_column(String(300), nullable=False)
+    detail: Mapped[str | None] = mapped_column(Text, nullable=True)
+    data: Mapped[dict] = mapped_column(JSON, default=dict, nullable=False)
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow, nullable=False)
+
+
+class AutopilotBatch(Base):
+    """A daily batch of drafted first emails waiting for approval."""
+
+    __tablename__ = "autopilot_batches"
+
+    id: Mapped[int] = mapped_column(Integer, primary_key=True)
+    mission_id: Mapped[int] = mapped_column(ForeignKey("autopilot_missions.id", ondelete="CASCADE"), nullable=False)
+    number: Mapped[int] = mapped_column(Integer, nullable=False)
+    message_ids: Mapped[list] = mapped_column(JSON, default=list, nullable=False)
+    status: Mapped[str] = mapped_column(String(20), default="pending", nullable=False)  # pending|approved|rejected
+    approved_count: Mapped[int] = mapped_column(Integer, default=0, nullable=False)
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow, nullable=False)
+    resolved_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+
+
+class AutopilotReply(Base):
+    """A prospect's reply, sorted by AI, with a suggested answer waiting for approval."""
+
+    __tablename__ = "autopilot_replies"
+
+    id: Mapped[int] = mapped_column(Integer, primary_key=True)
+    mission_id: Mapped[int] = mapped_column(ForeignKey("autopilot_missions.id", ondelete="CASCADE"), nullable=False)
+    message_id: Mapped[int] = mapped_column(ForeignKey("outreach_messages.id", ondelete="CASCADE"), nullable=False, unique=True)
+    # interested|question|meeting_time|not_now|not_interested|out_of_office|referral|unsubscribe|other
+    category: Mapped[str] = mapped_column(String(30), default="other", nullable=False)
+    summary: Mapped[str | None] = mapped_column(String(400), nullable=True)
+    proposed_time: Mapped[str | None] = mapped_column(String(40), nullable=True)  # ISO time the prospect agreed to
+    slots: Mapped[list] = mapped_column(JSON, default=list, nullable=False)  # ISO starts offered in the draft
+    subject: Mapped[str | None] = mapped_column(String(300), nullable=True)
+    body: Mapped[str | None] = mapped_column(Text, nullable=True)
+    status: Mapped[str] = mapped_column(String(20), default="pending", nullable=False)  # pending|sent|dismissed|failed|info
+    error: Mapped[str | None] = mapped_column(Text, nullable=True)
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow, nullable=False)
+    handled_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+
+
+class AutopilotDecision(Base):
+    """Something Autopilot wants to change. It always asks first."""
+
+    __tablename__ = "autopilot_decisions"
+
+    id: Mapped[int] = mapped_column(Integer, primary_key=True)
+    mission_id: Mapped[int] = mapped_column(ForeignKey("autopilot_missions.id", ondelete="CASCADE"), nullable=False)
+    kind: Mapped[str] = mapped_column(String(30), nullable=False)  # angle_shift|expand_area|confirm_meeting|goal_reached
+    title: Mapped[str] = mapped_column(String(300), nullable=False)
+    detail: Mapped[str | None] = mapped_column(Text, nullable=True)
+    payload: Mapped[dict] = mapped_column(JSON, default=dict, nullable=False)
+    status: Mapped[str] = mapped_column(String(20), default="pending", nullable=False)  # pending|accepted|rejected
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow, nullable=False)
+    resolved_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+
+
+class AutopilotMeeting(Base):
+    """A booked meeting (from a Cal.com booking or a reply the team confirmed)."""
+
+    __tablename__ = "autopilot_meetings"
+
+    id: Mapped[int] = mapped_column(Integer, primary_key=True)
+    mission_id: Mapped[int | None] = mapped_column(ForeignKey("autopilot_missions.id", ondelete="SET NULL"), nullable=True)
+    lead_id: Mapped[int | None] = mapped_column(ForeignKey("leads.id", ondelete="SET NULL"), nullable=True)
+    message_id: Mapped[int | None] = mapped_column(ForeignKey("outreach_messages.id", ondelete="SET NULL"), nullable=True)
+    email: Mapped[str] = mapped_column(String(320), nullable=False)
+    name: Mapped[str | None] = mapped_column(String(200), nullable=True)
+    company: Mapped[str | None] = mapped_column(String(240), nullable=True)
+    start_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+    end_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+    source: Mapped[str] = mapped_column(String(20), default="reply", nullable=False)  # calcom|reply|manual
+    calendar_provider: Mapped[str | None] = mapped_column(String(20), nullable=True)  # google|zoho|calcom
+    video_provider: Mapped[str | None] = mapped_column(String(20), nullable=True)  # meet|zoom|zoho|calcom
+    event_id: Mapped[str | None] = mapped_column(String(300), nullable=True)
+    join_url: Mapped[str | None] = mapped_column(String(600), nullable=True)
+    external_id: Mapped[str | None] = mapped_column(String(200), nullable=True, unique=True)  # cal.com booking uid
+    status: Mapped[str] = mapped_column(String(20), default="booked", nullable=False)  # booked|cancelled|done|no_show
+    note: Mapped[str | None] = mapped_column(Text, nullable=True)
+    crm_logged: Mapped[bool] = mapped_column(Boolean, default=False, nullable=False)
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow, nullable=False)
+
+
+class CalendarConnection(Base):
+    """Google Calendar, Zoom or Zoho Calendar account used to check free times and book meetings."""
+
+    __tablename__ = "calendar_connections"
+
+    id: Mapped[int] = mapped_column(Integer, primary_key=True)
+    provider: Mapped[str] = mapped_column(String(20), nullable=False, unique=True)  # google | zoom | zoho
+    email: Mapped[str | None] = mapped_column(String(320), nullable=True)
+    secret: Mapped[str | None] = mapped_column(Text, nullable=True)  # encrypted OAuth tokens
+    settings: Mapped[dict] = mapped_column(JSON, default=dict, nullable=False)  # calendar id, api host (no secrets)
+    status: Mapped[str] = mapped_column(String(20), default="active", nullable=False)  # active | error
+    last_error: Mapped[str | None] = mapped_column(Text, nullable=True)
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow, nullable=False)
