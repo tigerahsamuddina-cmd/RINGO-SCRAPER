@@ -55,7 +55,7 @@ WEBSITE_FILTERS = {
 }
 FREE_DISCOVERY_PROVIDERS = ["OpenStreetMap / Overpass", "Overture Maps"]
 ALL_DISCOVERY_PROVIDERS = FREE_DISCOVERY_PROVIDERS + ["Geoapify", "Foursquare Places"]
-VIEWS = {"overview", "campaigns", "leads", "pipeline", "audits", "activity", "providers", "settings", "signals", "outreach"}
+VIEWS = {"overview", "campaigns", "leads", "pipeline", "audits", "activity", "providers", "settings", "signals", "outreach", "autopilot"}
 
 
 class AssistantError(RuntimeError):
@@ -843,7 +843,7 @@ Actions (the user must approve them; they do NOT run until approved):
 - create_sequence {{campaign_id, name, title_keywords?: ["owner","ceo",..], brief?: "goal / offer angle / CTA", client?, steps?: [{{wait_days, goal}}]}}: email sequence that targets people by job title (uses all connected inboxes)
 - draft_emails {{sequence_id (or "new" right after create_sequence), limit? (max 25)}}: AI writes personalised drafts for review
 UI (run in the browser instantly):
-- open_view {{view: overview|campaigns|leads|pipeline|audits|activity|providers|settings|signals|outreach, campaign_id?}}
+- open_view {{view: overview|campaigns|leads|pipeline|audits|activity|providers|settings|signals|outreach|autopilot, campaign_id?}}
 - open_lead {{lead_id}}
 - export_csv {{campaign_id}}
 

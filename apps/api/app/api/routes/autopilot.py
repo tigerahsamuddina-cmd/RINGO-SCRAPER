@@ -138,6 +138,19 @@ def delete(mission_id: int, db: Session = Depends(get_db), _user: User = Depends
     db.commit()
 
 
+class AngleIn(BaseModel):
+    paused: bool
+
+
+@router.post("/missions/{mission_id}/angles/{key}")
+def angle(mission_id: int, key: str, payload: AngleIn, db: Session = Depends(get_db),
+          _user: User = Depends(get_current_user)):
+    try:
+        return svc.mission_dict(db, svc.set_angle_paused(db, _mission(db, mission_id), key, payload.paused), full=True)
+    except svc.AutopilotError as exc:
+        raise _fail(exc) from exc
+
+
 # ------------------------------------------------------------------ approvals
 
 @router.get("/missions/{mission_id}/approvals")

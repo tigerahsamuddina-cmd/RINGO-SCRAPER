@@ -14,7 +14,7 @@ import {
   X, XCircle, Zap, Phone, ExternalLink, BriefcaseBusiness, Copy,
   SlidersHorizontal, Network, CalendarDays, Layers3, LogOut,
   Moon, Sun, Trash2, Settings, Type, Palette, Pencil, Ban, Bot,
-  Command, Kanban, House, Radar, Send, Upload,
+  Command, Kanban, House, Radar, Rocket, Send, Upload,
 } from "lucide-react";
 import { RingoAuthGate, useRingoAuth, ringoApi, ringoDownload, AccessManagement } from "./ringo-auth";
 import { AreaChart, MiniBars, ProgressRing, Sparkline } from "./ringo-charts";
@@ -25,12 +25,13 @@ import type { AIUsageItem, OutreachStage, PaletteAction } from "./ringo-workspac
 import { RingoAssistant } from "./ringo-assistant";
 import { RingoSignals } from "./ringo-signals";
 import { RingoOutreach } from "./ringo-outreach";
+import { RingoAutopilot } from "./ringo-autopilot";
 import { ImportLeadsModal } from "./ringo-import";
 import { CrmChip, CrmLeadPanel, CrmSendDialog, CrmSyncButton, useCrmLinks } from "./ringo-crm";
 import type { CrmLink, CrmTarget } from "./ringo-crm";
 import type { AssistantActionResult, AssistantClientAction, AssistantHandle } from "./ringo-assistant";
 
-type View = "assistant" | "signals" | "outreach" | "overview" | "campaigns" | "leads" | "pipeline" | "audits" | "activity" | "providers" | "actors" | "access" | "settings";
+type View = "assistant" | "autopilot" | "signals" | "outreach" | "overview" | "campaigns" | "leads" | "pipeline" | "audits" | "activity" | "providers" | "actors" | "access" | "settings";
 
 type Campaign = {
   id: number;
@@ -926,7 +927,7 @@ function DashboardWorkspace() {
     document.documentElement.dataset.fontStyle = nextFontStyle;
     document.documentElement.dataset.density = nextDensity;
     const urlView = new URLSearchParams(window.location.search).get("view");
-    if (urlView === "outreach" || urlView === "signals") setActiveView(urlView);
+    if (urlView === "outreach" || urlView === "signals" || urlView === "autopilot") setActiveView(urlView);
   }, []);
 
   function applyTheme(nextTheme: "light" | "dark" | "night") {
@@ -2511,7 +2512,7 @@ function DashboardWorkspace() {
   function handleAssistantClientAction(action: AssistantClientAction) {
     if (action.tool === "open_view" && action.view) {
       if (action.campaign_id) setActiveId(action.campaign_id);
-      const allowed: View[] = ["overview", "campaigns", "leads", "pipeline", "audits", "activity", "providers", "settings", "signals", "outreach"];
+      const allowed: View[] = ["overview", "campaigns", "leads", "pipeline", "audits", "activity", "providers", "settings", "signals", "outreach", "autopilot"];
       if (allowed.includes(action.view as View)) setActiveView(action.view as View);
     } else if (action.tool === "open_lead" && action.lead_id) {
       if (action.campaign_id) setActiveId(action.campaign_id);
@@ -2535,6 +2536,10 @@ function DashboardWorkspace() {
     assistant: {
       title: "RINGO AI",
       subtitle: "Ask, search or give RINGO AI a task.",
+    },
+    autopilot: {
+      title: "Autopilot",
+      subtitle: "Your AI SDR: one goal in, booked meetings out. You approve every send.",
     },
     outreach: {
       title: "Outreach",
@@ -2591,6 +2596,7 @@ function DashboardWorkspace() {
   const railItems: { id: View; label: string; icon: LucideIcon }[] = [
     { id: "overview", label: "Overview", icon: House },
     { id: "assistant", label: "RINGO AI", icon: Bot },
+    { id: "autopilot", label: "Autopilot", icon: Rocket },
     { id: "signals", label: "Signals", icon: Radar },
     { id: "outreach", label: "Outreach", icon: Send },
     { id: "campaigns", label: "Campaigns", icon: Target },
@@ -2831,7 +2837,7 @@ function DashboardWorkspace() {
                 ))}
               </nav>
             </div>
-          ) : activeView === "assistant" || activeView === "signals" || activeView === "outreach" ? null : (
+          ) : activeView === "assistant" || activeView === "signals" || activeView === "outreach" || activeView === "autopilot" ? null : (
             <div className="page-heading">
               <div>
                 <div className="eyebrow"><span className="eyebrow-dot" /> RINGO WORKSPACE <span className="eyebrow-divider">/</span> {currentPage.title.toUpperCase()}</div>
@@ -4521,6 +4527,10 @@ function DashboardWorkspace() {
               onOpenCampaign={(id) => { setActiveId(id); setActiveView("leads"); }}
               onChanged={() => { void refreshOverview(); if (activeId !== null) void refreshCampaign(activeId); }}
             />
+          )}
+
+          {activeView === "autopilot" && (
+            <RingoAutopilot onOpenLead={(leadId) => { setActiveView("leads"); setSelectedLead(leadId); }} />
           )}
 
           {activeView === "outreach" && (

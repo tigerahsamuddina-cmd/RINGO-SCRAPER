@@ -417,6 +417,28 @@ def update_mission(db: Session, mission: AutopilotMission, data: dict) -> Autopi
     return mission
 
 
+def set_angle_paused(db: Session, mission: AutopilotMission, key: str, paused: bool) -> AutopilotMission:
+    angles = [dict(a) for a in mission.angles or []]
+    target = next((a for a in angles if a["key"] == key), None)
+    if target is None:
+        raise AutopilotError("Angle not found.")
+    if paused and sum(1 for a in angles if not a.get("paused")) <= 1:
+        raise AutopilotError("Keep at least one angle running.")
+    live = [a for a in angles if not a.get("paused") and a is not target]
+    target["paused"] = paused
+    if not paused:
+        target["weight"] = round(1 / (len(live) + 1), 3)
+    seq = db.get(OutreachSequence, target.get("sequence_id")) if target.get("sequence_id") else None
+    if seq is not None and mission.status == "running":
+        seq.status = "paused" if paused else "active"
+    mission.angles = _normalize_weights(angles)
+    _event(db, mission, "changed", f"Angle {key} {'paused' if paused else 'back on'}",
+           f"{target['name']}: {'no new emails use it' if paused else 'gets a share of new emails again'}.")
+    db.commit()
+    db.refresh(mission)
+    return mission
+
+
 def _targeting(plan: dict) -> dict:
     return {"country": plan.get("country") or None, "states": plan.get("states") or [],
             "cities": plan.get("cities") or [], "keywords": plan.get("keywords") or [],

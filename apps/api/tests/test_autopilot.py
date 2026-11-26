@@ -435,3 +435,20 @@ def test_mission_api_flow(brain):
     listed = client.get("/api/autopilot/missions").json()
     assert listed[0]["id"] == mission["id"] and "needs" in listed[0]
     assert client.delete(f"/api/autopilot/missions/{mission['id']}").status_code == 204
+
+
+def test_pause_and_resume_angle(brain):
+    with SessionLocal() as db:
+        mission = _launched(db, brain)
+        mission_id, seq_b = mission.id, mission.angles[1]["sequence_id"]
+    paused = client.post(f"/api/autopilot/missions/{mission_id}/angles/B", json={"paused": True})
+    assert paused.status_code == 200, paused.text
+    angles = {a["key"]: a for a in paused.json()["angles"]}
+    assert angles["B"]["paused"] and angles["B"]["weight"] == 0 and abs(angles["A"]["weight"] + angles["C"]["weight"] - 1) < 0.01
+    with SessionLocal() as db:
+        assert db.get(OutreachSequence, seq_b).status == "paused"
+    client.post(f"/api/autopilot/missions/{mission_id}/angles/A", json={"paused": True})
+    last = client.post(f"/api/autopilot/missions/{mission_id}/angles/C", json={"paused": True})
+    assert last.status_code == 422  # keep one running
+    back = client.post(f"/api/autopilot/missions/{mission_id}/angles/B", json={"paused": False}).json()
+    assert {a["key"]: a for a in back["angles"]}["B"]["weight"] > 0
