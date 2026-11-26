@@ -36,6 +36,11 @@ from app.services.decision_makers import (
 )
 from app.services.discovery import run_discovery_job
 from app.services.getprospect import GetProspectProvider
+from app.services.people_data_labs import (
+    PeopleDataLabsProvider,
+    MAX_COMPANIES_PER_ACTION,
+    MAX_PROFILES_PER_COMPANY,
+)
 from app.services.providers.apify import ApifyProvider, ApifyProviderError
 from app.services.providers.hunter import HunterProvider, HunterProviderError, normalize_domain as hunter_normalize_domain
 from app.services.email_finder import (
@@ -1563,37 +1568,49 @@ def enrich_campaign_decision_makers(
     lead_id: int | None = Query(default=None, ge=1),
     lead_ids: list[int] | None = Query(default=None),
     force_refresh: bool = Query(default=False),
+    provider: str = Query(default="getprospect", min_length=1, max_length=20),
     db: Session = Depends(get_db),
 ):
-    """Enrich existing campaign leads with decision-makers only."""
+    """Enrich campaign leads using exactly one people-search provider selected by the user."""
 
-    if not settings.getprospect_api_key:
-        raise HTTPException(
-            status_code=503,
-            detail="GetProspect API key is not configured",
-        )
+    selected_provider = provider.strip().casefold()
+    if selected_provider not in {"getprospect", "pdl"}:
+        raise HTTPException(422, "Choose GetProspect or People Data Labs.")
+
+    if selected_provider == "getprospect" and not settings.getprospect_api_key:
+        raise HTTPException(status_code=503, detail="GetProspect API key is not configured.")
+    if selected_provider == "pdl" and not settings.peopledatalabs_api_key:
+        raise HTTPException(status_code=503, detail="People Data Labs API key is not configured.")
 
     campaign = db.get(Campaign, campaign_id)
     if not campaign:
         raise HTTPException(404, "Campaign not found")
 
+    company_action_limit = MAX_COMPANIES_PER_ACTION if selected_provider == "pdl" else 25
     leads_query = select(Lead).where(Lead.campaign_id == campaign_id)
     if lead_id is not None and lead_ids is not None:
         raise HTTPException(422, "Use either lead_id or lead_ids, not both.")
     if lead_ids is not None:
         selected_ids = list(dict.fromkeys(lead_ids))
-        if not selected_ids or len(selected_ids) > 25 or any(value < 1 for value in selected_ids):
-            raise HTTPException(422, "Select between 1 and 25 valid company IDs.")
+        if (
+            not selected_ids
+            or len(selected_ids) > company_action_limit
+            or any(value < 1 for value in selected_ids)
+        ):
+            raise HTTPException(
+                422,
+                f"Select between 1 and {company_action_limit} valid company IDs for this provider.",
+            )
         leads_query = leads_query.where(Lead.id.in_(selected_ids)).order_by(
             Lead.score.desc(), Lead.company_name.asc()
         )
     elif lead_id is not None:
-        # Single-company enrichment is always scoped to the requested campaign.
         leads_query = leads_query.where(Lead.id == lead_id)
     else:
+        safe_limit = min(limit, company_action_limit) if selected_provider == "pdl" else limit
         leads_query = leads_query.order_by(
             Lead.score.desc(), Lead.company_name.asc()
-        ).limit(limit)
+        ).limit(safe_limit)
 
     leads = list(db.scalars(leads_query).all())
     if lead_id is not None and not leads:
@@ -1604,23 +1621,19 @@ def enrich_campaign_decision_makers(
     targeting = campaign.targeting or {}
     titles = targeting.get("decision_maker_titles") or None
     departments = targeting.get("decision_maker_departments") or None
-
     try:
-        max_contacts = int(
-            targeting.get("max_decision_makers_per_company", 3)
-        )
+        max_contacts = int(targeting.get("max_decision_makers_per_company", 3))
     except (TypeError, ValueError):
         max_contacts = 3
-
     max_contacts = max(1, min(max_contacts, 10))
+    if selected_provider == "pdl":
+        max_contacts = min(max_contacts, MAX_PROFILES_PER_COMPANY)
 
     candidates = []
     candidate_leads = []
-
     for lead in leads:
         if not lead.website:
             continue
-
         candidates.append({
             "company_name": lead.company_name,
             "website": lead.website,
@@ -1631,11 +1644,7 @@ def enrich_campaign_decision_makers(
             "country": lead.country,
             "phones": list(lead.phones or []),
             "emails": list(lead.emails or []),
-
-            # Keep existing contacts separate. GetProspect should return
-            # only newly discovered decision-makers for this candidate.
             "decision_makers": [],
-
             "industry_match": lead.industry_match,
             "location_match": lead.location_match,
             "description": lead.description,
@@ -1644,7 +1653,9 @@ def enrich_campaign_decision_makers(
         })
         candidate_leads.append(lead)
 
-    report = GetProspectProvider().enrich_candidates(
+    # This is deliberately a single-adapter branch, never a provider waterfall.
+    adapter = PeopleDataLabsProvider() if selected_provider == "pdl" else GetProspectProvider()
+    report = adapter.enrich_candidates(
         candidates,
         job_titles=titles,
         departments=departments,
@@ -1654,32 +1665,17 @@ def enrich_campaign_decision_makers(
     )
 
     updated_leads = 0
-
     for lead, candidate in zip(candidate_leads, candidates):
         existing_people = lead.decision_makers or []
         discovered_people = candidate.get("decision_makers") or []
-
-        # Apply the campaign limit to newly discovered contacts only.
-        new_people = merge_decision_makers(
-            [],
-            discovered_people,
-            limit=max_contacts,
-        )
-
-        # Preserve every existing contact. The merge limit is deliberately
-        # large enough for all existing and newly discovered unique contacts.
+        new_people = merge_decision_makers([], discovered_people, limit=max_contacts)
         merged_people = merge_decision_makers(
             existing_people,
             new_people,
-            limit=max(
-                len(existing_people) + len(new_people),
-                max_contacts,
-            ),
+            limit=max(len(existing_people) + len(new_people), max_contacts),
         )
-
         if merged_people != existing_people:
             lead.decision_makers = merged_people
-
             score, status, notes = score_lead(
                 {
                     **ai_fields(lead),
@@ -1699,9 +1695,8 @@ def enrich_campaign_decision_makers(
                 decision_maker_titles=titles,
                 decision_maker_departments=departments,
                 target_industries=targeting.get("industries") or None,
-                company_sizes=(campaign.targeting or {}).get("company_sizes") or None,
+                company_sizes=targeting.get("company_sizes") or None,
             )
-
             lead.score = score
             lead.status = status
             lead.validation_notes = notes
@@ -1709,16 +1704,15 @@ def enrich_campaign_decision_makers(
             updated_leads += 1
 
     db.commit()
-
     return {
         "campaign_id": campaign_id,
+        "provider": "People Data Labs" if selected_provider == "pdl" else "GetProspect",
         "companies_considered": len(leads),
         "companies_with_websites": len(candidates),
         "decision_makers_found": report.get("people_found", 0),
         "updated_leads": updated_leads,
         "provider_report": report,
     }
-
 
 @router.post("/{campaign_id}/firmographics")
 def enrich_campaign_firmographics(

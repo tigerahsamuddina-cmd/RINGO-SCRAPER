@@ -115,7 +115,11 @@ class DiscoveryJob(Base):
     campaign: Mapped[Campaign] = relationship(back_populates="jobs")
 
 class GetProspectSearchCache(Base):
-    """Persistent cross-campaign cache for GetProspect People Search."""
+    """Persistent cross-campaign cache for people search providers.
+
+    Provider identity is included in criteria_key so PDL and GetProspect records
+    can never share cache entries.
+    """
 
     __tablename__ = "getprospect_search_cache"
     __table_args__ = (

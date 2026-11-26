@@ -455,3 +455,138 @@ def test_decision_maker_selected_search_rejects_cross_campaign_and_oversized_sel
     assert cross_campaign.status_code == 404
     assert oversized.status_code == 422
     assert provider_calls == []
+
+
+
+def test_decision_maker_endpoint_uses_only_selected_pdl_provider(monkeypatch):
+    monkeypatch.setattr(campaigns.settings, "peopledatalabs_api_key", "test-pdl-key")
+
+    called = []
+
+    class FakePeopleDataLabsProvider:
+        def enrich_candidates(self, candidates, **kwargs):
+            called.append("pdl")
+            candidates[0]["decision_makers"] = [{
+                "name": "PDL Selected CEO",
+                "title": "CEO",
+                "linkedin_url": "https://www.linkedin.com/in/pdl-selected-ceo",
+                "confidence": 0.75,
+                "source_name": "People Data Labs",
+            }]
+            return {
+                "attempted": len(candidates),
+                "companies_matched": len(candidates),
+                "people_found": 1,
+                "errors": 0,
+                "skipped": 0,
+                "cache_hits": 0,
+                "cache_misses": 1,
+                "api_requests": 1,
+                "api_people_returned": 1,
+                "estimated_credits": 1,
+                "max_people_per_company": kwargs["max_people_per_company"],
+            }
+
+    class FailIfGetProspectRuns:
+        def enrich_candidates(self, *args, **kwargs):
+            raise AssertionError("GetProspect must not run when PDL is selected.")
+
+    monkeypatch.setattr(campaigns, "PeopleDataLabsProvider", FakePeopleDataLabsProvider)
+    monkeypatch.setattr(campaigns, "GetProspectProvider", FailIfGetProspectRuns)
+
+    with TestClient(app) as client:
+        with SessionLocal() as db:
+            campaign = Campaign(
+                name="PDL Decision Maker Test",
+                industry="HVAC",
+                location="Houston, Texas",
+                targeting={"max_decision_makers_per_company": 10},
+            )
+            db.add(campaign)
+            db.flush()
+            lead = Lead(
+                campaign_id=campaign.id,
+                dedupe_key="pdl-selected-company",
+                company_name="Selected HVAC Company",
+                website="https://selected-hvac.example",
+                domain="selected-hvac.example",
+                industry="HVAC",
+                country="United States",
+                phones=[],
+                emails=[],
+                decision_makers=[],
+                source_names=["test"],
+                source_urls=[],
+                validation_notes=[],
+                industry_match=True,
+                location_match=True,
+                score=70,
+                status="needs_review",
+            )
+            db.add(lead)
+            db.commit()
+            campaign_id, lead_id = campaign.id, lead.id
+
+        response = client.post(
+            f"/api/campaigns/{campaign_id}/decision-makers",
+            params={"lead_id": lead_id, "provider": "pdl"},
+        )
+
+    assert response.status_code == 200, response.text
+    result = response.json()
+    assert result["provider"] == "People Data Labs"
+    assert result["provider_report"]["max_people_per_company"] == 3
+    assert result["decision_makers_found"] == 1
+    assert called == ["pdl"]
+
+
+def test_pdl_decision_maker_endpoint_rejects_selections_over_eight(monkeypatch):
+    monkeypatch.setattr(campaigns.settings, "peopledatalabs_api_key", "test-pdl-key")
+    calls = []
+
+    class FakePeopleDataLabsProvider:
+        def enrich_candidates(self, candidates, **kwargs):
+            calls.append(len(candidates))
+            return {"attempted": len(candidates), "errors": 0}
+
+    monkeypatch.setattr(campaigns, "PeopleDataLabsProvider", FakePeopleDataLabsProvider)
+
+    with TestClient(app) as client:
+        with SessionLocal() as db:
+            campaign = Campaign(name="PDL Selection Limit", industry="HVAC", location="Houston, Texas")
+            db.add(campaign)
+            db.flush()
+            leads = []
+            for index in range(9):
+                lead = Lead(
+                    campaign_id=campaign.id,
+                    dedupe_key=f"pdl-selection-{index}",
+                    company_name=f"PDL HVAC Company {index}",
+                    website=f"https://pdl-company-{index}.example",
+                    domain=f"pdl-company-{index}.example",
+                    industry="HVAC",
+                    country="United States",
+                    phones=[],
+                    emails=[],
+                    decision_makers=[],
+                    source_names=["test"],
+                    source_urls=[],
+                    validation_notes=[],
+                    industry_match=True,
+                    location_match=True,
+                    score=70-index,
+                    status="needs_review",
+                )
+                db.add(lead)
+                leads.append(lead)
+            db.commit()
+            campaign_id = campaign.id
+            lead_ids = [lead.id for lead in leads]
+
+        response = client.post(
+            f"/api/campaigns/{campaign_id}/decision-makers",
+            params=[("provider", "pdl")] + [("lead_ids", str(value)) for value in lead_ids],
+        )
+
+    assert response.status_code == 422
+    assert calls == []

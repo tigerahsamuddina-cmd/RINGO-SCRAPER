@@ -3307,3 +3307,11 @@ html:is([data-theme="dark"], [data-theme="night"]) .people-count-button strong,
 html:is([data-theme="dark"], [data-theme="night"]) .people-count-button .people-preview b { color: #eef3f9; }
 html:is([data-theme="dark"], [data-theme="night"]) .people-count-button .people-preview small,
 html:is([data-theme="dark"], [data-theme="night"]) .people-count-button > svg { color: #94a3b8; }
+ 
+.decision-maker-provider-control { display:flex; flex-direction:column; justify-content:center; gap:3px; min-width:145px; }
+.decision-maker-provider-control span { color:var(--text-secondary); font-size:8px; font-weight:800; letter-spacing:.7px; }
+.decision-maker-provider-control select { min-width:145px; max-width:175px; padding:8px 10px; border:1px solid var(--border); border-radius:8px; background:var(--surface-elevated); color:var(--text-primary); font-size:11px; }
+@media (max-width:700px) {
+  .decision-maker-provider-control { width:100%; }
+  .decision-maker-provider-control select { width:100%; max-width:none; }
+}

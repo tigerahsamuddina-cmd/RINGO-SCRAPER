@@ -34,6 +34,9 @@ class Settings(BaseSettings):
     email_finder_negative_cache_hours: int = 24
     email_finder_timeout_seconds: float = 20.0
     getprospect_cache_ttl_days: int = 30
+    peopledatalabs_api_key: str = ""
+    peopledatalabs_cache_ttl_days: int = 30
+    peopledatalabs_timeout_seconds: float = 20.0
 
     osm_user_agent: str = "RINGO-SCRAPER/0.1 (local business discovery; configure contact email)"
     nominatim_url: str = "https://nominatim.openstreetmap.org/search"

@@ -696,6 +696,7 @@ function DashboardWorkspace() {
   const [running, setRunning] = useState(false);
   const [enrichingDecisionMakers, setEnrichingDecisionMakers] = useState(false);
   const [decisionMakerMessage, setDecisionMakerMessage] = useState("");
+  const [selectedDecisionMakerProvider, setSelectedDecisionMakerProvider] = useState<"getprospect" | "pdl">("getprospect");
   const [analyzingAI, setAnalyzingAI] = useState(false);
   const [aiMessage, setAiMessage] = useState("");
   const [insights, setInsights] = useState<CampaignInsights | null>(null);
@@ -2107,12 +2108,10 @@ function DashboardWorkspace() {
     if (!canSelectLeads || campaignId === null || selectedLeadIds.length === 0 || enrichingDecisionMakerSelection) return;
     if (findingHunterPersonKey !== null || enrichingDecisionMakers || enrichingDecisionMakerLeadId !== null || enrichingHunter || enrichingHunterLeadId !== null || enrichingHunterSelection || running || activeJob) return;
 
-    const getProspectReady = providers.some(
-      (provider) => provider.name === "GetProspect People Search" &&
-        provider.implemented && provider.configured
-    );
-    if (!getProspectReady) {
-      setDecisionMakerSelectionMessage("GetProspect is not configured on the RINGO API.");
+    const providerLabel = selectedDecisionMakerProvider === "pdl" ? "People Data Labs" : "GetProspect People Search";
+    const providerReady = providers.some((provider) => provider.name === providerLabel && provider.implemented && provider.configured);
+    if (!providerReady) {
+      setDecisionMakerSelectionMessage(providerLabel + " is not configured on the RINGO API.");
       return;
     }
 
@@ -2123,17 +2122,24 @@ function DashboardWorkspace() {
       setDecisionMakerSelectionMessage("Some selected prospects are no longer in this campaign. Clear the selection and try again.");
       return;
     }
-
     const withWebsite = selectedLeads.filter((lead) => Boolean(lead.website));
     if (withWebsite.length === 0) {
-      setDecisionMakerSelectionMessage("None of the selected companies has a website to search with GetProspect.");
+      setDecisionMakerSelectionMessage("None of the selected companies has a website to search with " + providerLabel + ".");
+      return;
+    }
+    if (selectedDecisionMakerProvider === "pdl" && withWebsite.length > 8) {
+      setDecisionMakerSelectionMessage("PDL allows up to 8 companies per search. Reduce your selection and try again.");
       return;
     }
 
     const confirmed = window.confirm(
-      forceRefresh
-        ? `Bypass the saved GetProspect cache and run a fresh People Search for ${withWebsite.length} selected companies with websites? The new response will replace their cached results. This sends a new provider request and may use credits depending on your GetProspect plan. Continue?`
-        : `Search GetProspect for decision-makers at ${selectedLeads.length} selected companies? ${withWebsite.length} have websites. Cached results are reused where available; credit usage depends on your GetProspect plan. Continue?`
+      selectedDecisionMakerProvider === "pdl"
+        ? (forceRefresh
+          ? `Run a fresh People Data Labs search for ${withWebsite.length} companies? Up to 3 profile credits per company (maximum ${withWebsite.length * 3}) may be used. This bypasses cached results. No email or phone data is requested. Continue?`
+          : `Search People Data Labs for ${withWebsite.length} selected companies? Up to 3 profile credits per company (maximum ${withWebsite.length * 3}) may be used. Cached results are reused. No email or phone data is requested. Continue?`)
+        : (forceRefresh
+          ? `Bypass the saved GetProspect cache and run a fresh People Search for ${withWebsite.length} selected companies? This may use credits depending on your GetProspect plan. Continue?`
+          : `Search GetProspect for decision-makers at ${withWebsite.length} selected companies? Cached results are reused where available; usage depends on your plan. Continue?`)
     );
     if (!confirmed) return;
 
@@ -2142,8 +2148,9 @@ function DashboardWorkspace() {
     setDecisionMakerSelectionMessage("");
     setError("");
     try {
-      const leadQuery = selectedLeadIds.map((id) => `lead_ids=${encodeURIComponent(id)}`).join("&");
+      const leadQuery = selectedLeads.filter((lead) => lead.website).map((lead) => `lead_ids=${encodeURIComponent(lead.id)}`).join("&");
       const result = await api<{
+        provider: string;
         companies_considered: number;
         companies_with_websites: number;
         decision_makers_found: number;
@@ -2157,20 +2164,20 @@ function DashboardWorkspace() {
           api_people_returned?: number;
           people_accepted_from_api?: number;
           people_rejected_company_mismatch?: number;
-          people_rejected_company_domain_missing?: number;
-          people_rejected_company_domain_mismatch?: number;
-          people_rejected_company_name_mismatch?: number;
-          people_rejected_ambiguous_company_match?: number;
+          estimated_credits?: number;
         };
-      }>(`/campaigns/${campaignId}/decision-makers?${leadQuery}&force_refresh=${forceRefresh}`, { method: "POST" });
+      }>(`/campaigns/${campaignId}/decision-makers?${leadQuery}&force_refresh=${forceRefresh}&provider=${selectedDecisionMakerProvider}`, { method: "POST" });
 
       await Promise.all([refreshCampaign(campaignId), refreshOverview()]);
       const report = result.provider_report || {};
+      const usage = selectedDecisionMakerProvider === "pdl"
+        ? ` Estimated PDL profile credits: ${report.estimated_credits ?? 0}.`
+        : "";
       setDecisionMakerSelectionMessage(
-        `${forceRefresh ? "Fresh GetProspect search" : "GetProspect"} processed ${result.companies_considered} selected companies (${result.companies_with_websites} with websites): found ${result.decision_makers_found} decision-maker(s) and updated ${result.updated_leads} lead record(s). Cached: ${report.cache_hits ?? 0}; API requests: ${report.api_requests ?? 0}; API profiles returned: ${report.api_people_returned ?? 0}; accepted: ${report.people_accepted_from_api ?? 0}; company mismatches: ${report.people_rejected_company_mismatch ?? 0} (domain missing: ${report.people_rejected_company_domain_missing ?? 0}, domain mismatch: ${report.people_rejected_company_domain_mismatch ?? 0}, name mismatch: ${report.people_rejected_company_name_mismatch ?? 0}, ambiguous: ${report.people_rejected_ambiguous_company_match ?? 0}); skipped: ${report.skipped ?? 0}; errors: ${report.errors ?? 0}.`
+        `${result.provider} processed ${result.companies_considered} selected companies (${result.companies_with_websites} with websites): found ${result.decision_makers_found} decision-maker(s) and updated ${result.updated_leads} lead record(s). Cached: ${report.cache_hits ?? 0}; API requests: ${report.api_requests ?? 0}; profiles returned: ${report.api_people_returned ?? 0}; accepted: ${report.people_accepted_from_api ?? 0}; company mismatches: ${report.people_rejected_company_mismatch ?? 0}; skipped: ${report.skipped ?? 0}; errors: ${report.errors ?? 0}.${usage}`
       );
     } catch (err) {
-      setDecisionMakerSelectionMessage(err instanceof Error ? err.message : "GetProspect could not search the selected companies.");
+      setDecisionMakerSelectionMessage(err instanceof Error ? err.message : providerLabel + " could not search the selected companies.");
     } finally {
       setEnrichingDecisionMakerSelection(false);
       setForceRefreshingDecisionMakerSelection(false);
@@ -2182,49 +2189,34 @@ function DashboardWorkspace() {
     if (!campaignId || !lead.id || !lead.website) return;
     if (enrichingDecisionMakerSelection || enrichingHunterSelection) return;
 
-    const getProspectReady = providers.some(
-      (provider) => provider.name === "GetProspect People Search" &&
-        provider.implemented && provider.configured
-    );
-    if (!getProspectReady) {
-      setDecisionMakerLeadMessages((current) => ({
-        ...current,
-        [lead.id]: "GetProspect is not configured on the RINGO API.",
-      }));
+    const providerLabel = selectedDecisionMakerProvider === "pdl" ? "People Data Labs" : "GetProspect People Search";
+    const providerReady = providers.some((provider) => provider.name === providerLabel && provider.implemented && provider.configured);
+    if (!providerReady) {
+      setDecisionMakerLeadMessages((current) => ({ ...current, [lead.id]: providerLabel + " is not configured on the RINGO API." }));
       return;
     }
 
     const confirmed = window.confirm(
-      `Search GetProspect for decision-makers at ${lead.company_name} only? Other campaign leads will not be searched. Cached results may be reused; credit usage depends on your GetProspect plan.`
+      selectedDecisionMakerProvider === "pdl"
+        ? `Search People Data Labs for ${lead.company_name} only? Up to 3 profile credits may be used. Cached results are reused. No email or phone fields are requested. Continue?`
+        : `Search GetProspect for decision-makers at ${lead.company_name} only? Other companies will not be searched. Cached results may be reused; usage depends on your plan.`
     );
     if (!confirmed) return;
 
     setEnrichingDecisionMakerLeadId(lead.id);
-    setDecisionMakerLeadMessages((current) => ({
-      ...current,
-      [lead.id]: "",
-    }));
+    setDecisionMakerLeadMessages((current) => ({ ...current, [lead.id]: "" }));
     setError("");
 
     try {
       const result = await api<{
+        provider: string;
         companies_with_websites: number;
         decision_makers_found: number;
         updated_leads: number;
-        provider_report: {
-          errors?: number;
-          cache_hits?: number;
-          api_requests?: number;
-        };
-      }>(`/campaigns/${campaignId}/decision-makers?lead_id=${lead.id}&limit=1`, {
-        method: "POST",
-      });
+        provider_report: { errors?: number; cache_hits?: number; api_requests?: number; estimated_credits?: number };
+      }>(`/campaigns/${campaignId}/decision-makers?lead_id=${lead.id}&limit=1&provider=${selectedDecisionMakerProvider}`, { method: "POST" });
 
-      await Promise.all([
-        refreshCampaign(campaignId),
-        refreshOverview(),
-      ]);
-
+      await Promise.all([refreshCampaign(campaignId), refreshOverview()]);
       const found = result.decision_makers_found;
       const updated = result.updated_leads;
       const cacheHits = result.provider_report?.cache_hits ?? 0;
@@ -2233,18 +2225,13 @@ function DashboardWorkspace() {
         ? `${found} new decision-maker${found === 1 ? "" : "s"} found at ${lead.company_name}. ${updated ? "Lead record updated." : "No new record changes."}`
         : `No new decision-makers found at ${lead.company_name}.`;
       if (cacheHits > 0) message += " A cached search result was reused.";
+      if (selectedDecisionMakerProvider === "pdl") message += ` Estimated PDL profile credits: ${result.provider_report?.estimated_credits ?? 0}.`;
       if (providerErrors > 0) message += ` ${providerErrors} provider request(s) reported errors.`;
-
-      setDecisionMakerLeadMessages((current) => ({
-        ...current,
-        [lead.id]: message,
-      }));
+      setDecisionMakerLeadMessages((current) => ({ ...current, [lead.id]: message }));
     } catch (err) {
       setDecisionMakerLeadMessages((current) => ({
         ...current,
-        [lead.id]: err instanceof Error
-          ? err.message
-          : "Could not find decision-makers for this company.",
+        [lead.id]: err instanceof Error ? err.message : "Could not find decision-makers for this company.",
       }));
     } finally {
       setEnrichingDecisionMakerLeadId(null);
@@ -2255,48 +2242,47 @@ function DashboardWorkspace() {
     const campaignId = activeId;
     if (!campaignId) return;
 
+    const providerLabel = selectedDecisionMakerProvider === "pdl" ? "People Data Labs" : "GetProspect People Search";
+    const providerReady = providers.some((provider) => provider.name === providerLabel && provider.implemented && provider.configured);
+    if (!providerReady) {
+      setDecisionMakerMessage(providerLabel + " is not configured on the RINGO API.");
+      return;
+    }
+    if (selectedDecisionMakerProvider === "pdl" && !window.confirm(
+      "Search People Data Labs for up to 8 top-ranked companies with websites? Each company is capped at 3 profiles (maximum 24 profile credits). Cached results are reused. RINGO does not request emails or phone numbers. Continue?"
+    )) return;
+
     setEnrichingDecisionMakers(true);
     setDecisionMakerMessage("");
     setError("");
-
     try {
       const result = await api<{
+        provider: string;
         companies_with_websites: number;
         decision_makers_found: number;
         updated_leads: number;
-        provider_report: {
-          errors?: number;
-        };
-      }>(`/campaigns/${campaignId}/decision-makers?limit=500`, {
+        provider_report: { errors?: number; estimated_credits?: number };
+      }>(`/campaigns/${campaignId}/decision-makers?limit=${selectedDecisionMakerProvider === "pdl" ? 8 : 500}&provider=${selectedDecisionMakerProvider}`, {
         method: "POST",
       });
 
-      await Promise.all([
-        refreshCampaign(campaignId),
-        refreshOverview(),
-      ]);
-
+      await Promise.all([refreshCampaign(campaignId), refreshOverview()]);
       const found = result.decision_makers_found;
       const companies = result.companies_with_websites;
       const updated = result.updated_leads;
       const providerErrors = result.provider_report?.errors ?? 0;
-
+      const usage = selectedDecisionMakerProvider === "pdl"
+        ? ` Estimated PDL profile credits: ${result.provider_report?.estimated_credits ?? 0}; maximum 24 per action.`
+        : "";
       const message =
         `${found} decision-maker${found === 1 ? "" : "s"} found across ` +
         `${companies} compan${companies === 1 ? "y" : "ies"}. ` +
-        `${updated} existing prospect record${updated === 1 ? "" : "s"} updated.`;
-
+        `${updated} existing prospect record${updated === 1 ? "" : "s"} updated.` + usage;
       setDecisionMakerMessage(
-        providerErrors > 0
-          ? `${message} ${providerErrors} provider request(s) reported errors.`
-          : message
+        providerErrors > 0 ? `${message} ${providerErrors} provider request(s) reported errors.` : message
       );
     } catch (err) {
-      setError(
-        err instanceof Error
-          ? err.message
-          : "Could not find decision-makers."
-      );
+      setError(err instanceof Error ? err.message : "Could not find decision-makers.");
     } finally {
       setEnrichingDecisionMakers(false);
     }
@@ -2971,6 +2957,18 @@ function DashboardWorkspace() {
                   <button className="button button-secondary" disabled={!activeCampaign} onClick={() => activeCampaign && openEditCampaign(activeCampaign)}>
                     <Pencil size={16} /> Edit campaign
                   </button>
+                  <label className="decision-maker-provider-control">
+                    <span>PEOPLE SOURCE</span>
+                    <select
+                      aria-label="Decision-maker data provider"
+                      value={selectedDecisionMakerProvider}
+                      onChange={(event) => setSelectedDecisionMakerProvider(event.target.value as "getprospect" | "pdl")}
+                      disabled={enrichingDecisionMakers || enrichingDecisionMakerSelection || enrichingDecisionMakerLeadId !== null}
+                    >
+                      <option value="getprospect" disabled={!providers.some((provider) => provider.name === "GetProspect People Search" && provider.implemented && provider.configured)}>GetProspect</option>
+                      <option value="pdl" disabled={!providers.some((provider) => provider.name === "People Data Labs" && provider.implemented && provider.configured)}>People Data Labs</option>
+                    </select>
+                  </label>
                   <button className="button button-secondary" disabled={!activeId || !leads.some((lead) => lead.website) || enrichingDecisionMakers || !!activeJob} onClick={() => void findDecisionMakers()}>
                     {enrichingDecisionMakers ? <LoaderCircle size={16} className="spin" /> : <Users size={16} />}
                     {enrichingDecisionMakers ? "Finding people…" : "Find decision-makers"}
@@ -4312,8 +4310,9 @@ function DashboardWorkspace() {
                     {providers.filter((provider) => (provider.category || "Other") === category).map((provider, index) => {
                       const Icon = category.includes("Decision") ? Users : category.includes("Email") ? Mail : category.includes("Actor") ? Layers3 : category.includes("Website") ? Globe2 : category.includes("Company") ? Building2 : Database;
                       const isEmailProvider = category === "Email discovery";
-                      const badgeTone = isEmailProvider ? (provider.configured ? "blue" : "neutral") : provider.status === "ready" ? "green" : provider.status === "planned_review" ? "amber" : provider.status === "public_catalog_only" ? "blue" : "neutral";
-                      const badgeLabel = isEmailProvider ? (provider.configured ? "Credentials added" : "Not configured") : provider.status === "ready" ? "Ready" : provider.status === "public_catalog_only" ? "Public catalog" : provider.status === "needs_credentials" ? "Needs API key" : provider.status === "dependency_missing" ? "Dependency missing" : provider.status === "disabled" ? "Disabled" : provider.status === "planned_review" ? "Review required" : "Planned";
+                      const isCredentialUnverifiedProvider = isEmailProvider || provider.name === "People Data Labs";
+                      const badgeTone = isCredentialUnverifiedProvider ? (provider.configured ? "blue" : "neutral") : provider.status === "ready" ? "green" : provider.status === "planned_review" ? "amber" : provider.status === "public_catalog_only" ? "blue" : "neutral";
+                      const badgeLabel = isCredentialUnverifiedProvider ? (provider.configured ? "Credentials added · API unverified" : "Not configured") : provider.status === "ready" ? "Ready" : provider.status === "public_catalog_only" ? "Public catalog" : provider.status === "needs_credentials" ? "Needs API key" : provider.status === "dependency_missing" ? "Dependency missing" : provider.status === "disabled" ? "Disabled" : provider.status === "planned_review" ? "Review required" : "Planned";
                       return (
                         <article className={`provider-card ${provider.implemented ? "provider-live" : "provider-planned"}`} key={provider.name}>
                           <div className="provider-card-head"><div className={`provider-logo provider-${index}`}><Icon size={22} /></div><Badge tone={badgeTone}>{badgeLabel}</Badge></div>
@@ -4322,7 +4321,7 @@ function DashboardWorkspace() {
                           <div className="provider-capabilities">{(provider.capabilities || []).map((capability) => <span key={capability}>{capability}</span>)}</div>
                           <div className="provider-pricing">{provider.pricing}</div>
                           <div className="provider-card-bottom">
-                            <span><span className={`provider-dot ${provider.configured && provider.implemented ? "on" : ""}`} />{provider.implemented ? (provider.configured ? (isEmailProvider ? "Credentials detected · live API not yet verified" : "Available in discovery") : "Adapter installed") : "Not runnable yet"}</span>
+                            <span><span className={`provider-dot ${provider.configured && provider.implemented ? "on" : ""}`} />{provider.implemented ? (provider.configured ? (isCredentialUnverifiedProvider ? "Credentials detected · live API not yet verified" : "Available in discovery") : "Adapter installed") : "Not runnable yet"}</span>
                             {provider.setup_url && <a href={provider.setup_url} target="_blank" rel="noreferrer">Official site <ExternalLink size={12} /></a>}
                           </div>
                           {provider.credential_env && <div className="provider-env-hint">Server variable: <code>{provider.credential_env}</code></div>}
