@@ -71,19 +71,43 @@ def _error_detail(error: Exception) -> str | None:
     """Extract a bounded provider error message while redacting the configured key."""
     if not isinstance(error, httpx.HTTPStatusError):
         return None
+
+    response = error.response
     try:
-        body = error.response.json()
+        body = response.json()
     except ValueError:
+        body = None
+
+    candidates: list[str] = []
+    if isinstance(body, dict):
+        # PDL commonly returns {error: "Client Error", message: "..."}.
+        # Prefer the human-readable message over the generic error class.
+        message = body.get("message")
+        if isinstance(message, str) and message.strip():
+            candidates.append(message)
+
+        detail = body.get("detail")
+        if isinstance(detail, str) and detail.strip():
+            candidates.append(detail)
+
+        provider_error = body.get("error")
+        if isinstance(provider_error, dict):
+            nested = provider_error.get("message") or provider_error.get("detail") or provider_error.get("type")
+            if isinstance(nested, str) and nested.strip():
+                candidates.append(nested)
+        elif isinstance(provider_error, str) and provider_error.strip():
+            if provider_error.strip().casefold() not in {"client error", "server error"}:
+                candidates.append(provider_error)
+
+    if not candidates:
+        raw_text = response.text
+        if raw_text:
+            candidates.append(raw_text)
+
+    if not candidates:
         return None
-    if not isinstance(body, dict):
-        return None
-    detail = body.get("error")
-    if isinstance(detail, dict):
-        detail = detail.get("message") or detail.get("type")
-    if not isinstance(detail, str) or not detail.strip():
-        detail = body.get("message")
-    if not isinstance(detail, str) or not detail.strip():
-        return None
+
+    detail = candidates[0]
     api_key = settings.peopledatalabs_api_key
     safe = " ".join(detail.replace(api_key, "[redacted]").split()) if api_key else " ".join(detail.split())
     return safe[:240]

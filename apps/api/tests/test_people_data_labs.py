@@ -230,3 +230,32 @@ def test_pdl_includes_bounded_provider_error_message_without_api_key(monkeypatch
     assert report["error_details"] == {
         "Invalid query: [redacted] is not a valid token.": 1
     }
+
+
+
+def test_pdl_prefers_provider_message_to_generic_client_error(monkeypatch):
+    monkeypatch.setattr(people_data_labs.settings, "peopledatalabs_api_key", "test-pdl-key")
+    monkeypatch.setattr(people_data_labs, "_wait_for_rate_slot", lambda: None)
+
+    def handler(request):
+        return httpx.Response(
+            400,
+            json={
+                "status": 400,
+                "error": "Client Error",
+                "message": "Request contained either missing or invalid parameters.",
+            },
+            request=request,
+        )
+
+    real_client = httpx.Client
+    def mock_client(*args, **kwargs):
+        kwargs["transport"] = httpx.MockTransport(handler)
+        return real_client(*args, **kwargs)
+    monkeypatch.setattr(people_data_labs.httpx, "Client", mock_client)
+
+    report = people_data_labs.PeopleDataLabsProvider().enrich_candidates([candidate()])
+
+    assert report["error_details"] == {
+        "Request contained either missing or invalid parameters.": 1
+    }
