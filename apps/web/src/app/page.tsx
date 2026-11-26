@@ -67,6 +67,7 @@ type Person = {
   email?: string | null;
   email_verification_status?: string | null;
   email_provenance?: string | null;
+  email_note?: string | null;
   email_provider?: string | null;
   email_confidence?: number | null;
   email_source_urls?: string[];
@@ -709,6 +710,7 @@ function DashboardWorkspace() {
   const [campaignFilter, setCampaignFilter] = useState("");
   const [enrichingDecisionMakerLeadId, setEnrichingDecisionMakerLeadId] = useState<number | null>(null);
   const [decisionMakerLeadMessages, setDecisionMakerLeadMessages] = useState<Record<number, string>>({});
+  const [freePeopleBusy, setFreePeopleBusy] = useState<"selection" | number | null>(null);
   const [enrichingDecisionMakerSelection, setEnrichingDecisionMakerSelection] = useState(false);
   const [forceRefreshingDecisionMakerSelection, setForceRefreshingDecisionMakerSelection] = useState(false);
   const [decisionMakerSelectionMessage, setDecisionMakerSelectionMessage] = useState("");
@@ -2184,6 +2186,41 @@ function DashboardWorkspace() {
     }
   }
 
+  async function findPeopleFree(leadIds: number[], single?: Lead) {
+    const campaignId = activeId;
+    if (!campaignId || !leadIds.length) return;
+    setFreePeopleBusy(single ? single.id : "selection");
+    setError("");
+    if (single) setDecisionMakerLeadMessages((current) => ({ ...current, [single.id]: "" }));
+    else setDecisionMakerMessage("");
+    try {
+      const result = await api<{
+        companies: number; new_people: number; emails_found: number; emails_guessed: number;
+        reoon_used: number; deep_checks: boolean; results: { company: string; error: string | null }[];
+      }>(`/campaigns/${campaignId}/free-people`, { method: "POST", body: JSON.stringify({ lead_ids: leadIds }) });
+      await Promise.all([refreshCampaign(campaignId), refreshOverview()]);
+      const where = single ? ` at ${single.company_name}` : ` across ${result.companies} compan${result.companies === 1 ? "y" : "ies"}`;
+      const parts = [
+        `${result.new_people} new decision-maker${result.new_people === 1 ? "" : "s"}${where}`,
+        `${result.emails_found} confirmed email${result.emails_found === 1 ? "" : "s"}`,
+      ];
+      if (result.emails_guessed) parts.push(`${result.emails_guessed} best guess${result.emails_guessed === 1 ? "" : "es"} (labelled GUESSED)`);
+      let message = `Free search: ${parts.join(" · ")}.`;
+      if (result.reoon_used) message += ` Used ${result.reoon_used} Reoon check${result.reoon_used === 1 ? "" : "s"}.`;
+      if (!result.deep_checks) message += " Add a Reoon key in Railway to confirm guesses.";
+      const failed = result.results.filter((row) => row.error);
+      if (failed.length) message += ` ${failed.map((row) => `${row.company}: ${row.error}`).slice(0, 2).join("; ")}`;
+      if (single) setDecisionMakerLeadMessages((current) => ({ ...current, [single.id]: message }));
+      else setDecisionMakerMessage(message);
+    } catch (err) {
+      const message = err instanceof Error ? err.message : "Free people search failed.";
+      if (single) setDecisionMakerLeadMessages((current) => ({ ...current, [single.id]: message }));
+      else setDecisionMakerMessage(message);
+    } finally {
+      setFreePeopleBusy(null);
+    }
+  }
+
   async function findDecisionMakersForLead(lead: Lead) {
     const campaignId = activeId;
     if (!campaignId || !lead.id || !lead.website) return;
@@ -3222,6 +3259,16 @@ function DashboardWorkspace() {
                           {enrichingHunterSelection ? "Searching selected…" : "Find emails for selected (" + selectedLeadIds.length + ")"}
                         </button>
                         <button
+                          className="button button-primary"
+                          type="button"
+                          onClick={() => void findPeopleFree(selectedLeadIds)}
+                          disabled={freePeopleBusy !== null || running || !!activeJob || health !== "online" || selectedLeadIds.length > 10}
+                          title={selectedLeadIds.length > 10 ? "Pick up to 10 companies at a time (free search limits)." : "Free: public search results (LinkedIn profiles), likely email patterns, checked with Reoon. Never logs in to LinkedIn."}
+                        >
+                          {freePeopleBusy === "selection" ? <LoaderCircle size={15} className="spin" /> : <Sparkles size={15} />}
+                          {freePeopleBusy === "selection" ? "Finding people…" : "Find people free (" + selectedLeadIds.length + ")"}
+                        </button>
+                        <button
                           className="button button-secondary"
                           type="button"
                           onClick={() => void findDecisionMakersForSelectedLeads()}
@@ -3286,6 +3333,9 @@ function DashboardWorkspace() {
                         onOpenLead={() => setSelectedLead(lead.id)}
                         crmLinks={crmLinks[lead.id]}
                         onFindDecisionMakers={() => void findDecisionMakersForLead(lead)}
+                        onFindPeopleFree={() => void findPeopleFree([lead.id], lead)}
+                        findingPeopleFree={freePeopleBusy === lead.id}
+                        freePeopleDisabled={freePeopleBusy !== null || running || !!activeJob || health !== "online"}
                         findingDecisionMakers={enrichingDecisionMakerLeadId === lead.id}
                         onFindEmails={() => void findHunterEmailsForLead(lead)}
                         findingEmails={enrichingHunterLeadId === lead.id}
@@ -4966,6 +5016,9 @@ function FragmentLead({
   onOpenLead,
   crmLinks,
   onFindDecisionMakers,
+  onFindPeopleFree,
+  findingPeopleFree,
+  freePeopleDisabled,
   findingDecisionMakers,
   onFindEmails,
   findingEmails,
@@ -4990,6 +5043,9 @@ function FragmentLead({
   onOpenLead: () => void;
   crmLinks?: CrmLink[];
   onFindDecisionMakers: () => void;
+  onFindPeopleFree: () => void;
+  findingPeopleFree: boolean;
+  freePeopleDisabled: boolean;
   findingDecisionMakers: boolean;
   onFindEmails: () => void;
   findingEmails: boolean;
@@ -5060,6 +5116,17 @@ function FragmentLead({
                 <strong>Decision-makers at {lead.company_name}</strong>
                 <span>{people.length} contacts</span>
               </div>
+              <div className="decision-maker-heading-actions">
+              <button
+                type="button"
+                className="button button-primary decision-maker-single-button"
+                onClick={onFindPeopleFree}
+                disabled={freePeopleDisabled || !lead.website}
+                title={!lead.website ? "Add a company website first." : "Free: public search results (LinkedIn profiles) + likely email patterns checked with Reoon. Never logs in to LinkedIn."}
+              >
+                {findingPeopleFree ? <LoaderCircle size={14} className="spin" /> : <Sparkles size={14} />}
+                {findingPeopleFree ? "Searching free sources…" : "Find people free"}
+              </button>
               <button
                 type="button"
                 className="button button-secondary decision-maker-single-button"
@@ -5074,8 +5141,9 @@ function FragmentLead({
                 }
               >
                 {findingDecisionMakers ? <LoaderCircle size={14} className="spin" /> : <Sparkles size={14} />}
-                {findingDecisionMakers ? "Searching this company..." : "Find for this company"}
+                {findingDecisionMakers ? "Searching this company..." : "GetProspect search"}
               </button>
+              </div>
             </div>
             <button type="button" className="button button-secondary decision-maker-single-button" onClick={onFindEmails} disabled={emailActionDisabled || !lead.website} title={!lead.website ? "Add a company website before searching for emails." : emailActionDisabled ? "Hunter must be configured and no other enrichment or discovery job can be running." : "Search this company only. Other campaign leads will not be searched."}>
               {findingEmails ? <LoaderCircle size={14} className="spin" /> : <Mail size={14} />}
@@ -5091,7 +5159,11 @@ function FragmentLead({
               const personKey = `${lead.id}:${(person.linkedin_url || `${person.name || ""}|${person.title || ""}`).toLowerCase()}`;
               const selectedProviderName = selectedEmailFinderProviders[personKey] || "";
               const verification = (person.email_verification_status || "unknown").toLowerCase();
-              const badgeTone = verification === "valid" ? "green" : verification === "accept_all" ? "amber" : "neutral";
+              const badgeTone = verification === "valid" ? "green" : verification === "accept_all" || verification === "risky" ? "amber" : "neutral";
+              const guessed = person.email_provenance === "pattern_guess";
+              const emailLabel = guessed
+                ? (verification === "valid" ? "CONFIRMED · REOON" : verification === "risky" ? "GUESSED · CATCH-ALL" : "GUESSED · NOT CHECKED")
+                : `${verification.toUpperCase()} · ${(person.email_provenance || "unknown").toUpperCase()}`;
               return (
                 <div className="decision-maker-dropdown-person" key={(person.name || "contact") + "-" + index}>
                   <div className="person-avatar">{initials(person.name || "Unknown")}</div>
@@ -5099,7 +5171,8 @@ function FragmentLead({
                     <strong>{person.name || "Unknown contact"}</strong>
                     <span>{person.title || "Title not available"}</span>
                     {person.location && <small>{person.location}</small>}
-                    {person.email && <small className="person-work-email"><Mail size={12} /> {person.email} <Badge tone={badgeTone}>{verification.toUpperCase()} · {(person.email_provenance || "unknown").toUpperCase()}</Badge>{person.email_provider && <Badge>{person.email_provider}</Badge>}</small>}
+                    {person.email && <small className="person-work-email"><Mail size={12} /> {person.email} <Badge tone={badgeTone}>{emailLabel}</Badge>{person.email_provider && <Badge>{person.email_provider}</Badge>}</small>}
+                    {guessed && person.email_note && verification !== "valid" && <small className="person-email-note">{String(person.email_note)}</small>}
                     {hunterPersonMessages[personKey] && <small className="decision-maker-single-message" role="status">{hunterPersonMessages[personKey]}</small>}
                   </div>
                   <div className="decision-maker-person-actions">

@@ -11,6 +11,7 @@ from datetime import datetime, timedelta, timezone
 
 from fastapi import APIRouter, BackgroundTasks, Depends, HTTPException, Query, Response
 from sqlalchemy import case, delete as sa_delete, func, select, update
+from pydantic import BaseModel, Field
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
 
@@ -1559,6 +1560,28 @@ def find_hunter_email_for_decision_maker(
         "estimated_credits": 0 if cache_hit else int(result.get("estimated_credits") or 1),
         "estimated_credits_max": 0 if cache_hit else int(result.get("estimated_credits_max") or result.get("estimated_credits") or 1),
     }
+
+
+class FreePeopleIn(BaseModel):
+    lead_ids: list[int] = Field(default_factory=list)
+    search: bool = True
+
+
+@router.post("/{campaign_id}/free-people")
+def find_people_free(campaign_id: int, payload: FreePeopleIn, db: Session = Depends(get_db)):
+    """Free decision-maker finder: public search results + email patterns + Reoon checks. No keys needed."""
+    from app.services import people_finder
+
+    if db.get(Campaign, campaign_id) is None:
+        raise HTTPException(404, "Campaign not found")
+    ids = list(dict.fromkeys(payload.lead_ids))
+    if not 1 <= len(ids) <= 10:
+        raise HTTPException(422, "Pick between 1 and 10 companies at a time (free search limits).")
+    leads = list(db.scalars(select(Lead).where(Lead.campaign_id == campaign_id, Lead.id.in_(ids))).all())
+    if len(leads) != len(ids):
+        raise HTTPException(404, "One or more companies are not in this campaign.")
+    leads.sort(key=lambda lead: ids.index(lead.id))
+    return people_finder.find_people(db, leads, reoon_budget=10, search=payload.search)
 
 
 @router.post("/{campaign_id}/decision-makers")

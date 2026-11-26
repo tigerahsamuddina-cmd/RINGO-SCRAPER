@@ -113,6 +113,7 @@ export function RingoOutreach({
   const [smtpForm, setSmtpForm] = useState<Record<string, string> | null>(null);
   const [showSetup, setShowSetup] = useState(false);
   const [dnc, setDnc] = useState<SuppressionItem[] | null>(null);
+  const [showHealth, setShowHealth] = useState(false);
   const [dncInput, setDncInput] = useState("");
   const [crmTarget, setCrmTarget] = useState<CrmTarget | null>(null);
 
@@ -393,6 +394,10 @@ export function RingoOutreach({
             <button onClick={() => void connect("outlook")} disabled={busy === "connect-outlook"}>{busy === "connect-outlook" ? <Loader2 size={13} className="spin" /> : <MailPlus size={13} />} Outlook</button>
             <button onClick={() => setSmtpForm({ email: "", display_name: "", smtp_host: "", smtp_port: "587", imap_host: "", username: "", password: "" })}><Server size={13} /> SMTP</button>
           </div>
+
+          <button className="ob-health-link" onClick={() => setShowHealth(true)}>
+            <ShieldCheck size={14} /><span><b>Inbox health</b><small>SPF · DKIM · DMARC · blocklists</small></span>
+          </button>
 
           <p className="sg-label ob-gap">Sequences</p>
           {sequences.map((item) => {
@@ -698,6 +703,8 @@ export function RingoOutreach({
         </div>
       )}
 
+      {showHealth && <InboxHealthModal onClose={() => setShowHealth(false)} />}
+
       {/* ------------------------------------------------------------ do-not-contact */}
       {dnc && (
         <div className="sg-modal-backdrop" role="presentation" onMouseDown={(event) => { if (event.target === event.currentTarget) setDnc(null); }}>
@@ -719,6 +726,112 @@ export function RingoOutreach({
         </div>
       )}
     </section>
+  );
+}
+
+type HealthCheck = { id: string; label: string; status: "pass" | "warn" | "fail" | "info"; summary: string; detail: string;
+  fix: { type: string; host: string; value: string; copy: boolean; note?: string } | null };
+type HealthReport = { domain: string; managed?: boolean; provider: string | null; score: number | null; grade: string;
+  checks: HealthCheck[]; mailboxes: string[]; fixes?: number; error?: string; checked_at?: string };
+
+const HEALTH_ICON: Record<string, string> = { pass: "✓", warn: "!", fail: "✕", info: "i" };
+
+function HealthCard({ report, onRecheck, busy }: { report: HealthReport; onRecheck?: () => void; busy?: boolean }) {
+  const tone = report.error ? "risk" : report.managed ? "managed" : report.score === null || report.score === undefined ? "managed" : report.score >= 90 ? "great" : report.score >= 70 ? "good" : report.score >= 45 ? "work" : "risk";
+  const problems = report.checks.filter((check) => check.status === "fail" || check.status === "warn");
+  return (
+    <div className={`ih-card t-${tone}`}>
+      <div className="ih-card-head">
+        <div className={`ih-score t-${tone}`}>
+          {report.error ? <CircleAlert size={20} /> : report.score === null || report.score === undefined ? <ShieldCheck size={20} /> : <b>{report.score}</b>}
+          <small>{report.error ? "Can't check" : report.grade}</small>
+        </div>
+        <div className="ih-card-copy">
+          <b>{report.domain}</b>
+          <small>
+            {report.provider ? `${report.provider} · ` : ""}
+            {report.mailboxes.length ? `${report.mailboxes.length} inbox${report.mailboxes.length === 1 ? "" : "es"}: ${report.mailboxes.join(", ")}` : "Not connected yet"}
+          </small>
+          {!report.managed && !report.error && <small className={problems.length ? "ih-todo" : "ih-ok"}>{problems.length ? `${problems.length} thing${problems.length === 1 ? "" : "s"} to fix` : "Nothing to fix"}</small>}
+        </div>
+        {onRecheck && <button type="button" className="button button-secondary ih-recheck" onClick={onRecheck} disabled={busy}>{busy ? <Loader2 size={13} className="spin" /> : <RefreshCw size={13} />} Re-check</button>}
+      </div>
+      {report.error && <small className="ob-error"><CircleAlert size={12} /> {report.error}</small>}
+      <div className="ih-checks">
+        {report.checks.map((check) => (
+          <div key={check.id} className={`ih-check s-${check.status}`}>
+            <span className="ih-dot" aria-label={check.status}>{HEALTH_ICON[check.status]}</span>
+            <div className="ih-check-copy">
+              <div className="ih-check-line"><b>{check.label}</b><span>{check.summary}</span></div>
+              {check.detail && (check.status !== "pass" || check.id === "spf" || check.id === "dmarc") && <small>{check.detail}</small>}
+              {check.fix && check.status !== "pass" && (
+                <div className="ih-fix">
+                  <div className="ih-fix-head"><em>Add in your DNS</em><span>Type <b>{check.fix.type}</b></span><span>Name/Host <b>{check.fix.host}</b></span></div>
+                  {check.fix.copy ? <CopyLine value={check.fix.value} /> : <code className="ih-fix-plain">{check.fix.value}</code>}
+                  {check.fix.note && <small>{check.fix.note}</small>}
+                </div>
+              )}
+            </div>
+          </div>
+        ))}
+      </div>
+    </div>
+  );
+}
+
+function InboxHealthModal({ onClose }: { onClose: () => void }) {
+  const [reports, setReports] = useState<HealthReport[] | null>(null);
+  const [failed, setFailed] = useState("");
+  const [domain, setDomain] = useState("");
+  const [extra, setExtra] = useState<HealthReport | null>(null);
+  const [checking, setChecking] = useState("");
+
+  useEffect(() => {
+    let alive = true;
+    ringoApi<{ domains: HealthReport[] }>("/outreach/inbox-health")
+      .then((result) => { if (alive) setReports(result.domains); })
+      .catch((error) => { if (alive) setFailed(error instanceof Error ? error.message : "Could not check your domains."); });
+    return () => { alive = false; };
+  }, []);
+
+  async function check(target: string, refresh = false) {
+    setChecking(target);
+    setFailed("");
+    try {
+      const report = await ringoApi<HealthReport>(`/outreach/inbox-health/check?domain=${encodeURIComponent(target)}${refresh ? "&refresh=true" : ""}`);
+      setReports((rows) => (rows && rows.some((row) => row.domain === report.domain)
+        ? rows.map((row) => (row.domain === report.domain ? { ...report, mailboxes: row.mailboxes } : row)) : rows));
+      if (!reports?.some((row) => row.domain === report.domain)) setExtra(report);
+    } catch (error) {
+      setFailed(error instanceof Error ? error.message : "Could not check that domain.");
+    } finally {
+      setChecking("");
+    }
+  }
+
+  return (
+    <div className="sg-modal-backdrop" role="presentation" onMouseDown={(event) => { if (event.target === event.currentTarget) onClose(); }}>
+      <div className="sg-modal ob-modal-wide ih-modal" role="dialog" aria-modal="true" aria-label="Inbox health">
+        <header><h3><ShieldCheck size={18} /> Inbox health</h3><button onClick={onClose} aria-label="Close"><X size={16} /></button></header>
+        <p className="ih-intro">Checks the public DNS records inboxes look at before trusting your emails: <b>SPF</b>, <b>DKIM</b>, <b>DMARC</b>, blocklists and domain age. Each problem shows the exact record to add at your domain registrar.</p>
+        <div className="ih-search">
+          <input value={domain} onChange={(event) => setDomain(event.target.value)} placeholder="Check any domain, e.g. ringooutbound.com"
+            onKeyDown={(event) => { if (event.key === "Enter" && domain.trim()) void check(domain.trim()); }} aria-label="Domain to check" />
+          <button className="button button-primary" onClick={() => void check(domain.trim())} disabled={!domain.trim() || !!checking}>
+            {checking && checking === domain.trim() ? <Loader2 size={14} className="spin" /> : <ShieldCheck size={14} />} Check domain
+          </button>
+        </div>
+        {failed && <small className="ob-error"><CircleAlert size={12} /> {failed}</small>}
+        {extra && <HealthCard report={extra} onRecheck={() => void check(extra.domain, true)} busy={checking === extra.domain} />}
+        {!reports && !failed && <div className="ob-pick-loading"><Loader2 size={14} className="spin" /> Checking your sending domains…</div>}
+        {reports && reports.length === 0 && !extra && <small className="sg-hint">No inboxes connected yet. Type the domain you plan to send from above.</small>}
+        {reports?.map((report) => (
+          <HealthCard key={report.domain} report={report} busy={checking === report.domain}
+            onRecheck={report.managed ? undefined : () => void check(report.domain, true)} />
+        ))}
+        <small className="ih-foot">DNS changes can take up to an hour to show. Free public lookups: nothing is sent from your inboxes.</small>
+      </div>
+    </div>
   );
 }
 

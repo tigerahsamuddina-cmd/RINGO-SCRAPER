@@ -407,6 +407,9 @@ def _lead_context(db: Session, lead: Lead | None) -> dict:
     problem = None
     if lead.website_status in ("broken_website", "listed_url_unavailable", "no_website_listed", "needs_improvement"):
         problem = (lead.website_status_reason or lead.website_status.replace("_", " "))[:200]
+    speed = _site_speed_fact(lead)
+    if speed and lead.website_status == "needs_improvement":
+        problem = speed  # concrete numbers beat "needs improvement"
     context = {
         "company": lead.company_name, "website": lead.domain or lead.website, "industry": lead.industry,
         "city": ", ".join(p for p in (lead.city, lead.region) if p) or None,
@@ -415,6 +418,29 @@ def _lead_context(db: Session, lead: Lead | None) -> dict:
         "signals": signals or None,
     }
     return {k: v for k, v in context.items() if v}
+
+
+def _site_speed_fact(lead: Lead) -> str | None:
+    """'On mobile their homepage takes 9.2 s to load (Google PageSpeed performance 34/100)' from the last site check."""
+    evidence = lead.website_evidence if isinstance(lead.website_evidence, dict) else {}
+    report = evidence.get("external_verification") or {}
+    pagespeed = ((report.get("providers") or {}).get("pagespeed") or {}) if isinstance(report, dict) else {}
+    if not isinstance(pagespeed, dict) or pagespeed.get("status") != "success":
+        return None
+    metrics = pagespeed.get("metrics") or {}
+    scores = pagespeed.get("scores") or {}
+    load = str(metrics.get("largest-contentful-paint") or "").replace("\u00a0", " ").strip()
+    performance = scores.get("performance") if isinstance(scores.get("performance"), int) else None
+    parts = []
+    if load:
+        parts.append(f"on mobile their homepage takes {load} to fully load")
+    if performance is not None:
+        parts.append(f"Google PageSpeed mobile performance score {performance}/100")
+    low = [f"{name.replace('-', ' ')} {value}/100" for name, value in scores.items()
+           if name != "performance" and isinstance(value, int) and value < 60]
+    if low:
+        parts.append("also low: " + ", ".join(low[:2]))
+    return ("; ".join(parts) + " (measured by Google PageSpeed Insights)")[:240] if parts else None
 
 
 def _first_name(name: str | None) -> str | None:

@@ -16,6 +16,7 @@ from app.services import mail_providers as mp
 from app.services import outreach as svc
 from app.services.auth import get_current_user
 from app.services.email_verify import deep_available
+from app.services import inbox_health
 
 router = APIRouter(prefix="/outreach", tags=["outreach"])
 
@@ -349,3 +350,27 @@ def unsubscribe(token: str, db: Session = Depends(get_db)):
                                         "with \"unsubscribe\" and we'll remove you.</p>"), status_code=400)
     return HTMLResponse(PAGE.format(title="Unsubscribed", body=f"<h2>You're unsubscribed</h2><p>{html.escape(email)} "
                                     "won't receive any more emails from us.</p>"))
+
+
+# ------------------------------------------------------------------ inbox health
+
+@router.get("/inbox-health")
+def inbox_health_overview(refresh: bool = False, db: Session = Depends(get_db), _user: User = Depends(get_current_user)):
+    """Health of every domain you send from (one entry per domain, with its inboxes)."""
+    emails = [m.email for m in db.scalars(select(Mailbox).order_by(Mailbox.id)).all()]
+    reports = []
+    for domain, boxes in inbox_health.sending_domains(emails).items():
+        try:
+            reports.append(inbox_health.check_domain(domain, mailboxes=boxes, refresh=refresh))
+        except inbox_health.InboxHealthError as exc:
+            reports.append({"domain": domain, "error": str(exc), "mailboxes": boxes, "checks": []})
+    return {"domains": reports}
+
+
+@router.get("/inbox-health/check")
+def inbox_health_check(domain: str, refresh: bool = False, _user: User = Depends(get_current_user)):
+    """Check any domain, e.g. one you're about to start sending from."""
+    try:
+        return inbox_health.check_domain(domain, refresh=refresh)
+    except inbox_health.InboxHealthError as exc:
+        raise _fail(exc)
