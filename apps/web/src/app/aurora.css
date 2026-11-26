@@ -1385,3 +1385,22 @@ html .aurora-shell .ih-recheck { min-height: 32px; padding: 0 11px; border-radiu
   .ih-score { width: 56px; height: 56px; }
 }
 .decision-maker-heading-actions { display: flex; gap: 8px; flex-wrap: wrap; justify-content: flex-end; }
+
+/* ---- Hostinger / SMTP mailbox + mail relay setup ---- */
+.mr-presets { display: flex; gap: 6px; flex-wrap: wrap; flex-shrink: 0; }
+.mr-presets button { height: 30px; padding: 0 14px; border: 1px solid var(--a-border-strong); border-radius: 999px; background: transparent; color: inherit; font: 700 12px "Plus Jakarta Sans", sans-serif; cursor: pointer; }
+.mr-presets button.active { border-color: var(--a-teal); background: color-mix(in srgb, var(--a-teal) 12%, transparent); color: var(--a-teal); }
+.mr-setup { flex-shrink: 0; border: 1px solid color-mix(in srgb, var(--a-gold) 35%, transparent); background: color-mix(in srgb, var(--a-gold) 8%, transparent); border-radius: 12px; overflow: hidden; }
+.mr-setup-head { display: flex; align-items: flex-start; gap: 9px; width: 100%; padding: 11px 14px; border: 0; background: transparent; color: inherit; text-align: left; cursor: pointer; }
+.mr-setup-head > svg { flex-shrink: 0; margin-top: 2px; color: var(--a-gold); }
+.mr-setup-head span { display: grid; gap: 2px; flex: 1; min-width: 0; }
+.mr-setup-head b { font-size: 13px; }
+.mr-setup-head small { font-size: 12px; opacity: .75; line-height: 1.4; }
+.mr-setup-head em { flex-shrink: 0; font-style: normal; font-size: 12px; font-weight: 700; color: var(--a-teal); margin-top: 1px; }
+.mr-steps { margin: 0; padding: 0 16px 13px 34px; display: grid; gap: 8px; font-size: 12.5px; line-height: 1.5; }
+.mr-steps code { font-size: 11.5px; padding: 1px 5px; border-radius: 5px; background: color-mix(in srgb, currentColor 9%, transparent); }
+.mr-steps a { color: var(--a-teal); font-weight: 700; }
+.mr-steps .ob-copy { display: inline-flex; vertical-align: middle; max-width: 100%; }
+.mr-steps .ob-copy code { overflow: hidden; text-overflow: ellipsis; }
+.mr-gen { display: inline-flex; align-items: center; gap: 4px; height: 24px; padding: 0 9px; border: 1px solid var(--a-teal); border-radius: 7px; background: transparent; color: var(--a-teal); font: 700 11.5px "Plus Jakarta Sans", sans-serif; cursor: pointer; vertical-align: middle; }
+.mr-hint { margin: 0; font-size: 12px; line-height: 1.45; opacity: .72; }

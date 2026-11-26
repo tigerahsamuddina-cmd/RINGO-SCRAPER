@@ -2,8 +2,9 @@
 
 * Gmail / Google Workspace: Gmail API over HTTPS (OAuth, scopes gmail.send + gmail.readonly).
 * Outlook / Microsoft 365: Microsoft Graph over HTTPS (OAuth, Mail.Send + Mail.Read).
-* SMTP/IMAP: any provider (Zoho, cPanel...). NOTE: Railway Hobby blocks SMTP ports, so
-  this only works on Railway Pro or another host.
+* SMTP/IMAP: any provider (Hostinger, cPanel, Titan...). Railway Hobby blocks mail ports, so
+  when MAIL_RELAY_URL/MAIL_RELAY_SECRET are set, SMTP and IMAP go through the RINGO mail relay
+  (apps/mail-relay, a free Cloudflare Worker) over HTTPS instead of direct sockets.
 
 Tokens are encrypted at rest with RINGO_SECRET_KEY.
 """
@@ -18,6 +19,7 @@ import re
 import smtplib
 import ssl
 import time
+from email import policy as email_policy
 from dataclasses import dataclass, field
 from email.message import EmailMessage
 from email.utils import formataddr, make_msgid, parseaddr
@@ -119,6 +121,7 @@ def provider_status() -> dict:
         "gmail": bool(settings.google_oauth_client_id and settings.google_oauth_client_secret),
         "outlook": bool(settings.microsoft_oauth_client_id and settings.microsoft_oauth_client_secret),
         "smtp": True,
+        "relay": relay_ready(),
         "redirect_uris": {"gmail": redirect_uri("gmail"), "outlook": redirect_uri("outlook")},
         "public_url": public_url(),
     }
@@ -135,6 +138,49 @@ def _default_http(method: str, url: str, **kwargs) -> httpx.Response:
 
 
 _http: HttpFn = _default_http
+
+
+def relay_ready() -> bool:
+    return bool((settings.mail_relay_url or "").strip() and (settings.mail_relay_secret or "").strip())
+
+
+def _relay(path: str, body: dict, timeout: float = 45.0) -> dict:
+    """Call the RINGO mail relay. Raises MailboxError with a user-facing message."""
+    url = settings.mail_relay_url.strip().rstrip("/") + path
+    try:
+        response = _http("POST", url, json=body, timeout=timeout,
+                         headers={"Authorization": f"Bearer {settings.mail_relay_secret.strip()}"})
+    except httpx.HTTPError as exc:
+        raise MailboxError("Couldn't reach the mail relay. Check MAIL_RELAY_URL in Railway.") from exc
+    try:
+        data = response.json()
+    except ValueError:
+        data = {}
+    if response.status_code == 401:
+        raise MailboxError("The mail relay rejected RINGO: MAIL_RELAY_SECRET doesn't match the Worker's RELAY_SECRET.")
+    if response.status_code == 404 and not data:
+        raise MailboxError("MAIL_RELAY_URL doesn't point to the RINGO mail relay Worker.")
+    if not data.get("ok"):
+        kind = data.get("kind")
+        error = str(data.get("error") or f"HTTP {response.status_code}")[:300]
+        if kind == "auth":
+            raise MailboxError(f"Mailbox login failed: check the email/password. ({error})")
+        if kind == "connect":
+            raise MailboxError(f"Couldn't reach the mail server: {error}")
+        if kind == "config":
+            raise MailboxError("The mail relay Worker has no RELAY_SECRET set.")
+        raise MailboxError(f"Mail relay error: {error}")
+    return data
+
+
+def _relay_conn(kind: str, mailbox_email: str, creds: dict, settings_: dict) -> dict:
+    if kind == "smtp":
+        port = int(settings_.get("smtp_port") or 587)
+        return {"host": settings_.get("smtp_host"), "port": port,
+                "security": "ssl" if port == 465 or settings_.get("smtp_security") == "ssl" else "starttls",
+                "username": settings_.get("username") or mailbox_email, "password": creds.get("password") or ""}
+    return {"host": settings_.get("imap_host"), "port": int(settings_.get("imap_port") or 993),
+            "username": settings_.get("username") or mailbox_email, "password": creds.get("password") or ""}
 
 
 def set_http(fn: HttpFn | None) -> None:
@@ -357,6 +403,11 @@ def send(provider: str, mailbox_email: str, creds: dict, settings_: dict, msg: O
         password = creds.get("password")
         if not host or not password:
             raise MailboxError("SMTP host and password are required.")
+        if relay_ready():
+            raw = base64.b64encode(mime.as_bytes(policy=email_policy.SMTP)).decode()
+            _relay("/smtp/send", {**_relay_conn("smtp", mailbox_email, creds, settings_),
+                                  "from": msg.from_email, "to": [msg.to_email], "raw": raw}, timeout=60.0)
+            return SentResult(message_id, message_id, message_id), False
         try:
             if port == 465 or settings_.get("smtp_security") == "ssl":
                 server = smtplib.SMTP_SSL(host, port, timeout=20, context=ssl.create_default_context())
@@ -371,8 +422,8 @@ def send(provider: str, mailbox_email: str, creds: dict, settings_: dict, msg: O
                 raise MailboxError("SMTP login failed: check the username/app password.") from exc
             if isinstance(exc, smtplib.SMTPException):
                 raise MailboxError(f"SMTP error: {exc}") from exc
-            raise MailboxError("Couldn't reach the SMTP server. Railway's Hobby plan blocks SMTP ports; "
-                               "use Gmail or Outlook (they send over HTTPS) or upgrade Railway to Pro.") from exc
+            raise MailboxError("Couldn't reach the SMTP server. Railway's Hobby plan blocks SMTP ports; set up the "
+                               "free RINGO mail relay (MAIL_RELAY_URL) or use Gmail/Outlook.") from exc
         return SentResult(message_id, message_id, message_id), False
     raise MailboxError("Unknown mailbox type.")
 
@@ -424,6 +475,20 @@ def check_thread(provider: str, mailbox_email: str, creds: dict, settings_: dict
         host = settings_.get("imap_host")
         if not host or not rfc_message_id:
             return [], False
+        if relay_ready():
+            data = _relay("/imap/thread", {**_relay_conn("imap", mailbox_email, creds, settings_),
+                                           "message_id": rfc_message_id})
+            for item in data.get("messages") or []:
+                raw = str(item.get("headers") or "")
+                sender = re.search(r"^From:\s*(.*)$", raw, re.M | re.I)
+                subject = re.search(r"^Subject:\s*(.*)$", raw, re.M | re.I)
+                sender_text = sender.group(1).strip() if sender else ""
+                subject_text = subject.group(1).strip() if subject else ""
+                if parseaddr(sender_text)[1].lower() == me:
+                    continue
+                kind = "bounce" if item.get("bounce") else _classify(sender_text, subject_text, "")
+                events.append(ThreadEvent(kind, sender_text, subject_text[:400]))
+            return events, False
         try:
             with imaplib.IMAP4_SSL(host, int(settings_.get("imap_port") or 993), timeout=20) as imap:
                 imap.login(settings_.get("username") or mailbox_email, creds.get("password") or "")
@@ -462,6 +527,12 @@ def test_connection(provider: str, mailbox_email: str, creds: dict, settings_: d
         if response.status_code != 200:
             raise _api_error("Outlook", response)
         return "Outlook connection works.", changed
+    if provider == "smtp" and relay_ready():
+        _relay("/smtp/test", _relay_conn("smtp", mailbox_email, creds, settings_))
+        if settings_.get("imap_host"):
+            _relay("/imap/test", _relay_conn("imap", mailbox_email, creds, settings_))
+            return "Sending and reply checking both work (via the RINGO mail relay).", False
+        return "Sending works (via the RINGO mail relay). Add an IMAP host to detect replies.", False
     if provider == "smtp":
         host = settings_.get("smtp_host")
         port = int(settings_.get("smtp_port") or 587)
@@ -476,7 +547,7 @@ def test_connection(provider: str, mailbox_email: str, creds: dict, settings_: d
         except smtplib.SMTPAuthenticationError as exc:
             raise MailboxError("SMTP login failed: check the username/app password.") from exc
         except (TimeoutError, OSError) as exc:
-            raise MailboxError("Couldn't reach the SMTP server. Railway's Hobby plan blocks SMTP ports; "
-                               "use Gmail or Outlook, or upgrade Railway to Pro.") from exc
+            raise MailboxError("Couldn't reach the SMTP server. Railway's Hobby plan blocks SMTP ports; set up the "
+                               "free RINGO mail relay (MAIL_RELAY_URL) or use Gmail/Outlook.") from exc
         return "SMTP login works.", False
     raise MailboxError("Unknown mailbox type.")

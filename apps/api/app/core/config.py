@@ -87,6 +87,10 @@ class Settings(BaseSettings):
     # because Railway's Hobby plan blocks outbound SMTP. All optional.
     public_app_url: str = ""  # e.g. https://app.ringooutbound.com (OAuth callbacks, unsubscribe links)
     ringo_secret_key: str = ""  # encrypts mailbox tokens; any long random string
+    # Optional HTTPS -> SMTP/IMAP relay (apps/mail-relay, a free Cloudflare Worker) so
+    # SMTP mailboxes such as Hostinger work on hosts that block mail ports (Railway Hobby).
+    mail_relay_url: str = ""
+    mail_relay_secret: str = ""
     google_oauth_client_id: str = ""
     google_oauth_client_secret: str = ""
     microsoft_oauth_client_id: str = ""

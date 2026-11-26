@@ -16,7 +16,7 @@ type Overview = {
   sent_total: number; replied: number; bounced: number; reply_rate: number | null;
 };
 type Status = {
-  secret_ready: boolean; gmail: boolean; outlook: boolean; smtp: boolean;
+  secret_ready: boolean; gmail: boolean; outlook: boolean; smtp: boolean; relay?: boolean;
   redirect_uris: { gmail: string; outlook: string }; public_url: string; deep_verify: boolean; overview: Overview;
 };
 type MailboxItem = {
@@ -370,7 +370,7 @@ export function RingoOutreach({
         <div className="ob-setup">
           <div className="ob-setup-copy">
             <b><Inbox size={16} /> Connect the inboxes you send from</b>
-            <span>Use Gmail / Google Workspace or Outlook / Microsoft 365. They connect over their web APIs, which works on Railway&apos;s Hobby plan (normal SMTP is blocked there). Several inboxes take turns, each with its own daily limit.</span>
+            <span>Use Gmail / Google Workspace, Outlook / Microsoft 365, or Hostinger and other SMTP mailboxes (through the free mail relay). Several inboxes take turns, each with its own daily limit.</span>
           </div>
           <button className="button button-secondary" onClick={() => setShowSetup(true)}><KeyRound size={15} /> One-time setup guide</button>
         </div>
@@ -392,7 +392,7 @@ export function RingoOutreach({
           <div className="ob-connect">
             <button onClick={() => void connect("gmail")} disabled={busy === "connect-gmail"}>{busy === "connect-gmail" ? <Loader2 size={13} className="spin" /> : <MailPlus size={13} />} Gmail</button>
             <button onClick={() => void connect("outlook")} disabled={busy === "connect-outlook"}>{busy === "connect-outlook" ? <Loader2 size={13} className="spin" /> : <MailPlus size={13} />} Outlook</button>
-            <button onClick={() => setSmtpForm({ email: "", display_name: "", smtp_host: "", smtp_port: "587", imap_host: "", username: "", password: "" })}><Server size={13} /> SMTP</button>
+            <button onClick={() => setSmtpForm({ ...MAIL_PRESETS.hostinger.fields, preset: "hostinger", email: "", display_name: "", username: "", password: "" })} title="Hostinger, Titan, cPanel or any SMTP/IMAP mailbox"><Server size={13} /> Hostinger</button>
           </div>
 
           <button className="ob-health-link" onClick={() => setShowHealth(true)}>
@@ -643,17 +643,25 @@ export function RingoOutreach({
       {/* ------------------------------------------------------------ SMTP */}
       {smtpForm && (
         <div className="sg-modal-backdrop" role="presentation" onMouseDown={(event) => { if (event.target === event.currentTarget) setSmtpForm(null); }}>
-          <div className="sg-modal" role="dialog" aria-modal="true" aria-label="Connect SMTP inbox">
-            <header><h3>Connect another inbox (SMTP / IMAP)</h3><button onClick={() => setSmtpForm(null)} aria-label="Close"><X size={16} /></button></header>
-            <div className="sg-banner bad"><CircleAlert size={15} /><span>Railway&apos;s Hobby plan blocks SMTP, so this only works on Railway Pro or another host. Use Gmail or Outlook to send for free.</span></div>
-            {[["email", "Email address", "you@yourdomain.com"], ["display_name", "Sender name", "Ahsam from RINGO"], ["smtp_host", "SMTP server", "smtp.zoho.com"], ["smtp_port", "SMTP port (587 or 465)", "587"], ["imap_host", "IMAP server (to detect replies)", "imap.zoho.com"], ["username", "Username (if not the email)", ""], ["password", "App password", ""]].map(([key, label, placeholder]) => (
+          <div className="sg-modal mr-modal" role="dialog" aria-modal="true" aria-label="Connect SMTP inbox">
+            <header><h3>Connect a mailbox (Hostinger / SMTP)</h3><button onClick={() => setSmtpForm(null)} aria-label="Close"><X size={16} /></button></header>
+            <div className="mr-presets" role="group" aria-label="Mail provider">
+              {Object.entries(MAIL_PRESETS).map(([id, preset]) => (
+                <button key={id} type="button" className={smtpForm.preset === id ? "active" : ""} onClick={() => setSmtpForm({ ...smtpForm, ...preset.fields, preset: id })}>{preset.label}</button>
+              ))}
+            </div>
+            {status.relay
+              ? <div className="sg-banner good"><ShieldCheck size={15} /><span>Mail relay connected. This mailbox sends and checks replies through your free Cloudflare Worker, so it works on Railway&apos;s Hobby plan.</span></div>
+              : <RelaySetup />}
+            {[["email", "Email address", "ali@clientdomain.com"], ["display_name", "Sender name", "Ali from Client Co"], ["smtp_host", "SMTP server", "smtp.hostinger.com"], ["smtp_port", "SMTP port (465 or 587)", "465"], ["imap_host", "IMAP server (to detect replies)", "imap.hostinger.com"], ["username", "Username (if not the email)", ""], ["password", smtpForm.preset === "hostinger" ? "Mailbox password" : "Password or app password", ""]].map(([key, label, placeholder]) => (
               <label key={key} className="sg-field"><span>{label}</span><input type={key === "password" ? "password" : "text"} value={smtpForm[key] || ""} placeholder={placeholder} onChange={(event) => setSmtpForm({ ...smtpForm, [key]: event.target.value })} autoComplete="off" /></label>
             ))}
+            {smtpForm.preset === "hostinger" && <p className="mr-hint">Use the password set for this mailbox in Hostinger hPanel → Emails → Email accounts. Business Starter allows 1,000 emails a day, but keep cold email to 20–40 a day per mailbox.</p>}
             <footer>
               <span />
               <div>
                 <button className="button button-secondary" onClick={() => setSmtpForm(null)}>Cancel</button>
-                <button className="button button-primary" disabled={busy === "smtp" || !smtpForm.email || !smtpForm.smtp_host || !smtpForm.password} onClick={() => void run("smtp", () => ringoApi("/outreach/mailboxes/smtp", { method: "POST", body: JSON.stringify({ ...smtpForm, smtp_port: Number(smtpForm.smtp_port) || 587 }) }), () => "Inbox saved. Click it and press Test.").then((ok) => { if (ok) setSmtpForm(null); })}>
+                <button className="button button-primary" disabled={busy === "smtp" || !smtpForm.email || !smtpForm.smtp_host || !smtpForm.password} onClick={() => void run("smtp", () => ringoApi("/outreach/mailboxes/smtp", { method: "POST", body: JSON.stringify({ ...smtpForm, preset: undefined, smtp_port: Number(smtpForm.smtp_port) || 587 }) }), () => "Inbox saved. Click it and press Test.").then((ok) => { if (ok) setSmtpForm(null); })}>
                   <Check size={14} /> Save
                 </button>
               </div>
@@ -831,6 +839,46 @@ function InboxHealthModal({ onClose }: { onClose: () => void }) {
         ))}
         <small className="ih-foot">DNS changes can take up to an hour to show. Free public lookups: nothing is sent from your inboxes.</small>
       </div>
+    </div>
+  );
+}
+
+const MAIL_PRESETS: Record<string, { label: string; fields: Record<string, string> }> = {
+  hostinger: { label: "Hostinger", fields: { smtp_host: "smtp.hostinger.com", smtp_port: "465", imap_host: "imap.hostinger.com" } },
+  titan: { label: "Titan", fields: { smtp_host: "smtp.titan.email", smtp_port: "465", imap_host: "imap.titan.email" } },
+  other: { label: "Other", fields: { smtp_host: "", smtp_port: "587", imap_host: "" } },
+};
+
+const RELAY_SOURCE = "https://github.com/tigerahsamuddina-cmd/RINGO-SCRAPER/blob/feat/ringo-intelligence-platform/apps/mail-relay/worker.js";
+
+function newRelaySecret() {
+  const bytes = new Uint8Array(24);
+  crypto.getRandomValues(bytes);
+  return Array.from(bytes, (b) => b.toString(16).padStart(2, "0")).join("");
+}
+
+function RelaySetup() {
+  const [open, setOpen] = useState(false);
+  const [secret, setSecret] = useState<string | null>(null);
+  return (
+    <div className="mr-setup">
+      <button type="button" className="mr-setup-head" onClick={() => setOpen(!open)} aria-expanded={open}>
+        <CircleAlert size={15} />
+        <span><b>One-time step: set up the free mail relay</b><small>Railway&apos;s Hobby plan blocks mail ports. A free Cloudflare Worker passes mail on over HTTPS. About 5 minutes.</small></span>
+        <em>{open ? "Hide" : "Show steps"}</em>
+      </button>
+      {open && (
+        <ol className="mr-steps">
+          <li>In Cloudflare, open <b>Workers &amp; Pages → Create → Start with Hello World</b>. Name it <code>ringo-mail-relay</code> and press <b>Deploy</b>.</li>
+          <li>Press <b>Edit code</b>, delete everything, and paste the code from <a href={RELAY_SOURCE} target="_blank" rel="noreferrer">apps/mail-relay/worker.js</a>. Press <b>Deploy</b>.</li>
+          <li>
+            Make a relay secret (it stays in your browser):{" "}
+            {secret ? <CopyLine value={secret} /> : <button type="button" className="mr-gen" onClick={() => setSecret(newRelaySecret())}><KeyRound size={12} /> Generate</button>}
+          </li>
+          <li>In the Worker&apos;s <b>Settings → Variables and Secrets</b>, add a <b>Secret</b> named <code>RELAY_SECRET</code> with that value.</li>
+          <li>In Railway → <b>ringo-api → Variables</b>, add <code>MAIL_RELAY_URL</code> (the Worker&apos;s <code>https://…workers.dev</code> address) and <code>MAIL_RELAY_SECRET</code> (the same secret). Railway redeploys by itself.</li>
+        </ol>
+      )}
     </div>
   );
 }
