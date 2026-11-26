@@ -93,13 +93,17 @@ class PeopleDataLabsProvider:
                 "minimum_should_match": 1,
             }
         }
+        # PDL expects the complete Elasticsearch DSL object as the value of
+        # its "query" parameter, including the root "query" key.
         payload = {
             "query": {
-                "bool": {
-                    "must": [
-                        {"term": {"job_company_website": domain}},
-                        title_query,
-                    ]
+                "query": {
+                    "bool": {
+                        "must": [
+                            {"term": {"job_company_website": domain}},
+                            title_query,
+                        ]
+                    }
                 }
             },
             "size": size,

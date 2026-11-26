@@ -34,9 +34,10 @@ def test_pdl_search_requests_only_profile_fields_and_matches_employer(monkeypatc
         )
         assert "email" not in json.dumps(payload).casefold()
         assert "phone" not in json.dumps(payload).casefold()
-        assert payload["query"]["bool"]["must"][0] == {
+        assert payload["query"]["query"]["bool"]["must"][0] == {
             "term": {"job_company_website": "acme.example"}
         }
+        assert payload["query"]["query"]["bool"]["must"][1]["bool"]["minimum_should_match"] == 1
         return httpx.Response(200, json={
             "status": 200,
             "total": 1,
