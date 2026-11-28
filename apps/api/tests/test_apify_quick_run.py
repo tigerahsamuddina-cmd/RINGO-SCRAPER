@@ -235,3 +235,38 @@ def test_full_permission_actor_refusal_explains_one_time_approval(monkeypatch):
         assert "approve it once" in str(exc)
         assert "https://console.apify.com/actors/Uk8ZlE4NVYccUvpHw?approvePermissions=true" in str(exc)
         assert "apify_api_test_token_value" not in str(exc)
+
+
+def test_failed_run_keeps_apifys_reason(monkeypatch):
+    from datetime import timedelta
+
+    _gates(monkeypatch)
+    cid = _seed()
+    with TestClient(app) as client:
+        rid = client.post(URL.format(cid), json=_body()).json()["id"]
+    long_ago = (datetime.now(timezone.utc) - timedelta(minutes=2)).isoformat()
+
+    class StartProvider:
+        def actor_run_info(self, run_id):
+            return {"actor_id": "compass~crawler-google-places", "status": "RUNNING", "started_at": long_ago}
+
+        def start_actor(self, **kw):
+            return {"run_id": "RunFail1234567", "actor_id": kw["actor_id"]}
+
+    class FailedProvider(StartProvider):
+        def actor_run_info(self, run_id):
+            return {
+                "run_id": run_id, "actor_id": "compass~crawler-google-places", "status": "FAILED",
+                "status_message": "Could not find user provided task: RECEVA AI.",
+                "started_at": long_ago, "finished_at": long_ago, "usage_total_usd": 0.0001, "dataset_id": None,
+            }
+
+        def abort_actor_run(self, run_id):
+            return {"status": "ABORTED"}
+
+    run_worker_once(provider=StartProvider())
+    run_worker_once(provider=FailedProvider())
+    with SessionLocal() as db:
+        record = db.get(CampaignApifyRunRequest, rid)
+        assert record.status == "FAILED"
+        assert record.approval_note == "Apify says: Could not find user provided task: RECEVA AI."

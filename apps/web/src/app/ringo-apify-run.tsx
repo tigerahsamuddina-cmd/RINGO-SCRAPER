@@ -438,7 +438,7 @@ export function ApifyRunStatusLine({ status, cost, actual, note }: { status: str
     CANCELLED: "Cancelled",
   };
   const live = ["APPROVED_STAGED", "STARTING", "RUNNING"].includes(status);
-  const failed = status === "START_FAILED" && !!note;
+  const failed = !!note && (status === "START_FAILED" || (status === "FAILED" && note.startsWith("Apify says:")));
   const approveUrl = failed ? note!.match(/https:\/\/console\.apify\.com\/[^\s,]+/)?.[0] : undefined;
   return (
     <>
@@ -454,6 +454,8 @@ export function ApifyRunStatusLine({ status, cost, actual, note }: { status: str
               This Actor needs a one-time approval in Apify.{" "}
               <a href={approveUrl} target="_blank" rel="noreferrer">Approve it on Apify ↗</a>, then press Run now again. Nothing was charged.
             </>
+          ) : status === "FAILED" ? (
+            <>{note} Fix the Actor inputs (Inspect inputs) and press Run now again.</>
           ) : (
             <>{note} Nothing was charged.</>
           )}

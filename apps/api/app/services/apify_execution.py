@@ -668,6 +668,17 @@ def _monitor_running_requests(session_factory, provider: ApifyProvider) -> dict:
                 logger.error("Apify settlement blocked for run %s: %s", run_id, str(exc))
                 continue
             outcomes["settled"] += 1
+            if final_status == "FAILED":
+                # Keep Apify's own explanation so the owner sees why, not just "failed".
+                reason = (
+                    "Apify reported a different Actor for this run."
+                    if actor_mismatch else
+                    (run_info.get("status_message") or f"The Actor ended as {run_info['status']}.")
+                )
+                failed_record = db.get(CampaignApifyRunRequest, request_id)
+                if failed_record is not None:
+                    failed_record.approval_note = f"Apify says: {reason}"[:500]
+                    db.commit()
 
         if final_status == "SUCCEEDED" and not actor_mismatch and run_info.get("dataset_id"):
             with session_factory() as db:

@@ -4175,7 +4175,7 @@ function DashboardWorkspace() {
                           </div>
                           <span>{request.actor_id} · {request.pricing_model} · Requested by {request.requested_by_email}</span>
                           {request.request_note && <small>{request.request_note}</small>}
-                          {request.status === "START_FAILED" && request.approval_note && (
+                          {(request.status === "START_FAILED" || request.status === "FAILED") && request.approval_note && (
                             <ApifyRunStatusLine status={request.status} cost={request.requested_cost_cap_usd} actual={null} note={request.approval_note} />
                           )}
                           <div className="actor-approval-costs">
