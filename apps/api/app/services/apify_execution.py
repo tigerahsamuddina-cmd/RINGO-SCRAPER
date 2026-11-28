@@ -34,7 +34,7 @@ from app.services.ai import ai_fields
 
 logger = logging.getLogger("ringo.apify.worker")
 TERMINAL_STATUSES = {"SUCCEEDED", "FAILED", "TIMED-OUT", "ABORTED"}
-DEFINITE_START_REJECTIONS = {400, 401, 403, 404, 422, 429}
+DEFINITE_START_REJECTIONS = {400, 401, 402, 403, 404, 422, 429}
 EMAIL_RE = re.compile(r"^[^\s@<>]+@[^\s@<>]+\.[^\s@<>]+$")
 
 

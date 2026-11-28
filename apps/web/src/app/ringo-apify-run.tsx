@@ -427,7 +427,7 @@ export function ApifyRunDialog({
 }
 
 /** Compact live strip for queued/running runs in the Actors view. */
-export function ApifyRunStatusLine({ status, cost, actual }: { status: string; cost: number; actual: number | null }) {
+export function ApifyRunStatusLine({ status, cost, actual, note }: { status: string; cost: number; actual: number | null; note?: string | null }) {
   const map: Record<string, string> = {
     APPROVED_STAGED: "Queued · starting in a few seconds",
     STARTING: "Starting on Apify…",
@@ -438,11 +438,27 @@ export function ApifyRunStatusLine({ status, cost, actual }: { status: string; c
     CANCELLED: "Cancelled",
   };
   const live = ["APPROVED_STAGED", "STARTING", "RUNNING"].includes(status);
+  const failed = status === "START_FAILED" && !!note;
+  const approveUrl = failed ? note!.match(/https:\/\/console\.apify\.com\/[^\s,]+/)?.[0] : undefined;
   return (
-    <span className={`apify-run-status ${live ? "is-live" : status === "SUCCEEDED" ? "is-ok" : ""}`}>
-      {live ? <LoaderCircle size={12} className="spin" /> : status === "SUCCEEDED" ? <CheckCircle2 size={12} /> : null}
-      {map[status] || status.replaceAll("_", " ")}
-      {actual !== null ? ` · cost $${actual.toFixed(2)}` : live ? ` · cap $${cost.toFixed(2)}` : ""}
-    </span>
+    <>
+      <span className={`apify-run-status ${live ? "is-live" : status === "SUCCEEDED" ? "is-ok" : failed ? "is-bad" : ""}`}>
+        {live ? <LoaderCircle size={12} className="spin" /> : status === "SUCCEEDED" ? <CheckCircle2 size={12} /> : null}
+        {map[status] || status.replaceAll("_", " ")}
+        {actual !== null ? ` · cost $${actual.toFixed(2)}` : live ? ` · cap $${cost.toFixed(2)}` : ""}
+      </span>
+      {failed && (
+        <span className="apify-run-why">
+          {approveUrl ? (
+            <>
+              This Actor needs a one-time approval in Apify.{" "}
+              <a href={approveUrl} target="_blank" rel="noreferrer">Approve it on Apify ↗</a>, then press Run now again. Nothing was charged.
+            </>
+          ) : (
+            <>{note} Nothing was charged.</>
+          )}
+        </span>
+      )}
+    </>
   );
 }

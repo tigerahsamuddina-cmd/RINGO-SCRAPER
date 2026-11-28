@@ -1770,3 +1770,10 @@ html .apify-run-sec-h h3, html .apify-run-sec-h > :first-child { min-width: 0; }
   html .actor-saved-identity span { overflow-wrap: anywhere; }
   html .actor-saved-identity .apify-run-status { white-space: normal; text-overflow: clip; overflow: visible; align-items: flex-start; }
 }
+
+/* Run now: start refusal reason */
+.apify-run-status.is-bad { color: var(--a-red, #e5484d); }
+html[data-theme="light"] .apify-run-status.is-bad { color: #b42318; }
+html .actor-saved-identity .apify-run-why, .apify-run-why { display: block; overflow: visible; text-overflow: clip; margin-top: 4px; max-width: 560px; font-size: 12px; line-height: 1.45; color: var(--a-muted); white-space: normal; }
+html .apify-run-why a { color: var(--a-gold); font-weight: 700; text-decoration: underline; text-underline-offset: 2px; }
+html[data-theme="light"] html .apify-run-why a { color: #8a5a12; }

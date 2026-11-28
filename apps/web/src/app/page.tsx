@@ -3896,7 +3896,7 @@ function DashboardWorkspace() {
                             <span>{actor.username || "Apify publisher"} · {actor.actor_id}</span>
                             {(() => {
                               const latest = actorRunRequests.find((item) => item.actor_id === actor.actor_id);
-                              return latest ? <ApifyRunStatusLine status={latest.status} cost={latest.requested_cost_cap_usd} actual={latest.actual_cost_usd} /> : null;
+                              return latest ? <ApifyRunStatusLine status={latest.status} cost={latest.requested_cost_cap_usd} actual={latest.actual_cost_usd} note={latest.approval_note} /> : null;
                             })()}
                           </div>
                         </div>
@@ -4175,6 +4175,9 @@ function DashboardWorkspace() {
                           </div>
                           <span>{request.actor_id} · {request.pricing_model} · Requested by {request.requested_by_email}</span>
                           {request.request_note && <small>{request.request_note}</small>}
+                          {request.status === "START_FAILED" && request.approval_note && (
+                            <ApifyRunStatusLine status={request.status} cost={request.requested_cost_cap_usd} actual={null} note={request.approval_note} />
+                          )}
                           <div className="actor-approval-costs">
                             <span>Run cap <strong>${request.requested_cost_cap_usd.toFixed(2)}</strong></span>
                             <span>Reserved <strong>${request.reserved_cost_usd.toFixed(2)}</strong></span>

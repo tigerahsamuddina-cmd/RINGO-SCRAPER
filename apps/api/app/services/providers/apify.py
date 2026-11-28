@@ -37,6 +37,38 @@ def apify_http_status(exc: "ApifyProviderError") -> int:
     return 502
 
 
+def _start_error_message(response, status: int, actor_id: str, messages: dict) -> str:
+    """Explain an Apify start refusal in plain words, using Apify's own error type when present."""
+    base = messages.get(status, f"Apify Actor start failed (HTTP {status}).")
+    try:
+        error = response.json().get("error") or {}
+    except (ValueError, AttributeError):
+        error = {}
+    if not isinstance(error, dict):
+        error = {}
+    error_type = str(error.get("type") or "")
+    if error_type == "full-permission-actor-not-approved":
+        data = error.get("data") if isinstance(error.get("data"), dict) else {}
+        url = str(data.get("approvalUrl") or "")
+        try:
+            safe = urlsplit(url).scheme == "https" and urlsplit(url).hostname == "console.apify.com"
+        except ValueError:
+            safe = False
+        if not safe:
+            url = f"https://console.apify.com/actors/{actor_id}?approvePermissions=true"
+        return (
+            "This Actor needs Full permissions, so Apify wants you to approve it once. "
+            f"Open {url} , press Approve, then press Run now again."
+        )
+    detail = str(error.get("message") or "").strip()
+    token = (settings.apify_api_token or "").strip()
+    if token:
+        detail = detail.replace(token, "***")
+    if detail and status in {400, 402, 403, 404, 422}:
+        return f"{base} Apify says: {detail[:300]}"
+    return base
+
+
 class ApifyProvider:
     """Apify account, Store, Actor lifecycle and dataset adapter. Actor starts are worker-gated."""
 
@@ -586,6 +618,7 @@ class ApifyProvider:
                     messages = {
                         400: "Apify rejected the Actor input or execution options.",
                         401: TOKEN_HELP,
+                        402: "Your Apify account does not have enough credit to start this Actor.",
                         403: "Apify denied permission to run this Actor.",
                         404: "Apify could not find this Actor.",
                         422: "Apify could not validate the Actor run request.",
@@ -593,7 +626,7 @@ class ApifyProvider:
                     }
                     raise ApifyProviderError(
                         status,
-                        messages.get(status, f"Apify Actor start failed (HTTP {status})."),
+                        _start_error_message(response, status, actor_id, messages),
                     )
                 payload = response.json()
         except ApifyProviderError:

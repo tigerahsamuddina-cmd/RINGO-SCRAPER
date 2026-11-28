@@ -205,3 +205,33 @@ def test_bad_apify_token_never_looks_like_an_expired_ringo_session(monkeypatch):
             assert res.status_code == 502, res.text
             assert "APIFY_API_TOKEN" in res.json()["detail"]
             assert "apify_api_short" not in res.text
+
+
+def test_full_permission_actor_refusal_explains_one_time_approval(monkeypatch):
+    import httpx
+    from app.services.providers.apify import ApifyProvider, ApifyProviderError
+
+    monkeypatch.setattr(settings, "apify_api_token", "apify_api_test_token_value")
+    body = {"error": {
+        "type": "full-permission-actor-not-approved",
+        "message": "This Actor requires full access to your account.",
+        "data": {"approvalUrl": "https://console.apify.com/actors/Uk8ZlE4NVYccUvpHw?approvePermissions=true"},
+    }}
+    real = httpx.Client
+
+    def refusing_client(*args, **kwargs):
+        kwargs["transport"] = httpx.MockTransport(lambda request: httpx.Response(403, json=body, request=request))
+        return real(*args, **kwargs)
+
+    monkeypatch.setattr("app.services.providers.apify.httpx.Client", refusing_client)
+    try:
+        ApifyProvider().start_actor(
+            actor_id="Uk8ZlE4NVYccUvpHw", input_config={}, timeout_seconds=300,
+            memory_mb=1024, max_items=10, max_total_charge_usd=1.0,
+        )
+        assert False, "403 must raise"
+    except ApifyProviderError as exc:
+        assert exc.status_code == 403
+        assert "approve it once" in str(exc)
+        assert "https://console.apify.com/actors/Uk8ZlE4NVYccUvpHw?approvePermissions=true" in str(exc)
+        assert "apify_api_test_token_value" not in str(exc)
