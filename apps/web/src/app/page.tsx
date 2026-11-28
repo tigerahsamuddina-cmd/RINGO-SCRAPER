@@ -1414,16 +1414,17 @@ function DashboardWorkspace() {
     }
   }, [activeView, activeId, loadActorRunRequests, loadActorSpendLedger]);
 
+  // Depend on the boolean, not the providers array: providers refreshes every few seconds.
+  const apifyConfigured = providers.some((provider) => provider.name === "Apify Actors" && provider.configured);
   useEffect(() => {
     if (activeView !== "actors") return;
-    const apifyConfigured = providers.some((provider) => provider.name === "Apify Actors" && provider.configured);
     if (apifyConfigured) {
       void loadActorUsage();
     } else {
       setActorUsage(null);
       setActorUsageMessage("Connect APIFY_API_TOKEN to view account-wide Apify usage.");
     }
-  }, [activeView, providers, loadActorUsage]);
+  }, [activeView, apifyConfigured, loadActorUsage]);
 
   useEffect(() => {
     setSelectedActorInputId(null);
