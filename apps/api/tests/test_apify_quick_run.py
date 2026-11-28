@@ -183,3 +183,25 @@ def test_google_maps_style_records_become_leads():
     # A person's job title must never be used as a company name, and a Maps link is not a website.
     assert normalize_dataset_record({"title": "CEO", "fullName": "Jane Doe", "website": "https://x.com"}) is None
     assert normalize_dataset_record({"name": "Maps only", "url": "https://maps.google.com/?cid=1"}) is None
+
+
+def test_bad_apify_token_never_looks_like_an_expired_ringo_session(monkeypatch):
+    """A rejected Apify token must not return 401/403: the web app signs the user out on 401."""
+    import httpx
+
+    monkeypatch.setattr(settings, "apify_api_token", "apify_api_short")
+    real = httpx.Client
+
+    def unauthorized_client(*args, **kwargs):
+        kwargs["transport"] = httpx.MockTransport(lambda request: httpx.Response(401, request=request))
+        return real(*args, **kwargs)
+
+    monkeypatch.setattr("app.services.providers.apify.httpx.Client", unauthorized_client)
+    with TestClient(app) as client:
+        for res in (
+            client.get("/api/integrations/apify/usage"),
+            client.post("/api/integrations/apify/connection"),
+        ):
+            assert res.status_code == 502, res.text
+            assert "APIFY_API_TOKEN" in res.json()["detail"]
+            assert "apify_api_short" not in res.text

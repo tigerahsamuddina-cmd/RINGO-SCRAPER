@@ -18,6 +18,25 @@ class ApifyProviderError(RuntimeError):
         self.status_code = status_code
 
 
+TOKEN_HELP = (
+    "Apify rejected APIFY_API_TOKEN. In Railway open ringo-api, Variables, paste the full "
+    "Personal API token from Apify Console (Settings, API & Integrations, use the copy button), then redeploy."
+)
+
+
+def apify_http_status(exc: "ApifyProviderError") -> int:
+    """HTTP status RINGO returns for an Apify failure.
+
+    Never 401/403: the web app treats those as an expired RINGO session and signs the user
+    out. A bad Apify token is a configuration problem, reported as 502 with a clear message.
+    """
+    if exc.status_code is None or exc.status_code == 429:
+        return 503
+    if exc.status_code == 404:
+        return 404
+    return 502
+
+
 class ApifyProvider:
     """Apify account, Store, Actor lifecycle and dataset adapter. Actor starts are worker-gated."""
 
@@ -41,7 +60,7 @@ class ApifyProvider:
                 if response.status_code >= 400:
                     status = response.status_code
                     messages = {
-                        401: "Apify rejected the API token.",
+                        401: TOKEN_HELP,
                         403: "Apify denied access for this token.",
                         429: "Apify rate limit reached. Try again later.",
                     }
@@ -92,7 +111,7 @@ class ApifyProvider:
                 if response.status_code >= 400:
                     status = response.status_code
                     messages = {
-                        401: "Apify rejected the API token.",
+                        401: TOKEN_HELP,
                         403: "Apify denied access to account limits.",
                         429: "Apify rate limit reached. Try again later.",
                     }
@@ -231,7 +250,7 @@ class ApifyProvider:
                 if response.status_code >= 400:
                     status = response.status_code
                     messages = {
-                        401: "Apify rejected the configured API token.",
+                        401: TOKEN_HELP,
                         403: "Apify denied access to the Store catalog.",
                         429: "Apify Store rate limit reached. Try again later.",
                     }
@@ -341,7 +360,7 @@ class ApifyProvider:
                 if response.status_code >= 400:
                     status = response.status_code
                     messages = {
-                        401: "Apify rejected the configured API token.",
+                        401: TOKEN_HELP,
                         403: "Apify denied access to this run.",
                         404: "Apify could not find this run.",
                         429: "Apify rate limit reached. Try again later.",
@@ -426,7 +445,7 @@ class ApifyProvider:
                 if response.status_code >= 400:
                     status = response.status_code
                     messages = {
-                        401: "Apify rejected the configured API token.",
+                        401: TOKEN_HELP,
                         403: "Apify denied access to this Actor build.",
                         404: "Apify could not find a default build for this Actor.",
                         429: "Apify rate limit reached. Try again later.",
@@ -566,7 +585,7 @@ class ApifyProvider:
                     status = response.status_code
                     messages = {
                         400: "Apify rejected the Actor input or execution options.",
-                        401: "Apify rejected the configured API token.",
+                        401: TOKEN_HELP,
                         403: "Apify denied permission to run this Actor.",
                         404: "Apify could not find this Actor.",
                         422: "Apify could not validate the Actor run request.",
@@ -628,7 +647,7 @@ class ApifyProvider:
                 if response.status_code >= 400:
                     status = response.status_code
                     message = {
-                        401: "Apify rejected the configured API token.",
+                        401: TOKEN_HELP,
                         403: "Apify denied permission to abort this run.",
                         404: "Apify could not find this run.",
                         429: "Apify rate limit reached while aborting the run.",
@@ -678,7 +697,7 @@ class ApifyProvider:
                 if response.status_code >= 400:
                     status = response.status_code
                     message = {
-                        401: "Apify rejected the configured API token.",
+                        401: TOKEN_HELP,
                         403: "Apify denied access to this dataset.",
                         404: "Apify could not find the run dataset.",
                         429: "Apify rate limit reached while reading the dataset.",

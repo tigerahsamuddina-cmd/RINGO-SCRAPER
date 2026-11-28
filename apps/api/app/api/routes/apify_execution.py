@@ -24,7 +24,7 @@ from app.models import (
 from app.schemas.entities import ApifyRunRequestRead
 from app.services.apify_execution import import_run_dataset, wake_embedded_worker
 from app.services.auth import get_current_user, require_owner
-from app.services.providers.apify import ApifyProvider, ApifyProviderError
+from app.services.providers.apify import ApifyProvider, ApifyProviderError, apify_http_status
 
 SUPPORTED_PRICING = {"FREE", "PRICE_PER_DATASET_ITEM", "PAY_PER_EVENT"}
 
@@ -210,9 +210,7 @@ def abort_apify_run_request(
     try:
         result = ApifyProvider().abort_actor_run(request_record.apify_run_id)
     except ApifyProviderError as exc:
-        status = 503 if exc.status_code is None or exc.status_code == 429 else (
-            401 if exc.status_code == 401 else 403 if exc.status_code == 403 else 502
-        )
+        status = apify_http_status(exc)
         raise HTTPException(status_code=status, detail=str(exc)) from exc
     return {
         "request_id": request_id,
@@ -256,9 +254,7 @@ def import_apify_run_dataset(
         limit = int(policy.max_result_items if policy else 1000)
         provider = ApifyProvider()
     except ApifyProviderError as exc:
-        status = 503 if exc.status_code is None or exc.status_code == 429 else (
-            401 if exc.status_code == 401 else 403 if exc.status_code == 403 else 502
-        )
+        status = apify_http_status(exc)
         raise HTTPException(status_code=status, detail=str(exc)) from exc
     imported = import_run_dataset(db, request_record, actor, provider, run_info["dataset_id"], limit)
     return {

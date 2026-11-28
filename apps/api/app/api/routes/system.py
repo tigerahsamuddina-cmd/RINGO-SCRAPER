@@ -10,7 +10,7 @@ from app.core.config import settings
 from app.services.ai import AIUnavailableError, ai_available, ai_status, draft_campaign
 from app.schemas.entities import AICampaignDraftRequest
 from app.services.auth import get_current_user
-from app.services.providers.apify import ApifyProvider, ApifyProviderError
+from app.services.providers.apify import ApifyProvider, ApifyProviderError, apify_http_status
 from app.services.email_finder import PROVIDER_LABELS, configured_email_provider_names, configured_provider_slugs
 
 router = APIRouter(tags=["system"])
@@ -401,9 +401,7 @@ def test_apify_connection():
     try:
         account = ApifyProvider().account_info()
     except ApifyProviderError as exc:
-        status_code = 503 if exc.status_code is None else (
-            401 if exc.status_code == 401 else 502
-        )
+        status_code = apify_http_status(exc)
         raise HTTPException(status_code=status_code, detail=str(exc)) from exc
     return {"connected": True, **account, "actor_execution_enabled": False}
 
@@ -445,9 +443,7 @@ def get_apify_account_usage():
     try:
         usage = ApifyProvider().account_limits()
     except ApifyProviderError as exc:
-        status_code = 503 if exc.status_code is None else (
-            exc.status_code if exc.status_code in {401, 403, 429} else 502
-        )
+        status_code = apify_http_status(exc)
         raise HTTPException(status_code=status_code, detail=str(exc)) from exc
 
     return {

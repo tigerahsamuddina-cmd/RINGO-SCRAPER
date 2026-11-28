@@ -42,7 +42,7 @@ from app.services.people_data_labs import (
     MAX_COMPANIES_PER_ACTION,
     MAX_PROFILES_PER_COMPANY,
 )
-from app.services.providers.apify import ApifyProvider, ApifyProviderError
+from app.services.providers.apify import ApifyProvider, ApifyProviderError, apify_http_status
 from app.services.providers.hunter import HunterProvider, HunterProviderError, normalize_domain as hunter_normalize_domain
 from app.services.email_finder import (
     EmailFinderOptOut,
@@ -730,11 +730,7 @@ def _get_tracked_apify_run_status(request_record: CampaignApifyRunRequest) -> di
     try:
         run_info = ApifyProvider().actor_run_info(request_record.apify_run_id)
     except ApifyProviderError as exc:
-        status_code = 503 if exc.status_code is None or exc.status_code == 429 else (
-            401 if exc.status_code == 401 else
-            403 if exc.status_code == 403 else
-            404 if exc.status_code == 404 else 502
-        )
+        status_code = apify_http_status(exc)
         raise HTTPException(status_code=status_code, detail=str(exc)) from exc
 
     if run_info["run_id"] != request_record.apify_run_id:
