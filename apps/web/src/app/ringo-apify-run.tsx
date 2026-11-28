@@ -118,6 +118,7 @@ export function ApifyRunDialog({
   const [maxCost, setMaxCost] = useState(1);
   const [maxItems, setMaxItems] = useState(100);
   const [maxMinutes, setMaxMinutes] = useState(10);
+  const [memoryMb, setMemoryMb] = useState(4096);
   const [budget, setBudget] = useState(10);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
@@ -211,6 +212,7 @@ export function ApifyRunDialog({
           max_cost_usd: Number(maxCost),
           max_result_items: Number(maxItems),
           max_runtime_seconds: Math.round(Number(maxMinutes) * 60),
+          memory_mb: memoryMb,
           campaign_budget_usd: showBudget ? Number(budget) : null,
           idempotency_key: crypto.randomUUID().replaceAll("-", ""),
         }),
@@ -377,6 +379,15 @@ export function ApifyRunDialog({
                   <span>Max time (minutes)</span>
                   <input type="number" min={1} max={60} value={maxMinutes} onChange={(e) => setMaxMinutes(Number(e.target.value))} />
                 </label>
+                <label>
+                  <span>Memory</span>
+                  <select value={memoryMb} onChange={(e) => setMemoryMb(Number(e.target.value))}>
+                    <option value={1024}>1 GB · light Actors</option>
+                    <option value={2048}>2 GB</option>
+                    <option value={4096}>4 GB · recommended</option>
+                    <option value={8192}>8 GB · heavy crawls</option>
+                  </select>
+                </label>
                 {showBudget && (
                   <label>
                     <span>Campaign Apify budget (USD)</span>
@@ -438,7 +449,7 @@ export function ApifyRunStatusLine({ status, cost, actual, note }: { status: str
     CANCELLED: "Cancelled",
   };
   const live = ["APPROVED_STAGED", "STARTING", "RUNNING"].includes(status);
-  const failed = !!note && (status === "START_FAILED" || (status === "FAILED" && note.startsWith("Apify says:")));
+  const failed = !!note && (status === "START_FAILED" || (status === "FAILED" && (note.startsWith("Apify says:") || note.startsWith("Stopped by RINGO"))));
   const approveUrl = failed ? note!.match(/https:\/\/console\.apify\.com\/[^\s,]+/)?.[0] : undefined;
   return (
     <>
@@ -454,8 +465,10 @@ export function ApifyRunStatusLine({ status, cost, actual, note }: { status: str
               This Actor needs a one-time approval in Apify.{" "}
               <a href={approveUrl} target="_blank" rel="noreferrer">Approve it on Apify ↗</a>, then press Run now again. Nothing was charged.
             </>
+          ) : status === "FAILED" && note!.startsWith("Stopped by RINGO") ? (
+            <>{note} Press Run now to try again.</>
           ) : status === "FAILED" ? (
-            <>{note} Fix the Actor inputs (Inspect inputs) and press Run now again.</>
+            <>{note} Check the Actor inputs and press Run now again.</>
           ) : (
             <>{note} Nothing was charged.</>
           )}

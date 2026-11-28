@@ -632,9 +632,22 @@ def _monitor_running_requests(session_factory, provider: ApifyProvider) -> dict:
             )
         )
         if should_abort:
+            if actor_mismatch:
+                stop_reason = "Apify reported a different Actor for this run."
+            elif not settings.apify_execution_master_switch:
+                stop_reason = "APIFY_EXECUTION_MASTER_SWITCH was turned off on Railway."
+            elif not policy.execution_enabled:
+                stop_reason = "campaign execution was disabled or the campaign limits were saved while it ran."
+            else:
+                stop_reason = f"it reached the {int(policy.max_runtime_seconds or 0) // 60} minute time limit. Raise Max time in Run now."
             try:
                 provider.abort_actor_run(run_id)
                 outcomes["aborted"] += 1
+                with session_factory() as db:
+                    stopped = db.get(CampaignApifyRunRequest, request_id)
+                    if stopped is not None and not str(stopped.approval_note or "").startswith("Stopped by RINGO"):
+                        stopped.approval_note = f"Stopped by RINGO because {stop_reason}"[:500]
+                        db.commit()
             except ApifyProviderError as exc:
                 logger.warning("Could not abort Apify run %s: %s", run_id, str(exc))
             continue
@@ -676,7 +689,7 @@ def _monitor_running_requests(session_factory, provider: ApifyProvider) -> dict:
                     (run_info.get("status_message") or f"The Actor ended as {run_info['status']}.")
                 )
                 failed_record = db.get(CampaignApifyRunRequest, request_id)
-                if failed_record is not None:
+                if failed_record is not None and not str(failed_record.approval_note or "").startswith("Stopped by RINGO"):
                     failed_record.approval_note = f"Apify says: {reason}"[:500]
                     db.commit()
 

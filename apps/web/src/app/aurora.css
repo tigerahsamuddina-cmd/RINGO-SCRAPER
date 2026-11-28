@@ -1746,7 +1746,7 @@ html:is([data-theme="dark"], [data-theme="night"]) .modal-card.apify-run { backg
 .apify-run :is(input, select, textarea):focus { outline: none; border-color: var(--a-gold); box-shadow: 0 0 0 3px var(--a-gold-soft); }
 .apify-run-check { display: flex; align-items: center; gap: 9px; min-height: 38px; font-size: 12.5px; font-weight: 700; color: var(--a-text); }
 .apify-run-check input { width: 17px; height: 17px; accent-color: var(--a-gold); }
-.apify-run-limits { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 12px; }
+.apify-run-limits { display: grid; grid-template-columns: repeat(auto-fit, minmax(150px, 1fr)); gap: 12px; }
 .apify-run-limits label { display: flex; flex-direction: column; gap: 5px; font-size: 12px; font-weight: 700; color: var(--a-text); }
 .apify-run-note { display: flex; align-items: flex-start; gap: 8px; margin-top: 12px; color: var(--a-muted); font-size: 12px; line-height: 1.55; }
 .apify-run-note svg { flex: none; margin-top: 2px; color: var(--a-green); }

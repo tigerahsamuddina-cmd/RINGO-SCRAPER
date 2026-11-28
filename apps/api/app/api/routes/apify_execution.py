@@ -1,5 +1,7 @@
 from __future__ import annotations
 
+from typing import Literal
+
 import json
 from datetime import datetime, timedelta, timezone
 
@@ -306,6 +308,8 @@ class ApifyQuickRun(BaseModel):
     max_cost_usd: float = Field(gt=0, le=250)
     max_result_items: int = Field(default=100, ge=1, le=10000)
     max_runtime_seconds: int = Field(default=600, ge=60, le=3600)
+    # Most browser-based scrapers (Google Maps etc.) are built for 4 GB; 1 GB starves them.
+    memory_mb: Literal[1024, 2048, 4096, 8192] = 4096
     campaign_budget_usd: float | None = Field(default=None, gt=0, le=10000)
     idempotency_key: str = Field(min_length=16, max_length=100)
 
@@ -442,9 +446,11 @@ def quick_run_apify_actor(
     if active:
         policy.max_runtime_seconds = max(int(policy.max_runtime_seconds or 0), payload.max_runtime_seconds)
         policy.max_result_items = max(int(policy.max_result_items or 0), payload.max_result_items)
+        policy.max_memory_mb = max(int(policy.max_memory_mb or 0), payload.memory_mb)
     else:
         policy.max_runtime_seconds = payload.max_runtime_seconds
         policy.max_result_items = payload.max_result_items
+        policy.max_memory_mb = payload.memory_mb
     policy.max_cost_usd = max(float(policy.max_cost_usd or 0), cost)
     if policy.max_cost_usd > policy.campaign_budget_usd:
         policy.max_cost_usd = cost

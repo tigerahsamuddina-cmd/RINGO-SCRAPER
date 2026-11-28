@@ -323,6 +323,18 @@ def update_campaign_apify_execution_policy(
     policy = db.scalar(select(CampaignApifyExecutionPolicy).where(
         CampaignApifyExecutionPolicy.campaign_id == campaign_id
     ).with_for_update())
+    # Saving limits locks execution, and a lock aborts tracked runs. Never let a routine
+    # save silently kill a run that is already starting or running on Apify.
+    in_flight = int(db.scalar(select(func.count(CampaignApifyRunRequest.id)).where(
+        CampaignApifyRunRequest.campaign_id == campaign_id,
+        CampaignApifyRunRequest.status.in_(["STARTING", "RUNNING"]),
+    )) or 0)
+    if in_flight:
+        raise HTTPException(
+            409,
+            "An Actor is running in this campaign right now. Wait for it to finish before changing limits, "
+            "or press Disable campaign execution to stop it.",
+        )
     values = payload.model_dump()
     if policy is not None:
         removed_actor_ids = set(policy.allowed_actor_ids or []) - set(payload.allowed_actor_ids)

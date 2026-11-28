@@ -109,6 +109,7 @@ def test_quick_run_is_dispatched_by_worker_with_limits(monkeypatch):
     result = run_worker_once(provider=FakeProvider())
     assert result["started"] is True
     assert calls["max_total_charge_usd"] == 1.5 and calls["max_items"] == 50
+    assert calls["memory_mb"] == 4096  # browser scrapers need 4 GB; 1 GB starves them
     assert calls["input_config"]["searchStringsArray"] == ["dentist austin"]
     with SessionLocal() as db:
         assert db.get(CampaignApifyRunRequest, rid).status == "RUNNING"
@@ -270,3 +271,29 @@ def test_failed_run_keeps_apifys_reason(monkeypatch):
         record = db.get(CampaignApifyRunRequest, rid)
         assert record.status == "FAILED"
         assert record.approval_note == "Apify says: Could not find user provided task: RECEVA AI."
+
+
+def test_saving_limits_is_refused_while_a_run_is_active(monkeypatch):
+    _gates(monkeypatch)
+    cid = _seed()
+    with TestClient(app) as client:
+        client.post(URL.format(cid), json=_body(memory_mb=2048))
+
+        class StartProvider:
+            def actor_run_info(self, run_id):
+                return {"actor_id": "compass~crawler-google-places", "status": "RUNNING", "started_at": datetime.now(timezone.utc).isoformat()}
+
+            def start_actor(self, **kw):
+                assert kw["memory_mb"] == 2048
+                return {"run_id": "RunGuard123456", "actor_id": kw["actor_id"]}
+
+        run_worker_once(provider=StartProvider())
+        policy = client.get(f"/api/campaigns/{cid}/apify-execution-policy").json()
+        payload = {key: policy[key] for key in (
+            "free_only", "max_cost_usd", "campaign_budget_usd", "max_concurrent_runs", "max_runtime_seconds",
+            "max_memory_mb", "max_result_items", "allowed_actor_ids", "allowed_pricing_models",
+        )}
+        res = client.put(f"/api/campaigns/{cid}/apify-execution-policy", json=payload)
+        assert res.status_code == 409 and "running" in res.json()["detail"]
+    with SessionLocal() as db:
+        assert db.query(CampaignApifyExecutionPolicy).filter_by(campaign_id=cid).one().execution_enabled is True
