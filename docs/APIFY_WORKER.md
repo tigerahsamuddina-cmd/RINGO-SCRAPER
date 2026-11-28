@@ -1,7 +1,35 @@
 # RINGO Apify worker
 
-The Apify executor is a separate process. It is deliberately not started by the FastAPI
-application or by a user request.
+The Apify worker starts and monitors Actor runs, records their real cost and imports
+their results as campaign leads.
+
+**Since the Run now release the worker runs inside the API service** (a background
+thread started by the FastAPI lifespan, controlled by `APIFY_WORKER_IN_API`, default
+`true`). No second Railway service is needed. The standalone CLI worker described
+below still works if you prefer a dedicated service: set `APIFY_WORKER_IN_API=false`
+on the API service when you do, so only one worker polls.
+
+## Turn it on (Railway)
+
+1. Railway → your RINGO **API** service → **Variables**.
+2. Make sure `APIFY_API_TOKEN` is set (Apify Console → Settings → API & Integrations →
+   copy the Personal API token).
+3. Add `APIFY_EXECUTION_MASTER_SWITCH` = `true`.
+4. **Deploy** the API service. After ~15 seconds the worker heartbeat is online.
+
+## Run an Actor (in the app)
+
+1. Open **Actor marketplace**, choose the campaign in **Campaign shortlist**.
+2. Search the Apify Store and **Save to campaign** the Actor you want.
+3. Press **Run now** on the saved Actor, fill the inputs, set max spend / max results /
+   max minutes (and a campaign Apify budget the first time), then press **Run**.
+4. The row shows Queued → Starting → Running → Finished. Results are added to the
+   campaign as leads to review, and the real cost appears in the spend ledger.
+
+`POST /api/campaigns/{id}/apify-actors/{actor_id}/run` performs the allowlist, policy,
+campaign enable, approval and spend reservation in one owner-only, idempotent call.
+`GET /api/campaigns/{id}/apify-ready` reports blockers and remaining budget.
+Rental Actors are refused; Apify always stops the run at `maxTotalChargeUsd`.
 
 ## Safe defaults
 
@@ -35,9 +63,9 @@ With the default safety switch disabled, the worker will not start any new Actor
 an Apify token is configured, it continues monitoring tracked runs and requests an
 abort for any run that is still active. The deployment switch is also an emergency stop.
 
-## Railway deployment
+## Optional: dedicated worker service
 
-Create a dedicated worker service from the same repository and branch, with its
+Only if `APIFY_WORKER_IN_API=false`. Create a dedicated worker service from the same repository and branch, with its
 root directory set to `apps/api` and start command:
 
 ```text
@@ -50,7 +78,7 @@ and worker services initially. Do not set either to true until the owner has rev
 the preview, confirmed the live Apify account, configured campaign budgets, and
 intentionally chosen to permit execution.
 
-The worker service is not created or deployed by this change. Both services must
+With a dedicated worker service, both services must
 have their own master switch enabled before a campaign can be enabled and approved
 requests can be dispatched. For an emergency global stop, first set the **worker
 service** master switch to false: its next poll stops claiming new approvals and
@@ -67,7 +95,11 @@ The worker writes a singleton database heartbeat on every poll. The owner-only
 execution status endpoint reports the worker online only when a heartbeat was seen
 within 45 seconds, and separately checks the worker process's own execution switch
 and token configuration. If the worker is stopped or cannot access the database,
-approved requests remain staged rather than being dispatched from the API process.
+approved requests remain staged until a worker is running.
+
+For an emergency stop with the embedded worker, set `APIFY_EXECUTION_MASTER_SWITCH=false`
+on the API service and redeploy, or press **Disable campaign execution** in the app:
+tracked running Actors are asked to abort and no new run starts.
 
 ## Recovery
 

@@ -50,7 +50,11 @@ async def lifespan(app: FastAPI):
     from app.services.outreach import start_worker, stop_worker
 
     start_worker()
+    from app.services.apify_execution import start_embedded_worker, stop_embedded_worker
+
+    start_embedded_worker()
     yield
+    stop_embedded_worker()
     stop_worker()
 
 

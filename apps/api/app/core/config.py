@@ -19,6 +19,9 @@ class Settings(BaseSettings):
     # Deployment-level safety latch. Must be explicitly enabled by an operator.
     apify_execution_master_switch: bool = False
     apify_worker_poll_seconds: int = 10
+    # Run the Apify worker as a background thread inside the API process, so no
+    # second Railway service is needed. It still obeys every execution gate.
+    apify_worker_in_api: bool = True
     hunter_api_key: str = ""
     hunter_cache_ttl_days: int = 30
     hunter_timeout_seconds: float = 20.0

@@ -261,7 +261,7 @@ def test_campaign_execution_gate_requires_deployment_switch_and_owner_confirmati
             },
         )
         assert worker_missing.status_code == 409
-        assert "dedicated Apify worker has no recent heartbeat" in worker_missing.json()["detail"]
+        assert "Apify worker is not running" in worker_missing.json()["detail"]
 
     with SessionLocal() as db:
         policy = db.query(CampaignApifyExecutionPolicy).filter_by(campaign_id=campaign_id).one()

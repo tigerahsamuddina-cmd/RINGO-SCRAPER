@@ -14,7 +14,7 @@ import {
   X, XCircle, Zap, Phone, ExternalLink, BriefcaseBusiness, Copy,
   SlidersHorizontal, Network, CalendarDays, Layers3, LogOut,
   Moon, Sun, Trash2, Settings, Type, Palette, Pencil, Ban, Bot,
-  Command, Kanban, House, Radar, Rocket, Send, Upload,
+  Command, Kanban, House, Radar, Rocket, Send, Upload, Play,
 } from "lucide-react";
 import { RingoAuthGate, useRingoAuth, ringoApi, ringoDownload, AccessManagement } from "./ringo-auth";
 import { AreaChart, MiniBars, ProgressRing, Sparkline } from "./ringo-charts";
@@ -23,6 +23,7 @@ import {
 } from "./ringo-workspace";
 import type { AIUsageItem, OutreachStage, PaletteAction } from "./ringo-workspace";
 import { RingoAssistant } from "./ringo-assistant";
+import { ApifyRunDialog, ApifyRunStatusLine } from "./ringo-apify-run";
 import { RingoSignals } from "./ringo-signals";
 import { RingoOutreach } from "./ringo-outreach";
 import { RingoAutopilot } from "./ringo-autopilot";
@@ -650,6 +651,7 @@ function DashboardWorkspace() {
   const [actorExecutionStatusMessage, setActorExecutionStatusMessage] = useState("");
   const [actorExecutionToggleSaving, setActorExecutionToggleSaving] = useState(false);
   const [actorRunRequests, setActorRunRequests] = useState<ApifyRunRequest[]>([]);
+  const [runDialogActor, setRunDialogActor] = useState<SavedApifyActor | null>(null);
   const [actorRunRequestsLoading, setActorRunRequestsLoading] = useState(false);
   const [actorRunRequestMessage, setActorRunRequestMessage] = useState("");
   const [actorRunRequestSavingId, setActorRunRequestSavingId] = useState<string | null>(null);
@@ -1132,7 +1134,7 @@ function DashboardWorkspace() {
         request,
         ...current.filter((item) => item.id !== request.id),
       ]);
-      setActorRunRequestMessage("Approval requested. No Actor was started.");
+      setActorRunRequestMessage("Approval requested. Approve it below to queue the run.");
     } catch (err) {
       setActorRunRequestMessage(err instanceof Error ? err.message : "Could not create the Actor approval request.");
     } finally {
@@ -1150,7 +1152,7 @@ function DashboardWorkspace() {
       if (action === "approve") {
         updated = await api<ApifyRunRequest>(
           `/campaigns/${campaignId}/apify-run-requests/${request.id}/approve`,
-          { method: "POST", body: JSON.stringify({ approval_note: "Owner approved; staged for a future execution release." }) }
+          { method: "POST", body: JSON.stringify({ approval_note: "Owner approved in RINGO." }) }
         );
       } else if (action === "reject") {
         updated = await api<ApifyRunRequest>(
@@ -1166,7 +1168,7 @@ function DashboardWorkspace() {
       setActorRunRequests((current) => current.map((item) => item.id === request.id ? updated : item));
       setActorRunRequestMessage(
         action === "approve"
-          ? "Owner approval saved and spend reserved. Deployment and campaign execution gates still apply."
+          ? "Approved and queued. The run starts within a few seconds and results are added to leads when it finishes."
           : action === "reject"
             ? "Approval request rejected."
             : "Request cancelled and any reservation released."
@@ -1373,6 +1375,33 @@ function DashboardWorkspace() {
       setActorExecutionStatus(null);
     }
   }, [activeView, activeId, loadActorExecutionStatus, loadActorPolicy]);
+
+  // Live refresh while a Run now job is queued or running; refresh leads when one finishes.
+  const activeRunKey = actorRunRequests
+    .filter((item) => ["APPROVED_STAGED", "STARTING", "RUNNING"].includes(item.status))
+    .map((item) => item.id)
+    .join(",");
+  useEffect(() => {
+    if (activeView !== "actors" || activeId === null || !activeRunKey) return;
+    const campaignId = activeId;
+    const watching = new Set(activeRunKey.split(",").map(Number));
+    const timer = window.setInterval(async () => {
+      try {
+        const fresh = await api<ApifyRunRequest[]>(`/campaigns/${campaignId}/apify-run-requests`);
+        setActorRunRequests(fresh || []);
+        const finished = (fresh || []).some((item) => watching.has(item.id) && !["APPROVED_STAGED", "STARTING", "RUNNING"].includes(item.status));
+        if (finished) {
+          void refreshCampaign(campaignId);
+          void loadActorPolicy(campaignId);
+          void loadActorSpendLedger(campaignId);
+          void loadActorExecutionStatus(campaignId);
+        }
+      } catch {
+        /* keep polling */
+      }
+    }, 5000);
+    return () => window.clearInterval(timer);
+  }, [activeView, activeId, activeRunKey, refreshCampaign, loadActorPolicy, loadActorSpendLedger, loadActorExecutionStatus]);
 
   useEffect(() => {
     if (activeView === "actors" && activeId !== null) {
@@ -2567,7 +2596,7 @@ function DashboardWorkspace() {
     },
     actors: {
       title: "Apify Actor marketplace",
-      subtitle: "Discover public scraping and automation Actors. Browse safely before enabling any execution.",
+      subtitle: "Find Apify Actors, run them with a spend cap, and turn their results into leads.",
     },
     providers: {
       title: "Data infrastructure",
@@ -3729,11 +3758,28 @@ function DashboardWorkspace() {
 
           {activeView === "actors" && (
             <section className="view-section actor-marketplace">
+              {runDialogActor && activeId !== null && (
+                <ApifyRunDialog
+                  campaignId={activeId}
+                  campaignName={activeCampaign?.name || "this campaign"}
+                  actor={runDialogActor}
+                  onClose={() => setRunDialogActor(null)}
+                  onQueued={(queued) => {
+                    setRunDialogActor(null);
+                    setActorRunRequestMessage(`${queued.actor_title} is queued. It starts on Apify within a few seconds; this page updates by itself.`);
+                    void loadActorRunRequests(activeId);
+                    void loadActorPolicy(activeId);
+                    void loadActorExecutionStatus(activeId);
+                    void loadActorSpendLedger(activeId);
+                    void loadSavedActors(activeId);
+                  }}
+                />
+              )}
               <div className="actor-marketplace-banner">
                 <div>
                   <div className="section-kicker">APIFY STORE DISCOVERY</div>
                   <h2>Extend RINGO with specialist Actors.</h2>
-                  <p>Browse public Apify Store listings and shortlist useful tools for future campaign workflows. This marketplace is read-only for now.</p>
+                  <p>Find an Actor in the Apify Store, save it to a campaign, then press <b>Run now</b>. Apify stops at your spend cap, and the results land in the campaign as leads.</p>
                 </div>
                 <div className="actor-marketplace-stats">
                   <div><strong>{actorTotal.toLocaleString()}</strong><span>Store results</span></div>
@@ -3753,7 +3799,7 @@ function DashboardWorkspace() {
                   <div>
                     <div className="section-kicker">APIFY ACCOUNT USAGE</div>
                     <strong>Monthly usage & account limits</strong>
-                    <span>Read-only account-wide figures from Apify.</span>
+                    <span>Live account-wide figures from Apify.</span>
                   </div>
                   <button type="button" onClick={() => void loadActorUsage()} disabled={actorUsageLoading}>
                     {actorUsageLoading ? <LoaderCircle size={14} className="spin" /> : <RefreshCw size={14} />}
@@ -3789,7 +3835,7 @@ function DashboardWorkspace() {
                       <span><strong>{actorUsage.current.monthly_actor_compute_units?.toLocaleString() ?? "—"}</strong> compute units <em>/ {actorUsage.limits.monthly_actor_compute_units?.toLocaleString() ?? "—"} limit</em></span>
                       <span><strong>{actorUsage.current.actor_memory_gbytes ?? "—"} GB</strong> Actor memory <em>/ {actorUsage.limits.actor_memory_gbytes ?? "—"} GB limit</em></span>
                     </div>
-                    <p className="actor-usage-note">This is the whole Apify account, including use outside RINGO. Refreshes are read-only; RINGO does not change Apify billing caps or start Actors. {actorUsage.usage_cycle.start_at ? `Cycle starts ${new Date(actorUsage.usage_cycle.start_at).toLocaleDateString()}.` : ""}</p>
+                    <p className="actor-usage-note">This is the whole Apify account, including use outside RINGO. RINGO never changes your Apify billing settings. {actorUsage.usage_cycle.start_at ? `Cycle starts ${new Date(actorUsage.usage_cycle.start_at).toLocaleDateString()}.` : ""}</p>
                   </>
                 ) : (
                   <div className="actor-usage-error">{actorUsageMessage || "Apify account usage is not available."}</div>
@@ -3844,9 +3890,27 @@ function DashboardWorkspace() {
                       <article className="actor-saved-row" key={actor.actor_id}>
                         <div className="actor-saved-identity">
                           <div className="actor-store-icon"><Layers3 size={18} /></div>
-                          <div><strong>{actor.title}</strong><span>{actor.username || "Apify publisher"} · {actor.actor_id}</span></div>
+                          <div>
+                            <strong>{actor.title}</strong>
+                            <span>{actor.username || "Apify publisher"} · {actor.actor_id}</span>
+                            {(() => {
+                              const latest = actorRunRequests.find((item) => item.actor_id === actor.actor_id);
+                              return latest ? <ApifyRunStatusLine status={latest.status} cost={latest.requested_cost_cap_usd} actual={latest.actual_cost_usd} /> : null;
+                            })()}
+                          </div>
                         </div>
                         <div className="actor-saved-actions">
+                          {user.role === "owner" && (
+                            <button
+                              type="button"
+                              className="run-now"
+                              onClick={() => setRunDialogActor(actor)}
+                              disabled={actorRunRequests.some((item) => item.actor_id === actor.actor_id && ["APPROVED_STAGED", "STARTING", "RUNNING"].includes(item.status))}
+                            >
+                              <Play size={14} />
+                              Run now
+                            </button>
+                          )}
                           <button type="button" onClick={() => void inspectActorInput(actor)} disabled={actorSchemaLoadingId === actor.actor_id}>
                             {actorSchemaLoadingId === actor.actor_id ? <LoaderCircle size={14} className="spin" /> : <SlidersHorizontal size={14} />}
                             {actorSchemaLoadingId === actor.actor_id ? "Inspecting…" : "Inspect inputs"}
@@ -3879,7 +3943,7 @@ function DashboardWorkspace() {
                     ))}
                   </div>
                 ) : (
-                  <div className="actor-saved-empty">Save Actors from the Store results below to prepare them for a campaign.</div>
+                  <div className="actor-saved-empty">Save an Actor from the Store results below, then press Run now.</div>
                 )}
               </section>
 
@@ -3900,7 +3964,7 @@ function DashboardWorkspace() {
                   <>
                     <div className="actor-policy-notice">
                       <ShieldCheck size={16} />
-                      <span>Actor runs are dispatched only by a separate worker after campaign enablement and individual owner approval. FREE Actors can still incur Apify compute, proxy, transfer and storage charges; the total run cap and campaign budget cover these costs.</span>
+                      <span>Run now sets these for you. Every run is capped by its max spend and the campaign budget. FREE Actors can still incur Apify compute, proxy, transfer and storage charges, and the caps cover those too.</span>
                     </div>
                     <div className="actor-policy-grid">
                       <label className="actor-policy-toggle">
@@ -4080,8 +4144,8 @@ function DashboardWorkspace() {
               <section className="actor-saved-section actor-approval-section">
                 <div className="actor-saved-heading">
                   <div>
-                    <div className="section-kicker">OWNER APPROVAL WORKFLOW</div>
-                    <strong>Actor approval queue</strong>
+                    <div className="section-kicker">RUN HISTORY</div>
+                    <strong>Actor runs</strong>
                     <span>Review requests, reserve campaign capacity and monitor worker-dispatched runs.</span>
                   </div>
                   <Badge tone={actorRunRequests.some((item) => item.status === "PENDING_APPROVAL") ? "amber" : "neutral"}>
@@ -4090,7 +4154,7 @@ function DashboardWorkspace() {
                 </div>
                 <div className="actor-policy-notice">
                   <ShieldCheck size={16} />
-                  <span>Approval is not automatic execution. The isolated worker dispatches only owner-approved requests when both the deployment master switch and campaign execution gate are enabled. Ambiguous start attempts are never auto-retried.</span>
+                  <span>Every run is listed here. Run now jobs are approved by you when you press Run. Results are imported and the real cost is recorded automatically when Apify finishes. A start that may have reached Apify is never retried automatically.</span>
                 </div>
                 {actorRunRequestsLoading ? (
                   <div className="actor-saved-empty"><LoaderCircle size={15} className="spin" /> Loading approval requests…</div>
@@ -4172,7 +4236,7 @@ function DashboardWorkspace() {
                     ))}
                   </div>
                 ) : (
-                  <div className="actor-saved-empty">No Actor approval requests yet. Allowlist an Actor and request approval from its shortlist row.</div>
+                  <div className="actor-saved-empty">No runs yet. Press Run now on a saved Actor to start one.</div>
                 )}
                 {actorRunRequestMessage && <div className="actor-schema-message">{actorRunRequestMessage}</div>}
               </section>

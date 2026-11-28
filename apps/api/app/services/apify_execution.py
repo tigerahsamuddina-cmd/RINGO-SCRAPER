@@ -4,6 +4,7 @@ import hashlib
 import json
 import logging
 import re
+import threading
 import time
 from datetime import datetime, timezone
 from urllib.parse import urlsplit
@@ -101,7 +102,7 @@ def _emails(record: dict) -> list[str]:
 
 
 def _phones(record: dict) -> list[str]:
-    raw = _first_value(record, ("phones", "phone", "phoneNumber", "phone_number", "telephone", "businessPhone", "business_phone"))
+    raw = _first_value(record, ("phones", "phone", "phoneUnformatted", "phoneNumber", "phone_number", "telephone", "businessPhone", "business_phone"))
     candidates = _string_list(raw, ("phone", "value", "number"))
     return [value for value in candidates if sum(char.isdigit() for char in value) >= 7][:20]
 
@@ -150,15 +151,51 @@ def _decision_makers(record: dict) -> list[dict]:
     return output[:30]
 
 
+LISTING_HOSTS = (
+    "google.com", "maps.google.com", "goo.gl", "g.page", "yelp.com", "facebook.com",
+    "instagram.com", "linkedin.com", "apify.com", "tripadvisor.com", "yellowpages.com",
+)
+
+
+def _is_listing_url(value) -> bool:
+    """True for map/directory/social links that are not the business's own website."""
+    try:
+        host = (urlsplit(str(value).strip()).hostname or "").lower().strip(".")
+    except ValueError:
+        return False
+    if host.startswith("www."):
+        host = host[4:]
+    if host.startswith("google.") or ".google." in host:
+        return True
+    return any(host == item or host.endswith("." + item) for item in LISTING_HOSTS)
+
+
+def _looks_like_place(record: dict) -> bool:
+    """Business listing records (Google Maps, Yelp, directories) rather than people."""
+    if any(record.get(key) for key in ("fullName", "full_name", "firstName", "first_name", "jobTitle", "job_title")):
+        return False
+    return any(record.get(key) not in (None, "", [], {}) for key in (
+        "placeId", "place_id", "cid", "fid", "categoryName", "categories", "totalScore",
+        "reviewsCount", "rating", "street", "plusCode", "location", "openingHours",
+    ))
+
+
 def normalize_dataset_record(record: dict) -> dict | None:
     """Map common public business dataset fields to RINGO's conservative lead shape."""
     if not isinstance(record, dict):
         return None
     website_value = _first_value(record, (
         "website", "companyWebsite", "company_website", "websiteUrl", "website_url",
-        "domain", "companyDomain", "company_domain", "url",
+        "domain", "companyDomain", "company_domain",
     ))
+    if not website_value:
+        fallback_url = _first_value(record, ("url",))
+        if fallback_url and not _is_listing_url(fallback_url):
+            website_value = fallback_url
     domain = _domain(website_value)
+    if domain and _is_listing_url("https://" + domain):
+        domain = None
+        website_value = None
     website = None
     if domain:
         raw_website = str(website_value).strip()
@@ -171,21 +208,28 @@ def normalize_dataset_record(record: dict) -> dict | None:
         "companyName", "company_name", "businessName", "business_name",
         "organizationName", "organization_name", "organization", "company", "business",
     ))
-    if not name and domain:
-        name = _first_value(record, ("name",))
-    company_name = str(name or "").strip()[:240]
     phones = _phones(record)
+    if not name and (domain or phones):
+        name = _first_value(record, ("name",))
+    if not name and (domain or phones) and _looks_like_place(record):
+        # Google Maps / Yelp style Actors put the business name in "title".
+        name = _first_value(record, ("title", "placeName", "place_name"))
+    company_name = str(name or "").strip()[:240]
     emails = _emails(record)
     if not company_name or not (domain or phones):
         return None
 
     city = _first_value(record, ("city", "locality", "town"))
     region = _first_value(record, ("state", "region", "province", "stateCode"))
-    country = _first_value(record, ("country", "countryName", "country_code"))
-    address = _first_value(record, ("address", "streetAddress", "street_address", "fullAddress"))
-    industry = _first_value(record, ("industry", "category", "businessType", "business_type"))
+    country = _first_value(record, ("country", "countryName", "country_code", "countryCode"))
+    address = _first_value(record, ("address", "streetAddress", "street_address", "fullAddress", "street"))
+    industry = _first_value(record, ("industry", "category", "categoryName", "businessType", "business_type"))
+    if not industry and isinstance(record.get("categories"), list):
+        industry = next((str(item) for item in record["categories"] if isinstance(item, str) and item.strip()), None)
     description = _first_value(record, ("description", "about", "summary"))
     source_url = _first_value(record, ("sourceUrl", "source_url", "profileUrl", "profile_url"))
+    if not source_url and _looks_like_place(record):
+        source_url = _first_value(record, ("url", "placeUrl", "googleMapsUrl"))
     source_urls = []
     for candidate in [source_url, website]:
         if candidate:
@@ -671,7 +715,7 @@ def record_worker_heartbeat(session_factory, result: dict | None = None) -> None
 
 
 def run_worker_once(session_factory=SessionLocal, provider: ApifyProvider | None = None) -> dict:
-    """One durable worker tick; disabled by default and never auto-starts from the API process."""
+    """One durable worker tick. Runs from the dedicated worker or the opt-out in-API thread."""
     provider = provider or ApifyProvider()
     record_worker_heartbeat(session_factory, {"state": "TICK_STARTED"})
     if not settings.apify_api_token:
@@ -704,6 +748,46 @@ def run_worker_once(session_factory=SessionLocal, provider: ApifyProvider | None
     }
     record_worker_heartbeat(session_factory, result)
     return result
+
+
+_embedded_thread: threading.Thread | None = None
+_embedded_stop = threading.Event()
+_embedded_wake = threading.Event()
+
+
+def wake_embedded_worker() -> None:
+    """Ask the in-process worker to run its next tick now instead of waiting for the poll."""
+    _embedded_wake.set()
+
+
+def _embedded_loop(interval: int) -> None:
+    logger.info("RINGO Apify worker running inside the API; deployment execution latch=%s", settings.apify_execution_master_switch)
+    while not _embedded_stop.is_set():
+        try:
+            run_worker_once()
+        except Exception:
+            logger.exception("Unhandled RINGO Apify embedded worker tick failure")
+        _embedded_wake.wait(interval)
+        _embedded_wake.clear()
+
+
+def start_embedded_worker() -> bool:
+    """Start the worker thread in this process when configured. Every execution gate still applies."""
+    global _embedded_thread
+    if not settings.apify_worker_in_api or not settings.apify_api_token:
+        return False
+    if _embedded_thread is not None and _embedded_thread.is_alive():
+        return True
+    interval = max(5, min(int(settings.apify_worker_poll_seconds or 10), 60))
+    _embedded_stop.clear()
+    _embedded_thread = threading.Thread(target=_embedded_loop, args=(interval,), name="ringo-apify", daemon=True)
+    _embedded_thread.start()
+    return True
+
+
+def stop_embedded_worker() -> None:
+    _embedded_stop.set()
+    _embedded_wake.set()
 
 
 def run_worker_forever(poll_seconds: int | None = None) -> None:

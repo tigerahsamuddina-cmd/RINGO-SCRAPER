@@ -1709,3 +1709,64 @@ html .aurora-shell .ih-recheck { min-height: 32px; padding: 0 11px; border-radiu
 }
 .ap-mission-head > .ap-row-gap { flex-wrap: wrap; }
 @media (max-width: 760px) { .ap-sticky { bottom: 8px; padding: 10px 12px; } .ap-sticky > span { font-size: 12px; } }
+
+/* ==========================================================================
+   Apify "Run now" (dialog, run button, live status)
+   ========================================================================== */
+html .actor-saved-actions button.run-now { color: var(--a-gold-ink); border-color: transparent; background: linear-gradient(120deg, var(--a-gold-2), var(--a-gold)); }
+html .actor-saved-actions button.run-now:hover:not(:disabled) { filter: brightness(1.06); }
+html .actor-saved-actions button.run-now:disabled { opacity: .45; cursor: not-allowed; }
+.apify-run-status { display: inline-flex; align-items: center; gap: 5px; margin-top: 4px; font-size: 11.5px; font-weight: 700; color: var(--a-muted); }
+.apify-run-status.is-live { color: var(--a-gold); }
+.apify-run-status.is-ok { color: var(--a-green); }
+.modal-card.apify-run { width: min(760px, 100%); max-height: calc(100vh - 40px); overflow-y: auto; }
+html .modal-card.apify-run { background: var(--a-surface-solid, #fff); color: var(--a-text); border-color: var(--a-border-strong); }
+html:is([data-theme="dark"], [data-theme="night"]) .modal-card.apify-run { background: #0d1729; }
+.apify-run .modal-heading h2 { color: var(--a-text); }
+.apify-run .modal-heading p { color: var(--a-muted); font-size: 12px; }
+.apify-run-loading { display: flex; align-items: center; gap: 10px; padding: 30px 4px; color: var(--a-muted); font-size: 13px; }
+.apify-run-alert { display: flex; align-items: flex-start; gap: 9px; margin-bottom: 14px; padding: 11px 13px; border-radius: 10px; font-size: 12.5px; line-height: 1.5; color: var(--a-text); background: color-mix(in srgb, var(--a-rose) 10%, transparent); border: 1px solid color-mix(in srgb, var(--a-rose) 35%, transparent); }
+.apify-run-alert svg { flex: none; margin-top: 1px; color: var(--a-rose); }
+.apify-run-sec { margin-bottom: 16px; padding: 15px; border-radius: 12px; border: 1px solid var(--a-border); background: var(--a-surface-2); }
+.apify-run-sec-h { display: flex; align-items: center; justify-content: space-between; gap: 10px; margin-bottom: 12px; }
+.apify-run-sec-h strong { font: 800 13px var(--ringo-font-display); color: var(--a-text); }
+.apify-run-link { display: inline-flex; align-items: center; gap: 5px; padding: 4px 0; border: 0; background: none; color: var(--a-gold); font: inherit; font-size: 12px; font-weight: 700; cursor: pointer; }
+.apify-run-link:hover { text-decoration: underline; }
+.apify-run-hint { margin: 6px 0 0; color: var(--a-muted); font-size: 11.5px; line-height: 1.5; }
+.apify-run-fields { display: grid; grid-template-columns: 1fr 1fr; gap: 12px 14px; }
+.apify-run-fields > .apify-run-link, .apify-run-fields > .apify-run-hint { grid-column: 1 / -1; justify-self: start; }
+.apify-run-field { display: flex; flex-direction: column; gap: 5px; min-width: 0; }
+.apify-run-field label { font-size: 12px; font-weight: 700; color: var(--a-text); }
+.apify-run-field label em { margin-left: 4px; font-style: normal; font-size: 10.5px; font-weight: 700; color: var(--a-gold); text-transform: uppercase; letter-spacing: .04em; }
+.apify-run-field small { color: var(--a-muted); font-size: 11px; line-height: 1.45; }
+.apify-run :is(.apify-run-field, .apify-run-limits) :is(input[type="text"], input[type="number"], select, textarea),
+.apify-run-json { width: 100%; box-sizing: border-box; min-height: 38px; padding: 8px 11px; border-radius: 9px; border: 1px solid var(--a-border-strong); background: var(--a-surface); color: var(--a-text); font: inherit; font-size: 13px; }
+.apify-run textarea { resize: vertical; line-height: 1.45; }
+.apify-run-json { font-family: ui-monospace, SFMono-Regular, Menlo, monospace; font-size: 12px; min-height: 220px; }
+.apify-run :is(input, select, textarea):focus { outline: none; border-color: var(--a-gold); box-shadow: 0 0 0 3px var(--a-gold-soft); }
+.apify-run-check { display: flex; align-items: center; gap: 9px; min-height: 38px; font-size: 12.5px; font-weight: 700; color: var(--a-text); }
+.apify-run-check input { width: 17px; height: 17px; accent-color: var(--a-gold); }
+.apify-run-limits { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 12px; }
+.apify-run-limits label { display: flex; flex-direction: column; gap: 5px; font-size: 12px; font-weight: 700; color: var(--a-text); }
+.apify-run-note { display: flex; align-items: flex-start; gap: 8px; margin-top: 12px; color: var(--a-muted); font-size: 12px; line-height: 1.55; }
+.apify-run-note svg { flex: none; margin-top: 2px; color: var(--a-green); }
+.apify-run-note b { color: var(--a-text); }
+.apify-run-err { margin: 0 0 12px; color: var(--a-rose); font-size: 12.5px; font-weight: 700; }
+.apify-run .modal-actions .button-primary { min-height: 40px; }
+@media (max-width: 640px) {
+  .apify-run-fields { grid-template-columns: 1fr; }
+  .apify-run-limits { grid-template-columns: 1fr 1fr; }
+  .modal-card.apify-run { padding: 18px; }
+}
+
+/* Run now: mobile fit */
+html .actor-saved-actions { flex-wrap: wrap; }
+html .apify-run-sec-h .apify-run-link { white-space: nowrap; flex-shrink: 0; }
+html .apify-run-sec-h h3, html .apify-run-sec-h > :first-child { min-width: 0; }
+@media (max-width: 720px) {
+  html .actor-saved-actions { display: grid; grid-template-columns: 1fr 1fr; gap: 8px; }
+  html .actor-saved-actions button { min-height: 40px; width: 100%; white-space: nowrap; }
+  html .actor-saved-identity, html .actor-saved-identity > div { min-width: 0; max-width: 100%; }
+  html .actor-saved-identity span { overflow-wrap: anywhere; }
+  html .actor-saved-identity .apify-run-status { white-space: normal; text-overflow: clip; overflow: visible; align-items: flex-start; }
+}

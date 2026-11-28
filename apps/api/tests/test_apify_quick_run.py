@@ -1,0 +1,185 @@
+from __future__ import annotations
+
+import uuid
+from datetime import datetime, timezone
+
+from fastapi.testclient import TestClient
+
+from app.core.config import settings
+from app.db.session import SessionLocal
+from app.main import app
+from app.models import (
+    ApifyWorkerHeartbeat,
+    Campaign,
+    CampaignApifyActor,
+    CampaignApifyExecutionPolicy,
+    CampaignApifyRunRequest,
+    CampaignApifySpendLedger,
+)
+from app.services import apify_execution
+from app.services.apify_execution import run_worker_once
+
+
+def _seed(pricing="PRICE_PER_DATASET_ITEM", heartbeat=True):
+    with SessionLocal() as db:
+        campaign = Campaign(name="Quick run QA", industry="Dental", location="Austin, TX")
+        db.add(campaign)
+        db.flush()
+        db.add(CampaignApifyActor(
+            campaign_id=campaign.id,
+            actor_id="compass~crawler-google-places",
+            title="Google Maps Scraper",
+            name="crawler-google-places",
+            username="compass",
+            actor_url="https://apify.com/compass/crawler-google-places",
+            pricing_model=pricing,
+            selected_by_email="owner@example.test",
+            input_schema={"type": "object", "properties": {"searchStringsArray": {"type": "array"}, "maxCrawledPlacesPerSearch": {"type": "integer"}}, "required": ["searchStringsArray"]},
+            input_schema_fetched_at=datetime.now(timezone.utc).isoformat(),
+        ))
+        if heartbeat:
+            db.add(ApifyWorkerHeartbeat(id=1, last_seen_at=datetime.now(timezone.utc), execution_enabled=True, api_token_configured=True, last_result={}))
+        db.commit()
+        return campaign.id
+
+
+def _gates(monkeypatch, on=True):
+    monkeypatch.setattr(settings, "apify_api_token", "apify_api_test" if on else "")
+    monkeypatch.setattr(settings, "apify_execution_master_switch", on)
+
+
+def _body(**kw):
+    body = {
+        "input_config": {"searchStringsArray": ["dentist austin"], "maxCrawledPlacesPerSearch": 50},
+        "max_cost_usd": 1.5,
+        "max_result_items": 50,
+        "campaign_budget_usd": 10,
+        "idempotency_key": uuid.uuid4().hex,
+    }
+    body.update(kw)
+    return body
+
+
+URL = "/api/campaigns/{}/apify-actors/compass~crawler-google-places/run"
+
+
+def test_quick_run_queues_approved_request_and_reserves_cap(monkeypatch):
+    _gates(monkeypatch)
+    cid = _seed()
+    with TestClient(app) as client:
+        body = _body()
+        res = client.post(URL.format(cid), json=body)
+        assert res.status_code == 201, res.text
+        data = res.json()
+        assert data["status"] == "APPROVED_STAGED"
+        assert data["reserved_cost_usd"] == 1.5
+        ready = client.get(f"/api/campaigns/{cid}/apify-ready").json()
+        assert ready["ready"] is True and ready["budget_left_usd"] == 8.5 and ready["active_runs"] == 1
+        # same key is idempotent
+        again = client.post(URL.format(cid), json=_body(idempotency_key=body["idempotency_key"]))
+        assert again.json()["id"] == data["id"]
+        # concurrency 1: a second run is refused while the first is active
+        second = client.post(URL.format(cid), json=_body())
+        assert second.status_code == 409 and "still active" in second.json()["detail"]
+    with SessionLocal() as db:
+        policy = db.query(CampaignApifyExecutionPolicy).filter_by(campaign_id=cid).one()
+        assert policy.execution_enabled is True
+        assert policy.free_only is False
+        assert "compass~crawler-google-places" in policy.allowed_actor_ids
+        assert "PRICE_PER_DATASET_ITEM" in policy.allowed_pricing_models
+        assert policy.max_result_items == 50 and policy.campaign_budget_usd == 10
+        assert db.query(CampaignApifySpendLedger).filter_by(campaign_id=cid, entry_type="RESERVE").count() == 1
+
+
+def test_quick_run_is_dispatched_by_worker_with_limits(monkeypatch):
+    _gates(monkeypatch)
+    cid = _seed()
+    with TestClient(app) as client:
+        rid = client.post(URL.format(cid), json=_body()).json()["id"]
+    calls = {}
+
+    class FakeProvider:
+        def actor_run_info(self, run_id):
+            return {"actor_id": "compass~crawler-google-places", "status": "RUNNING", "started_at": datetime.now(timezone.utc).isoformat()}
+
+        def start_actor(self, **kw):
+            calls.update(kw)
+            return {"run_id": "RunQuick123456", "actor_id": kw["actor_id"]}
+
+    result = run_worker_once(provider=FakeProvider())
+    assert result["started"] is True
+    assert calls["max_total_charge_usd"] == 1.5 and calls["max_items"] == 50
+    assert calls["input_config"]["searchStringsArray"] == ["dentist austin"]
+    with SessionLocal() as db:
+        assert db.get(CampaignApifyRunRequest, rid).status == "RUNNING"
+
+
+def test_quick_run_blocks_with_plain_reasons(monkeypatch):
+    cid = _seed(heartbeat=False)
+    with TestClient(app) as client:
+        _gates(monkeypatch, on=False)
+        r = client.post(URL.format(cid), json=_body())
+        assert r.status_code == 409 and "APIFY_API_TOKEN" in r.json()["detail"]
+        monkeypatch.setattr(settings, "apify_api_token", "apify_api_test")
+        r = client.post(URL.format(cid), json=_body())
+        assert r.status_code == 409 and "APIFY_EXECUTION_MASTER_SWITCH" in r.json()["detail"]
+        monkeypatch.setattr(settings, "apify_execution_master_switch", True)
+        r = client.post(URL.format(cid), json=_body())
+        assert r.status_code == 409 and "worker is not running" in r.json()["detail"]
+        assert client.get(f"/api/campaigns/{cid}/apify-ready").json()["ready"] is False
+
+
+def test_quick_run_budget_and_input_validation(monkeypatch):
+    _gates(monkeypatch)
+    cid = _seed()
+    with TestClient(app) as client:
+        r = client.post(URL.format(cid), json=_body(campaign_budget_usd=None))
+        assert r.status_code == 409 and "budget" in r.json()["detail"]
+        r = client.post(URL.format(cid), json=_body(campaign_budget_usd=1, max_cost_usd=2))
+        assert r.status_code == 422
+        r = client.post(URL.format(cid), json=_body(input_config={"maxCrawledPlacesPerSearch": 5}))
+        assert r.status_code == 422
+        assert client.post(URL.format(cid), json=_body(max_cost_usd=0)).status_code == 422
+
+
+def test_rental_actors_are_refused(monkeypatch):
+    _gates(monkeypatch)
+    cid = _seed(pricing="FLAT_PRICE_PER_MONTH")
+    with TestClient(app) as client:
+        r = client.post(URL.format(cid), json=_body())
+        assert r.status_code == 422 and "rent" in r.json()["detail"].lower()
+
+
+def test_embedded_worker_respects_setting(monkeypatch):
+    monkeypatch.setattr(settings, "apify_worker_in_api", False)
+    monkeypatch.setattr(settings, "apify_api_token", "x")
+    assert apify_execution.start_embedded_worker() is False
+    monkeypatch.setattr(settings, "apify_worker_in_api", True)
+    monkeypatch.setattr(settings, "apify_api_token", "")
+    assert apify_execution.start_embedded_worker() is False
+
+
+def test_google_maps_style_records_become_leads():
+    from app.services.apify_execution import normalize_dataset_record
+
+    place = {
+        "title": "Austin Smile Studio", "categoryName": "Dentist", "street": "100 Congress Ave",
+        "city": "Austin", "state": "Texas", "countryCode": "US", "website": "https://austinsmile.com/",
+        "phone": "(512) 555-0101", "placeId": "abc", "totalScore": 4.8,
+        "url": "https://www.google.com/maps/place/?q=place_id:abc",
+    }
+    lead = normalize_dataset_record(place)
+    assert lead["company_name"] == "Austin Smile Studio"
+    assert lead["domain"] == "austinsmile.com"
+    assert lead["industry"] == "Dentist" and lead["address"] == "100 Congress Ave" and lead["country"] == "US"
+    assert "https://www.google.com/maps/place/?q=place_id:abc" in lead["source_urls"]
+
+    no_site = normalize_dataset_record({"title": "Phone Only Dental", "categoryName": "Dentist",
+                                        "phoneUnformatted": "+15125550199", "placeId": "x",
+                                        "url": "https://www.google.com/maps/place/x"})
+    assert no_site["company_name"] == "Phone Only Dental"
+    assert no_site["domain"] is None and no_site["website"] is None
+
+    # A person's job title must never be used as a company name, and a Maps link is not a website.
+    assert normalize_dataset_record({"title": "CEO", "fullName": "Jane Doe", "website": "https://x.com"}) is None
+    assert normalize_dataset_record({"name": "Maps only", "url": "https://maps.google.com/?cid=1"}) is None

@@ -1,10 +1,12 @@
 from __future__ import annotations
 
+import json
 from datetime import datetime, timedelta, timezone
 
 from fastapi import APIRouter, Depends, HTTPException
 from pydantic import BaseModel, Field, field_validator
 from sqlalchemy import func, select
+from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
 
 from app.core.config import settings
@@ -15,12 +17,16 @@ from app.models import (
     CampaignApifyDatasetItem,
     CampaignApifyExecutionPolicy,
     CampaignApifyRunRequest,
+    CampaignApifySpendLedger,
     ApifyWorkerHeartbeat,
     User,
 )
-from app.services.apify_execution import import_run_dataset
+from app.schemas.entities import ApifyRunRequestRead
+from app.services.apify_execution import import_run_dataset, wake_embedded_worker
 from app.services.auth import get_current_user, require_owner
 from app.services.providers.apify import ApifyProvider, ApifyProviderError
+
+SUPPORTED_PRICING = {"FREE", "PRICE_PER_DATASET_ITEM", "PAY_PER_EVENT"}
 
 router = APIRouter(
     prefix="/campaigns",
@@ -97,9 +103,9 @@ def get_apify_execution_status(
             "cancelled": int(counts.get("CANCELLED", 0)),
         },
         "warning": (
-            "Execution is disabled at the API deployment level. No new Actor can start."
+            "Actor runs are switched off for this deployment. Set APIFY_EXECUTION_MASTER_SWITCH=true on the API service and redeploy."
             if not settings.apify_execution_master_switch else
-            "The API gate is enabled, but dispatch also requires a live worker heartbeat, worker-side execution switch and an individually owner-approved request."
+            "Ready. Press Run now on a saved Actor; Apify stops at the spend cap you set."
         ),
     }
 
@@ -139,7 +145,7 @@ def set_apify_execution_status(
         if last_seen is not None and last_seen.tzinfo is None:
             last_seen = last_seen.replace(tzinfo=timezone.utc)
         if last_seen is None or datetime.now(timezone.utc) - last_seen > timedelta(seconds=45):
-            raise HTTPException(409, "The dedicated Apify worker has no recent heartbeat. Deploy and start the worker before enabling this campaign.")
+            raise HTTPException(409, "The Apify worker is not running yet. Redeploy the API service; it starts automatically with the server.")
         if not heartbeat.execution_enabled or not heartbeat.api_token_configured:
             raise HTTPException(409, "The dedicated Apify worker is online but its own execution switch or API token is not enabled.")
         if not policy.allowed_actor_ids:
@@ -295,3 +301,227 @@ def list_apify_dataset_imports(
         "payload": item.payload,
         "created_at": item.created_at,
     } for item in records]
+
+
+class ApifyQuickRun(BaseModel):
+    """One owner action = save inputs + approve + reserve + queue. Budgets and caps still apply."""
+
+    input_config: dict = Field(default_factory=dict)
+    max_cost_usd: float = Field(gt=0, le=250)
+    max_result_items: int = Field(default=100, ge=1, le=10000)
+    max_runtime_seconds: int = Field(default=600, ge=60, le=3600)
+    campaign_budget_usd: float | None = Field(default=None, gt=0, le=10000)
+    idempotency_key: str = Field(min_length=16, max_length=100)
+
+
+def _worker_ready(db: Session) -> str | None:
+    """Return a plain-English blocker, or None when a worker can dispatch right now."""
+    if not settings.apify_api_token:
+        return "Apify is not connected. Add APIFY_API_TOKEN to the API service on Railway, then redeploy."
+    if not settings.apify_execution_master_switch:
+        return "Actor runs are switched off. Set APIFY_EXECUTION_MASTER_SWITCH=true on the API service on Railway, then redeploy."
+    heartbeat = db.get(ApifyWorkerHeartbeat, 1)
+    last_seen = heartbeat.last_seen_at if heartbeat else None
+    if last_seen is not None and last_seen.tzinfo is None:
+        last_seen = last_seen.replace(tzinfo=timezone.utc)
+    if last_seen is None or datetime.now(timezone.utc) - last_seen > timedelta(seconds=45):
+        return "The Apify worker is not running yet. Redeploy the API service; it starts automatically with the server."
+    if not heartbeat.execution_enabled or not heartbeat.api_token_configured:
+        return "The Apify worker is online but its own switch or token is missing."
+    return None
+
+
+@router.post(
+    "/{campaign_id}/apify-actors/{actor_id}/run",
+    response_model=ApifyRunRequestRead,
+    status_code=201,
+)
+def quick_run_apify_actor(
+    campaign_id: int,
+    actor_id: str,
+    payload: ApifyQuickRun,
+    owner: User = Depends(require_owner),
+    db: Session = Depends(get_db),
+):
+    """Owner 'Run now': validates inputs, reserves the spend cap and queues the run for the worker.
+
+    The worker starts it within seconds, sends Apify the cost/item/time limits, aborts it if
+    it overruns, then imports the dataset into campaign leads and records the real charge.
+    """
+    if db.get(Campaign, campaign_id) is None:
+        raise HTTPException(404, "Campaign not found.")
+    existing = db.scalar(select(CampaignApifyRunRequest).where(
+        CampaignApifyRunRequest.campaign_id == campaign_id,
+        CampaignApifyRunRequest.idempotency_key == payload.idempotency_key,
+    ))
+    if existing is not None:
+        if existing.actor_id == actor_id:
+            return existing
+        raise HTTPException(409, "This run key was already used for another Actor.")
+
+    blocker = _worker_ready(db)
+    if blocker:
+        raise HTTPException(409, blocker)
+
+    actor = db.scalar(select(CampaignApifyActor).where(
+        CampaignApifyActor.campaign_id == campaign_id,
+        CampaignApifyActor.actor_id == actor_id,
+    ))
+    if actor is None:
+        raise HTTPException(404, "Save this Actor to the campaign first.")
+    pricing_model = str(actor.pricing_model or "UNKNOWN").upper()
+    if pricing_model not in SUPPORTED_PRICING:
+        raise HTTPException(
+            422,
+            "RINGO can only run Actors priced as free, per result or per event. Monthly-rental Actors must be rented in Apify first.",
+        )
+
+    try:
+        serialized = json.dumps(payload.input_config, ensure_ascii=False, separators=(",", ":"))
+    except (TypeError, ValueError) as exc:
+        raise HTTPException(422, "Actor input must be valid JSON.") from exc
+    if len(serialized.encode("utf-8")) > 65_536:
+        raise HTTPException(413, "Actor input cannot exceed 64 KB.")
+
+    if actor.input_schema_fetched_at is None:
+        try:
+            actor.input_schema = ApifyProvider().actor_input_schema(actor_id)
+            actor.input_schema_fetched_at = datetime.now(timezone.utc).isoformat()
+        except ApifyProviderError:
+            pass
+    if isinstance(actor.input_schema, dict):
+        from app.api.routes.campaigns import _actor_config_errors
+
+        errors = _actor_config_errors(payload.input_config, actor.input_schema)
+        if errors:
+            raise HTTPException(422, "Some Actor inputs need fixing: " + "; ".join(str(e) for e in errors[:5]))
+
+    policy = db.scalar(select(CampaignApifyExecutionPolicy).where(
+        CampaignApifyExecutionPolicy.campaign_id == campaign_id
+    ).with_for_update())
+    if policy is None:
+        policy = CampaignApifyExecutionPolicy(
+            campaign_id=campaign_id,
+            updated_by_email=owner.email,
+            free_only=True,
+            max_cost_usd=0.0,
+            campaign_budget_usd=0.0,
+            spent_to_date_usd=0.0,
+            reserved_spend_usd=0.0,
+            reserved_run_count=0,
+            max_concurrent_runs=1,
+            max_runtime_seconds=300,
+            max_memory_mb=1024,
+            max_result_items=1000,
+            allowed_actor_ids=[],
+            allowed_pricing_models=["FREE"],
+            execution_enabled=False,
+        )
+        db.add(policy)
+        db.flush()
+
+    cost = round(float(payload.max_cost_usd), 4)
+    committed = float(policy.spent_to_date_usd or 0) + float(policy.reserved_spend_usd or 0)
+    if payload.campaign_budget_usd is not None:
+        if payload.campaign_budget_usd < committed + cost:
+            raise HTTPException(
+                422,
+                f"Campaign Apify budget must be at least ${committed + cost:.2f} (already spent or reserved ${committed:.2f} + this run ${cost:.2f}).",
+            )
+        policy.campaign_budget_usd = float(payload.campaign_budget_usd)
+    elif float(policy.campaign_budget_usd or 0) < committed + cost:
+        left = max(0.0, float(policy.campaign_budget_usd or 0) - committed)
+        raise HTTPException(
+            409,
+            f"Only ${left:.2f} of this campaign's Apify budget is left. Raise the campaign budget or lower the max spend.",
+        )
+    if int(policy.reserved_run_count or 0) >= int(policy.max_concurrent_runs or 1):
+        raise HTTPException(409, "Another Actor run is still active in this campaign. Wait for it to finish, then run again.")
+
+    active = int(db.scalar(select(func.count(CampaignApifyRunRequest.id)).where(
+        CampaignApifyRunRequest.campaign_id == campaign_id,
+        CampaignApifyRunRequest.status.in_(["APPROVED_STAGED", "STARTING", "RUNNING"]),
+    )) or 0)
+    # Policy limits are read by the worker at start time; never shrink them under an active run.
+    if active:
+        policy.max_runtime_seconds = max(int(policy.max_runtime_seconds or 0), payload.max_runtime_seconds)
+        policy.max_result_items = max(int(policy.max_result_items or 0), payload.max_result_items)
+    else:
+        policy.max_runtime_seconds = payload.max_runtime_seconds
+        policy.max_result_items = payload.max_result_items
+    policy.max_cost_usd = max(float(policy.max_cost_usd or 0), cost)
+    if policy.max_cost_usd > policy.campaign_budget_usd:
+        policy.max_cost_usd = cost
+    policy.allowed_actor_ids = sorted(set(policy.allowed_actor_ids or []) | {actor_id})
+    policy.allowed_pricing_models = sorted(set(policy.allowed_pricing_models or []) | {pricing_model})
+    if pricing_model != "FREE":
+        policy.free_only = False
+    policy.execution_enabled = True
+    policy.reserved_spend_usd = float(policy.reserved_spend_usd or 0) + cost
+    policy.reserved_run_count = int(policy.reserved_run_count or 0) + 1
+    policy.updated_by_email = owner.email
+    policy.updated_at = datetime.now(timezone.utc)
+
+    actor.input_config = payload.input_config
+    actor.updated_at = datetime.now(timezone.utc)
+    now = datetime.now(timezone.utc)
+    request_record = CampaignApifyRunRequest(
+        campaign_id=campaign_id,
+        actor_id=actor.actor_id,
+        actor_title=actor.title,
+        pricing_model=pricing_model,
+        input_config=payload.input_config,
+        request_note=f"Run now: up to {payload.max_result_items} results, ${cost:.2f} max spend.",
+        idempotency_key=payload.idempotency_key,
+        status="APPROVED_STAGED",
+        requested_cost_cap_usd=cost,
+        reserved_cost_usd=cost,
+        requested_by_email=owner.email,
+        approved_by_email=owner.email,
+        reviewed_by_email=owner.email,
+        approval_note="Owner pressed Run now.",
+        approved_at=now,
+    )
+    db.add(request_record)
+    db.flush()
+    db.add(CampaignApifySpendLedger(
+        campaign_id=campaign_id,
+        run_request_id=request_record.id,
+        actor_id=actor.actor_id,
+        entry_type="RESERVE",
+        amount_usd=cost,
+        idempotency_key=f"run:{request_record.id}:reserve",
+        note="Run now reservation (released or settled to the real charge when the run ends).",
+        created_by_email=owner.email,
+    ))
+    try:
+        db.commit()
+    except IntegrityError as exc:
+        db.rollback()
+        raise HTTPException(409, "Could not queue this run safely. Please try again.") from exc
+    db.refresh(request_record)
+    wake_embedded_worker()
+    return request_record
+
+
+@router.get("/{campaign_id}/apify-ready")
+def apify_run_readiness(campaign_id: int, db: Session = Depends(get_db)):
+    """Tiny status for the Run button: can a run start right now, and how much budget is left."""
+    if db.get(Campaign, campaign_id) is None:
+        raise HTTPException(404, "Campaign not found.")
+    policy = db.scalar(select(CampaignApifyExecutionPolicy).where(
+        CampaignApifyExecutionPolicy.campaign_id == campaign_id
+    ))
+    budget = float(policy.campaign_budget_usd or 0) if policy else 0.0
+    committed = (float(policy.spent_to_date_usd or 0) + float(policy.reserved_spend_usd or 0)) if policy else 0.0
+    blocker = _worker_ready(db)
+    return {
+        "ready": blocker is None,
+        "blocker": blocker,
+        "campaign_budget_usd": budget,
+        "spent_usd": float(policy.spent_to_date_usd or 0) if policy else 0.0,
+        "reserved_usd": float(policy.reserved_spend_usd or 0) if policy else 0.0,
+        "budget_left_usd": max(0.0, budget - committed),
+        "active_runs": int(policy.reserved_run_count or 0) if policy else 0,
+        "max_concurrent_runs": int(policy.max_concurrent_runs or 1) if policy else 1,
+    }
