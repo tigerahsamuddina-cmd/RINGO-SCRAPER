@@ -4204,7 +4204,7 @@ function DashboardWorkspace() {
                                   Abort Actor
                                 </button>
                               )}
-                              {user.role === "owner" && request.status === "SUCCEEDED" && (
+                              {user.role === "owner" && (request.status === "SUCCEEDED" || (request.status === "FAILED" && !!request.apify_run_id)) && (
                                 <button type="button" className="reconcile" onClick={() => void importActorDataset(request)} disabled={actorRunActionId === request.id}>
                                   {actorRunActionId === request.id ? <LoaderCircle size={12} className="spin" /> : <Database size={12} />}
                                   Import dataset

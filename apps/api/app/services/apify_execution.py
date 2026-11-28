@@ -693,7 +693,8 @@ def _monitor_running_requests(session_factory, provider: ApifyProvider) -> dict:
                     failed_record.approval_note = f"Apify says: {reason}"[:500]
                     db.commit()
 
-        if final_status == "SUCCEEDED" and not actor_mismatch and run_info.get("dataset_id"):
+        # Import partial results too: a run stopped early (time limit, abort) keeps what it found.
+        if not actor_mismatch and run_info.get("dataset_id"):
             with session_factory() as db:
                 request_record = db.get(CampaignApifyRunRequest, request_id)
                 actor = db.scalar(select(CampaignApifyActor).where(
@@ -716,6 +717,13 @@ def _monitor_running_requests(session_factory, provider: ApifyProvider) -> dict:
                         ),
                     )
                     outcomes["imported"] += imported["inserted"] + imported["updated"]
+                    kept = imported["inserted"] + imported["updated"]
+                    if final_status != "SUCCEEDED" and kept:
+                        note = str(request_record.approval_note or "")
+                        request_record.approval_note = (
+                            f"{note} It stopped early, but the {kept} result{'s' if kept != 1 else ''} it found {'were' if kept != 1 else 'was'} added to leads."
+                        ).strip()[:500]
+                        db.commit()
                 except ApifyProviderError as exc:
                     logger.warning("Dataset import for Apify run %s can be retried: %s", run_id, str(exc))
     return outcomes

@@ -297,3 +297,44 @@ def test_saving_limits_is_refused_while_a_run_is_active(monkeypatch):
         assert res.status_code == 409 and "running" in res.json()["detail"]
     with SessionLocal() as db:
         assert db.query(CampaignApifyExecutionPolicy).filter_by(campaign_id=cid).one().execution_enabled is True
+
+
+def test_aborted_run_keeps_partial_results_as_leads(monkeypatch):
+    from datetime import timedelta
+    from app.models import Lead
+
+    _gates(monkeypatch)
+    cid = _seed()
+    with TestClient(app) as client:
+        rid = client.post(URL.format(cid), json=_body()).json()["id"]
+    long_ago = (datetime.now(timezone.utc) - timedelta(minutes=2)).isoformat()
+
+    class StartProvider:
+        def actor_run_info(self, run_id):
+            return {"actor_id": "compass~crawler-google-places", "status": "RUNNING", "started_at": long_ago}
+
+        def start_actor(self, **kw):
+            return {"run_id": "RunPartial12345", "actor_id": kw["actor_id"]}
+
+    class AbortedProvider(StartProvider):
+        def actor_run_info(self, run_id):
+            return {"run_id": run_id, "actor_id": "compass~crawler-google-places", "status": "ABORTED",
+                    "status_message": "Crawled 1/24 pages", "started_at": long_ago, "finished_at": long_ago,
+                    "usage_total_usd": 0.07, "dataset_id": "dsPartial"}
+
+        def dataset_items(self, dataset_id, limit=250, offset=0):
+            if offset:
+                return []
+            return [{"title": "Tampa Cool Air", "categoryName": "HVAC contractor", "placeId": "p1",
+                     "website": "https://tampacoolair.com", "phone": "(813) 555-0101"}]
+
+        def abort_actor_run(self, run_id):
+            return {"status": "ABORTED"}
+
+    run_worker_once(provider=StartProvider())
+    run_worker_once(provider=AbortedProvider())
+    with SessionLocal() as db:
+        record = db.get(CampaignApifyRunRequest, rid)
+        assert record.status == "FAILED"
+        assert "the 1 result it found was added to leads" in record.approval_note
+        assert db.query(Lead).filter_by(campaign_id=cid, company_name="Tampa Cool Air").count() == 1

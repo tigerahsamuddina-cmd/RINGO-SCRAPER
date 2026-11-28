@@ -236,14 +236,14 @@ def import_apify_run_dataset(
     ))
     if request_record is None:
         raise HTTPException(404, "Actor run request not found.")
-    if request_record.status != "SUCCEEDED" or not request_record.apify_run_id:
-        raise HTTPException(409, "Only a successfully settled Actor run can import its dataset.")
+    if request_record.status not in {"SUCCEEDED", "FAILED"} or not request_record.apify_run_id:
+        raise HTTPException(409, "Only a finished Actor run can import its dataset.")
     try:
         run_info = ApifyProvider().actor_run_info(request_record.apify_run_id)
         if run_info["actor_id"] != request_record.actor_id:
             raise HTTPException(409, "The tracked run Actor does not match the approved Actor.")
-        if run_info["status"] != "SUCCEEDED" or not run_info.get("dataset_id"):
-            raise HTTPException(409, "The successful run has no accessible default dataset.")
+        if run_info["status"] not in {"SUCCEEDED", "FAILED", "TIMED-OUT", "ABORTED"} or not run_info.get("dataset_id"):
+            raise HTTPException(409, "This run has no finished, accessible dataset yet.")
         actor = db.scalar(select(CampaignApifyActor).where(
             CampaignApifyActor.campaign_id == campaign_id,
             CampaignApifyActor.actor_id == request_record.actor_id,
