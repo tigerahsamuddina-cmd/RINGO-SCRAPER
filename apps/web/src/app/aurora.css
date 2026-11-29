@@ -1788,3 +1788,64 @@ html[data-theme="light"] html .apify-run-why a { color: #8a5a12; }
 .lead-selection-toolbar { flex-wrap: wrap; row-gap: 10px; }
 .lead-selection-toolbar > div { flex-wrap: wrap; row-gap: 8px; }
 .lead-load-more { display: flex; justify-content: center; padding: 14px 0 4px; }
+
+/* Prospects toolbar: search row → filter grid → industry chips → website tools */
+.table-toolbar.prospect-toolbar { display: flex; flex-direction: column; flex-wrap: nowrap; align-items: stretch; gap: 14px; padding: 16px 18px; }
+.prospect-toolbar-top { display: flex; align-items: center; gap: 14px; flex-wrap: wrap; }
+.prospect-toolbar-top .search-box { flex: 1 1 320px; width: auto; max-width: none; height: 40px; }
+.prospect-toolbar-top .result-count { flex: 0 1 auto; white-space: normal; font-size: 11.5px; color: var(--a-muted); }
+.prospect-filter-grid { display: grid; grid-template-columns: repeat(6, minmax(0, 1fr)); gap: 10px; }
+.prospect-filter { display: flex; flex-direction: column; gap: 6px; min-width: 0; }
+.prospect-filter > span { font-size: 10px; font-weight: 700; letter-spacing: .08em; text-transform: uppercase; color: var(--a-faint); }
+.prospect-filter .filter-box { height: 38px; padding: 0 10px; border: 1px solid var(--a-border-strong); border-radius: 10px; background: var(--a-surface); min-width: 0; }
+.prospect-filter .filter-box select { flex: 1; min-width: 0; max-width: none; width: 100%; font-size: 12px; color: var(--a-text); text-overflow: ellipsis; }
+.prospect-filter .filter-box select option, .prospect-filter .filter-box select optgroup { color: #142038; background: #fff; }
+.prospect-filter .filter-box > svg { flex: none; color: var(--a-faint); }
+.industry-chips { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; }
+.industry-chip { display: inline-flex; align-items: center; gap: 7px; height: 30px; padding: 0 12px; border: 1px solid var(--a-border-strong); border-radius: 999px; background: var(--a-chip); color: var(--a-text); font-size: 12px; font-weight: 600; cursor: pointer; transition: border-color .15s ease, background-color .15s ease, color .15s ease; }
+.industry-chip b { font-weight: 700; font-size: 11px; color: var(--a-muted); }
+.industry-chip:hover { border-color: var(--a-gold); }
+.industry-chip.is-active { background: var(--a-gold); border-color: var(--a-gold); color: var(--a-gold-ink); }
+.industry-chip.is-active b { color: var(--a-gold-ink); opacity: .75; }
+.industry-chip:focus-visible { outline: 2px solid var(--a-gold); outline-offset: 2px; }
+.prospect-tools { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; padding-top: 12px; border-top: 1px dashed var(--a-border); }
+.prospect-tools-label { display: inline-flex; align-items: center; gap: 6px; margin-right: 4px; font-size: 10px; font-weight: 700; letter-spacing: .08em; text-transform: uppercase; color: var(--a-faint); }
+.button.button-compact { min-height: 32px; padding: 0 12px; font-size: 11.5px; gap: 6px; }
+.button.button-ghost { background: transparent; border: 1px solid var(--a-border-strong); color: var(--a-muted); }
+.button.button-ghost:hover { color: var(--a-text); border-color: var(--a-gold); }
+@media (max-width: 1280px) { .prospect-filter-grid { grid-template-columns: repeat(3, minmax(0, 1fr)); } }
+@media (max-width: 720px) {
+  .prospect-filter-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+  .industry-chips { flex-wrap: nowrap; overflow-x: auto; padding-bottom: 4px; }
+  .industry-chip { flex: none; }
+}
+
+.industry-quick { display: flex; flex-direction: column; gap: 10px; padding: 12px; border: 1px solid var(--a-border); border-radius: 12px; background: var(--a-surface-2); }
+.industry-group-tabs { display: flex; flex-wrap: wrap; gap: 4px; padding-bottom: 10px; border-bottom: 1px solid var(--a-border); }
+.industry-group-tab { display: inline-flex; align-items: center; gap: 7px; height: 30px; padding: 0 12px; border: 0; border-radius: 8px; background: transparent; color: var(--a-muted); font-size: 12px; font-weight: 700; cursor: pointer; }
+.industry-group-tab b { font-size: 11px; font-weight: 600; color: var(--a-faint); }
+.industry-group-tab:hover { color: var(--a-text); background: var(--a-chip); }
+.industry-group-tab.is-open { color: var(--a-text); background: var(--a-gold-soft); box-shadow: inset 0 -2px 0 var(--a-gold); }
+.industry-group-tab.is-filtered::after { content: ""; width: 6px; height: 6px; border-radius: 50%; background: var(--a-gold); }
+.industry-group-tab:focus-visible { outline: 2px solid var(--a-gold); outline-offset: 2px; }
+
+/* Prospects header actions, grouped */
+.leads-title-actions.action-groups { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1.9fr) minmax(0, 1fr); gap: 12px; align-items: stretch; width: 100%; }
+.action-group { display: flex; flex-direction: column; gap: 10px; min-width: 0; padding: 12px 14px 14px; border: 1px solid var(--a-border); border-radius: 12px; background: var(--a-surface-2); }
+.action-group-title { display: inline-flex; align-items: center; gap: 6px; font-size: 10px; font-weight: 700; letter-spacing: .08em; text-transform: uppercase; color: var(--a-faint); }
+.action-group-title svg { color: var(--a-gold); }
+.action-group-buttons { display: flex; flex-wrap: wrap; align-items: flex-end; gap: 8px; }
+.action-groups .action-group-buttons .button { min-height: 34px; padding: 0 12px; font-size: 12px; margin-left: 0; flex: 0 1 auto; }
+.action-groups .action-group-buttons .button svg { width: 15px; height: 15px; }
+.action-groups .decision-maker-provider-control { min-width: 0; }
+.action-groups .decision-maker-provider-control select { min-width: 130px; height: 34px; padding: 0 10px; }
+@media (max-width: 1280px) { .leads-title-actions.action-groups { grid-template-columns: 1fr 1fr; } .action-group-wide { grid-column: 1 / -1; order: 3; } }
+@media (max-width: 720px) {
+  .leads-title-actions.action-groups { grid-template-columns: 1fr; }
+  .action-groups .action-group-buttons .button { flex: 1 1 calc(50% - 8px); justify-content: center; }
+  .industry-group-tabs, .industry-chips { flex-wrap: nowrap; overflow-x: auto; }
+  .industry-group-tab { flex: none; }
+}
+.action-group:not(.action-group-wide) .action-group-buttons { flex-direction: column; align-items: stretch; }
+.action-group:not(.action-group-wide) .action-group-buttons .button { width: 100%; justify-content: flex-start; }
+@media (max-width: 720px) { .action-group:not(.action-group-wide) .action-group-buttons { flex-direction: row; flex-wrap: wrap; } }

@@ -14,7 +14,7 @@ import {
   X, XCircle, Zap, Phone, ExternalLink, BriefcaseBusiness, Copy,
   SlidersHorizontal, Network, CalendarDays, Layers3, LogOut,
   Moon, Sun, Trash2, Settings, Type, Palette, Pencil, Ban, Bot,
-  Command, Kanban, House, Radar, Rocket, Send, Upload, Play,
+  Command, Kanban, House, Radar, Rocket, Send, Upload, Play, Tags, Wrench, RotateCcw,
 } from "lucide-react";
 import { RingoAuthGate, useRingoAuth, ringoApi, ringoDownload, AccessManagement } from "./ringo-auth";
 import { AreaChart, MiniBars, ProgressRing, Sparkline } from "./ringo-charts";
@@ -560,6 +560,27 @@ const TIER_PREFIX: Record<string, string> = {
   "1": "Tier 1", "2": "Tier 2", "3n": "Tier 3 - First name", "3i": "Tier 3 - Owner inbox",
 };
 
+// Industry groups for the Prospects industry filter. Anything not listed falls under "Other".
+const INDUSTRY_GROUPS: { label: string; industries: string[] }[] = [
+  { label: "Home services", industries: ["Roofing", "HVAC", "Plumbing", "Electrical", "Landscaping", "Lawn Care", "Tree Service", "House Cleaning", "Cleaning", "Carpet Cleaning", "Painting", "Pool Service", "Pest Control", "Handyman", "Appliance Repair", "Fencing", "Concrete & Masonry", "Locksmith", "Water/Fire Damage Restoration", "Garage Door", "Gutters", "Junk Removal", "Water Heater"] },
+  { label: "Health & dental", industries: ["Dental", "Pediatric Dental", "Cosmetic Dental", "Orthodontics", "Chiropractic", "Physical Therapy", "Acupuncture", "Med Spa", "Dermatology", "Optometry", "Podiatry", "Veterinary"] },
+  { label: "Legal", industries: ["Law Firm", "Personal Injury Law", "Criminal Defense Law", "Immigration Law", "Bankruptcy Law"] },
+  { label: "Auto", industries: ["Auto Repair", "Auto Body", "Tire & Auto Service", "Auto Glass", "Towing"] },
+];
+const INDUSTRY_GROUP_OF = new Map(INDUSTRY_GROUPS.flatMap((group) => group.industries.map((name) => [name.toLowerCase(), group.label] as const)));
+type IndustryCount = { industry: string; count: number };
+
+function groupIndustries(items: IndustryCount[]): { label: string; items: IndustryCount[] }[] {
+  const byGroup = new Map<string, IndustryCount[]>();
+  for (const item of items) {
+    const label = INDUSTRY_GROUP_OF.get(item.industry.toLowerCase()) || "Other";
+    byGroup.set(label, [...(byGroup.get(label) || []), item]);
+  }
+  return [...INDUSTRY_GROUPS.map((group) => group.label), "Other"]
+    .filter((label) => byGroup.has(label))
+    .map((label) => ({ label, items: byGroup.get(label)! }));
+}
+
 const COMPANY_SIZE_OPTIONS = ["1–10", "11–50", "51–100", "101–200", "201–500", "501–1,000"] as const;
 
 const PERSONAL_EMAIL_DOMAINS = new Set([
@@ -690,10 +711,13 @@ function DashboardWorkspace() {
   const [tierFilter, setTierFilter] = useState("all");
   const [cityFilter, setCityFilter] = useState("all");
   const [campaignCities, setCampaignCities] = useState<{ city: string; region: string | null; count: number }[]>([]);
+  const [industryFilter, setIndustryFilter] = useState("all");
+  const [industryChipGroup, setIndustryChipGroup] = useState<string | null>(null);
+  const [campaignIndustries, setCampaignIndustries] = useState<IndustryCount[]>([]);
   const [serverSearch, setServerSearch] = useState("");
   const [leadPages, setLeadPages] = useState(1);
   const [loadingMoreLeads, setLoadingMoreLeads] = useState(false);
-  const leadQueryRef = useRef({ search: "", crm: "all", tier: "all", city: "all", pages: 1 });
+  const leadQueryRef = useRef({ search: "", crm: "all", tier: "all", city: "all", industry: "all", pages: 1 });
   const [checkingWebsites, setCheckingWebsites] = useState(false);
   const [websiteCheckMessage, setWebsiteCheckMessage] = useState("");
   const [discoveringDomains, setDiscoveringDomains] = useState(false);
@@ -1027,6 +1051,7 @@ function DashboardWorkspace() {
       if (query.crm !== "all") params.set("in_crm", query.crm === "in_crm" ? "true" : "false");
       if (query.tier !== "all") params.set("tier", query.tier);
       if (query.city !== "all") params.set("city", query.city);
+      if (query.industry !== "all") params.set("industry", query.industry);
       const pages = Array.from({ length: Math.max(1, query.pages || 1) }, (_, page) => {
         const pageParams = new URLSearchParams(params);
         if (page > 0) pageParams.set("offset", String(page * 500));
@@ -1647,11 +1672,14 @@ function DashboardWorkspace() {
     setSelectedLead(null);
     setExpandedDecisionMakersLead(null);
     setDeleteMessage("");
-  }, [activeId, search, statusFilter, websiteFilter, crmFilter, tierFilter, cityFilter]);
+  }, [activeId, search, statusFilter, websiteFilter, crmFilter, tierFilter, cityFilter, industryFilter]);
 
   useEffect(() => {
-    setCityFilter("all");  // each campaign has its own cities
+    setCityFilter("all");  // each campaign has its own cities and industries
     setCampaignCities([]);
+    setIndustryFilter("all");
+    setIndustryChipGroup(null);
+    setCampaignIndustries([]);
     setLeadPages(1);
     leadQueryRef.current = { ...leadQueryRef.current, pages: 1 };
   }, [activeId]);
@@ -1673,23 +1701,35 @@ function DashboardWorkspace() {
     // city list for the filter, biggest cities first (reloads when the campaign grows)
     if (activeId === null) return;
     let alive = true;
-    api<{ city: string; region: string | null; count: number }[]>(`/campaigns/${activeId}/cities`)
+    const cityQuery = industryFilter !== "all" ? `?industry=${encodeURIComponent(industryFilter)}` : "";
+    api<{ city: string; region: string | null; count: number }[]>(`/campaigns/${activeId}/cities${cityQuery}`)
       .then((rows) => { if (alive) setCampaignCities(rows || []); })
       .catch(() => { if (alive) setCampaignCities([]); });
     return () => { alive = false; };
-  }, [activeId, activeCampaignLeadCount]);
+  }, [activeId, activeCampaignLeadCount, industryFilter]);
 
   useEffect(() => {
-    const next = { search: search.trim(), crm: crmFilter, tier: tierFilter, city: cityFilter, pages: 1 };
+    // industry list (Roofing, HVAC…) with counts for the chosen city
+    if (activeId === null) return;
+    let alive = true;
+    const industryQuery = cityFilter !== "all" ? `?city=${encodeURIComponent(cityFilter)}` : "";
+    api<IndustryCount[]>(`/campaigns/${activeId}/industries${industryQuery}`)
+      .then((rows) => { if (alive) setCampaignIndustries(rows || []); })
+      .catch(() => { if (alive) setCampaignIndustries([]); });
+    return () => { alive = false; };
+  }, [activeId, activeCampaignLeadCount, cityFilter]);
+
+  useEffect(() => {
+    const next = { search: search.trim(), crm: crmFilter, tier: tierFilter, city: cityFilter, industry: industryFilter, pages: 1 };
     const current = leadQueryRef.current;
-    if (current.search === next.search && current.crm === next.crm && current.tier === next.tier && current.city === next.city) return;
+    if (current.search === next.search && current.crm === next.crm && current.tier === next.tier && current.city === next.city && current.industry === next.industry) return;
     setLeadPages(1);
     const timer = window.setTimeout(() => {
       leadQueryRef.current = next;
       if (activeId !== null) void refreshCampaign(activeId);
     }, 350);
     return () => window.clearTimeout(timer);
-  }, [search, crmFilter, tierFilter, cityFilter, activeId, refreshCampaign]);
+  }, [search, crmFilter, tierFilter, cityFilter, industryFilter, activeId, refreshCampaign]);
 
   const crmLinks = useCrmLinks(activeId, crmVersion);
 
@@ -1711,6 +1751,7 @@ function DashboardWorkspace() {
       const matchesCrm = crmFilter === "all" || (crmFilter === "in_crm" ? isInCrm : !isInCrm);
       const matchesTier = tierFilter === "all" || (lead.outreach_note || "").startsWith(TIER_PREFIX[tierFilter] || "");
       const matchesCity = cityFilter === "all" || (lead.city || "").trim().toLowerCase() === cityFilter.toLowerCase();
+      const matchesIndustry = industryFilter === "all" || (lead.industry || "").trim().toLowerCase() === industryFilter.toLowerCase();
       const matchesStatus = statusFilter === "active"
         ? lead.status !== "company_only"
         : statusFilter === "all" || lead.status === statusFilter;
@@ -1718,9 +1759,26 @@ function DashboardWorkspace() {
         || lead.website_status === websiteFilter
         || (websiteFilter === "no_website_listed" && !lead.website);
 
-      return matchesSearch && matchesStatus && matchesWebsite && matchesCrm && matchesTier && matchesCity;
+      return matchesSearch && matchesStatus && matchesWebsite && matchesCrm && matchesTier && matchesCity && matchesIndustry;
     });
-  }, [leads, search, serverSearch, statusFilter, websiteFilter, crmFilter, tierFilter, cityFilter, crmLinks]);
+  }, [leads, search, serverSearch, statusFilter, websiteFilter, crmFilter, tierFilter, cityFilter, industryFilter, crmLinks]);
+
+  const prospectFiltersActive = !!search.trim() || statusFilter !== "active" || websiteFilter !== "all" || crmFilter !== "all"
+    || tierFilter !== "all" || cityFilter !== "all" || industryFilter !== "all";
+  function clearProspectFilters() {
+    setSearch(""); setStatusFilter("active"); setWebsiteFilter("all"); setCrmFilter("all");
+    setTierFilter("all"); setCityFilter("all"); setIndustryFilter("all");
+  }
+  const cityOptions = cityFilter !== "all" && !campaignCities.some((item) => item.city.toLowerCase() === cityFilter.toLowerCase())
+    ? [{ city: cityFilter, region: null, count: 0 }, ...campaignCities] : campaignCities;
+  const industryOptions = industryFilter !== "all" && !campaignIndustries.some((item) => item.industry.toLowerCase() === industryFilter.toLowerCase())
+    ? [{ industry: industryFilter, count: 0 }, ...campaignIndustries] : campaignIndustries;
+  const industryTotal = campaignIndustries.reduce((sum, item) => sum + item.count, 0);
+  const industryGroups = groupIndustries(industryOptions);
+  const selectedIndustryGroup = industryFilter === "all" ? null : (INDUSTRY_GROUP_OF.get(industryFilter.toLowerCase()) || "Other");
+  const activeIndustryGroup = industryGroups.find((group) => group.label === industryChipGroup)
+    || industryGroups.find((group) => group.label === selectedIndustryGroup)
+    || industryGroups[0] || null;
 
   const activeLead = selectedLead === null ? null : leads.find((lead) => lead.id === selectedLead) || null;
   const canSelectLeads = user.role === "owner" || user.role === "cofounder";
@@ -3115,10 +3173,20 @@ function DashboardWorkspace() {
             <section className="surface-panel leads-surface">
               <div className="leads-titlebar">
                 {!activeCampaign && <div><div className="section-kicker">COMPANY & CONTACT INTELLIGENCE</div><h2>Prospect directory</h2><p>Select a campaign to see prospects.</p></div>}
-                <div className="leads-title-actions">
+                <div className="leads-title-actions action-groups">
+                  <div className="action-group">
+                    <div className="action-group-title"><Zap size={13} />Get leads</div>
+                    <div className="action-group-buttons">
+                  <button className="button button-primary" disabled={!activeId || running || !!activeJob || health !== "online"} onClick={() => setShowDiscoverySetup(true)}>{running || activeJob ? <LoaderCircle size={16} className="spin" /> : <Zap size={16} />}{activeJob ? "Running" : "Configure & discover"}</button>
+                  <button className="button button-secondary" onClick={() => setShowImport(true)} title="Import companies and contacts from CSV, Excel, a pasted sheet or a Google Sheets link"><Upload size={16} /> Import</button>
                   <button className="button button-secondary" disabled={!activeCampaign} onClick={() => activeCampaign && openEditCampaign(activeCampaign)}>
                     <Pencil size={16} /> Edit campaign
                   </button>
+                    </div>
+                  </div>
+                  <div className="action-group action-group-wide">
+                    <div className="action-group-title"><Sparkles size={13} />Enrich & check</div>
+                    <div className="action-group-buttons">
                   <label className="decision-maker-provider-control">
                     <span>PEOPLE SOURCE</span>
                     <select
@@ -3135,24 +3203,29 @@ function DashboardWorkspace() {
                     {enrichingDecisionMakers ? <LoaderCircle size={16} className="spin" /> : <Users size={16} />}
                     {enrichingDecisionMakers ? "Finding people…" : "Find decision-makers"}
                   </button>
-                  <button className="button button-secondary" disabled={!activeId || leads.length === 0 || enrichingFirmographics || !!activeJob} onClick={() => void enrichCompanyProfiles()}>
-                    {enrichingFirmographics ? <LoaderCircle size={16} className="spin" /> : <Building2 size={16} />}
-                    {enrichingFirmographics ? "Refreshing profiles…" : "Refresh company details"}
-                  </button>
                   <button className="button button-secondary" disabled={!activeId || !leads.some((lead) => lead.website) || enrichingHunter || !!activeJob} onClick={() => void findBusinessEmails()}>
                     {enrichingHunter ? <LoaderCircle size={16} className="spin" /> : <Mail size={16} />}
                     {enrichingHunter ? "Finding emails…" : "Find business emails"}
+                  </button>
+                  <button className="button button-secondary" disabled={!activeId || leads.length === 0 || enrichingFirmographics || !!activeJob} onClick={() => void enrichCompanyProfiles()}>
+                    {enrichingFirmographics ? <LoaderCircle size={16} className="spin" /> : <Building2 size={16} />}
+                    {enrichingFirmographics ? "Refreshing profiles…" : "Refresh company details"}
                   </button>
                   {user.role === "owner" && <button className="button button-secondary" disabled={!activeId || leads.length === 0 || validatingLeads || !!activeJob} onClick={() => void validateLeadData()}>{validatingLeads ? <LoaderCircle size={16} className="spin" /> : <ShieldCheck size={16} />}{validatingLeads ? "Reviewing" : "Validate data"}</button>}
                   <button className="button button-secondary" disabled={!activeId || leads.length === 0 || analyzingAI || !!activeJob} onClick={() => void runAIAnalysis()} title="Free AI check: verifies industry fit, summarises each company and writes a cold-email opening line.">
                     {analyzingAI ? <LoaderCircle size={16} className="spin" /> : <Bot size={16} />}
                     {analyzingAI ? "AI analyzing…" : "AI Analyze"}
                   </button>
-                  <button className="button button-secondary" onClick={() => setShowImport(true)} title="Import companies and contacts from CSV, Excel, a pasted sheet or a Google Sheets link"><Upload size={16} /> Import</button>
+                    </div>
+                  </div>
+                  <div className="action-group">
+                    <div className="action-group-title"><Send size={13} />Send & export</div>
+                    <div className="action-group-buttons">
                   <button className="button button-secondary" disabled={!activeId || leads.length === 0} onClick={() => activeId && setCrmTarget({ kind: "campaign", campaignId: activeId, label: `Campaign “${activeCampaign?.name || ""}”: next ${Math.min(2000, Math.max(leads.length, activeCampaign?.lead_count || 0)).toLocaleString()} companies not yet in the CRM (highest score first, max 2,000 per send)` })} title="Send this campaign's companies and decision-makers to RINGO CRM"><Send size={16} /> Send to CRM</button>
                   <CrmSyncButton compact onSynced={() => { setCrmVersion((v) => v + 1); if (activeId) void refreshCampaign(activeId); }} />
                   <button className="button button-secondary" disabled={!activeId || leads.length === 0 || exporting} onClick={() => void exportLeads()}>{exporting ? <LoaderCircle size={16} className="spin" /> : <ArrowDownToLine size={16} />} {exporting ? "Exporting" : "Export CSV"}</button>
-                  <button className="button button-primary" disabled={!activeId || running || !!activeJob || health !== "online"} onClick={() => setShowDiscoverySetup(true)}>{running || activeJob ? <LoaderCircle size={16} className="spin" /> : <Zap size={16} />}{activeJob ? "Running" : "Configure & discover"}</button>
+                    </div>
+                  </div>
                 </div>
               </div>
 
@@ -3310,22 +3383,46 @@ function DashboardWorkspace() {
               </div>
 
               {validationMessage && <div className="inline-progress decision-maker-result" role="status"><CheckCircle2 size={15} />{validationMessage}</div>}
-              <div className="table-toolbar">
-                <div className="search-box"><Search size={16} /><input placeholder="Search companies, people or job titles..." value={search} onChange={(event) => setSearch(event.target.value)} /></div>
-                <div className="toolbar-controls">
-                  <div className="filter-box"><SlidersHorizontal size={15} /><select value={statusFilter} onChange={(event) => setStatusFilter(event.target.value)}><option value="active">Active prospects</option><option value="all">All statuses</option><option value="qualified">Qualified</option><option value="needs_review">Needs review</option><option value="company_only">Company only</option></select><ChevronDown size={14} /></div>
-                  <div className="filter-box"><ArrowLeftRight size={15} /><select aria-label="RINGO CRM filter" value={crmFilter} onChange={(event) => setCrmFilter(event.target.value)}><option value="all">In CRM + not in CRM</option><option value="not_in_crm">Not in CRM yet</option><option value="in_crm">Already in CRM</option></select><ChevronDown size={14} /></div>
-                  <div className="filter-box"><MapPin size={15} /><select aria-label="City filter" value={cityFilter} onChange={(event) => setCityFilter(event.target.value)}><option value="all">All cities{campaignCities.length ? ` (${campaignCities.length.toLocaleString()})` : ""}</option>{campaignCities.map((item) => <option key={item.city} value={item.city}>{item.city} · {item.count.toLocaleString()}</option>)}</select><ChevronDown size={14} /></div>
-                  <div className="filter-box"><Layers3 size={15} /><select aria-label="Call tier filter" value={tierFilter} onChange={(event) => setTierFilter(event.target.value)}><option value="all">All call tiers</option><option value="1">Tier 1 · Owner name matches business</option><option value="2">Tier 2 · Named contact</option><option value="3n">Tier 3 · First name only</option><option value="3i">Tier 3 · Owner inbox, name unknown</option></select><ChevronDown size={14} /></div>
-                  <div className="filter-box"><Globe2 size={15} /><select aria-label="Website development filter" value={websiteFilter} onChange={(event) => setWebsiteFilter(event.target.value)}><option value="all">All website statuses</option><option value="broken_website">Verified official website broken</option><option value="listed_url_unavailable">Listed URL unavailable (verify official domain)</option><option value="verification_pending">Verification pending</option><option value="no_website_listed">No website listed (verify)</option><option value="has_website">Working website</option><option value="needs_improvement">Needs improvement</option></select><ChevronDown size={14} /></div>
-                  <button className="button button-secondary" type="button" onClick={() => void runWebsiteOpportunityCheck()} disabled={checkingWebsites || discoveringDomains || !!activeJob}>{checkingWebsites ? <LoaderCircle size={15} className="spin" /> : <Globe2 size={15} />}{checkingWebsites ? "Checking…" : "Check websites"}</button>
-                  <button className="button button-secondary" type="button" onClick={() => void runOfficialDomainDiscovery()} disabled={discoveringDomains || checkingWebsites || !!activeJob}>{discoveringDomains ? <LoaderCircle size={15} className="spin" /> : <Search size={15} />}{discoveringDomains ? "Finding domains…" : "Find official domains"}</button>
-                  <button className="button button-secondary" type="button" onClick={() => void runWebsiteQualityAnalysis()} disabled={analyzingWebsiteQuality || discoveringDomains || !!activeJob}>{analyzingWebsiteQuality ? <LoaderCircle size={15} className="spin" /> : <Gauge size={15} />}{analyzingWebsiteQuality ? "Analyzing…" : "Analyze site quality"}</button>
+              <div className="table-toolbar prospect-toolbar">
+                <div className="prospect-toolbar-top">
+                  <div className="search-box"><Search size={16} /><input placeholder="Search companies, people or job titles..." value={search} onChange={(event) => setSearch(event.target.value)} /></div>
                   <span className="result-count">{filteredLeads.length.toLocaleString()} results{leads.length >= 500 * leadPages && (activeCampaign?.lead_count || 0) > leads.length
-                    ? (search.trim() || crmFilter !== "all" || tierFilter !== "all" || cityFilter !== "all"
+                    ? (search.trim() || crmFilter !== "all" || tierFilter !== "all" || cityFilter !== "all" || industryFilter !== "all"
                       ? ` · first ${leads.length.toLocaleString()} matches. Use “Show more” below or narrow the filters`
-                      : ` · best ${leads.length.toLocaleString()} of ${(activeCampaign?.lead_count || 0).toLocaleString()}. Pick a city or tier to narrow`)
+                      : ` · best ${leads.length.toLocaleString()} of ${(activeCampaign?.lead_count || 0).toLocaleString()}. Pick an industry, city or tier to narrow`)
                     : ""}</span>
+                  {prospectFiltersActive && <button className="button button-ghost button-compact" type="button" onClick={clearProspectFilters}><RotateCcw size={14} />Clear filters</button>}
+                </div>
+                <div className="prospect-filter-grid">
+                  <label className="prospect-filter"><span>Industry</span><div className="filter-box"><Tags size={15} /><select aria-label="Industry filter" value={industryFilter} onChange={(event) => setIndustryFilter(event.target.value)}><option value="all">All industries{campaignIndustries.length ? ` (${campaignIndustries.length})` : ""}</option>{groupIndustries(industryOptions).map((group) => <optgroup key={group.label} label={group.label}>{group.items.map((item) => <option key={item.industry} value={item.industry}>{item.industry} · {item.count.toLocaleString()}</option>)}</optgroup>)}</select><ChevronDown size={14} /></div></label>
+                  <label className="prospect-filter"><span>City</span><div className="filter-box"><MapPin size={15} /><select aria-label="City filter" value={cityFilter} onChange={(event) => setCityFilter(event.target.value)}><option value="all">All cities{campaignCities.length ? ` (${campaignCities.length.toLocaleString()})` : ""}</option>{cityOptions.map((item) => <option key={item.city} value={item.city}>{item.city} · {item.count.toLocaleString()}</option>)}</select><ChevronDown size={14} /></div></label>
+                  <label className="prospect-filter"><span>Call tier</span><div className="filter-box"><Layers3 size={15} /><select aria-label="Call tier filter" value={tierFilter} onChange={(event) => setTierFilter(event.target.value)}><option value="all">All call tiers</option><option value="1">Tier 1 · Owner name matches business</option><option value="2">Tier 2 · Named contact</option><option value="3n">Tier 3 · First name only</option><option value="3i">Tier 3 · Owner inbox, name unknown</option></select><ChevronDown size={14} /></div></label>
+                  <label className="prospect-filter"><span>RINGO CRM</span><div className="filter-box"><ArrowLeftRight size={15} /><select aria-label="RINGO CRM filter" value={crmFilter} onChange={(event) => setCrmFilter(event.target.value)}><option value="all">In CRM + not in CRM</option><option value="not_in_crm">Not in CRM yet</option><option value="in_crm">Already in CRM</option></select><ChevronDown size={14} /></div></label>
+                  <label className="prospect-filter"><span>Status</span><div className="filter-box"><SlidersHorizontal size={15} /><select aria-label="Status filter" value={statusFilter} onChange={(event) => setStatusFilter(event.target.value)}><option value="active">Active prospects</option><option value="all">All statuses</option><option value="qualified">Qualified</option><option value="needs_review">Needs review</option><option value="company_only">Company only</option></select><ChevronDown size={14} /></div></label>
+                  <label className="prospect-filter"><span>Website</span><div className="filter-box"><Globe2 size={15} /><select aria-label="Website development filter" value={websiteFilter} onChange={(event) => setWebsiteFilter(event.target.value)}><option value="all">All website statuses</option><option value="broken_website">Verified official website broken</option><option value="listed_url_unavailable">Listed URL unavailable (verify official domain)</option><option value="verification_pending">Verification pending</option><option value="no_website_listed">No website listed (verify)</option><option value="has_website">Working website</option><option value="needs_improvement">Needs improvement</option></select><ChevronDown size={14} /></div></label>
+                </div>
+                {industryOptions.length > 1 && activeIndustryGroup && (
+                  <div className="industry-quick" aria-label="Quick industry filter">
+                    <div className="industry-group-tabs" role="tablist" aria-label="Industry groups">
+                      <button type="button" className={`industry-group-tab${industryFilter === "all" ? " is-filtered" : ""}`} onClick={() => setIndustryFilter("all")}>All industries<b>{industryTotal.toLocaleString()}</b></button>
+                      {industryGroups.map((group) => {
+                        const selected = group.label === activeIndustryGroup.label;
+                        return <button key={group.label} type="button" role="tab" aria-selected={selected} className={`industry-group-tab${selected ? " is-open" : ""}${group.label === selectedIndustryGroup ? " is-filtered" : ""}`} onClick={() => setIndustryChipGroup(group.label)}>{group.label}<b>{group.items.reduce((sum, item) => sum + item.count, 0).toLocaleString()}</b></button>;
+                      })}
+                    </div>
+                    <div className="industry-chips" role="group" aria-label={`${activeIndustryGroup.label} industries`}>
+                      {activeIndustryGroup.items.map((item) => {
+                        const active = industryFilter.toLowerCase() === item.industry.toLowerCase();
+                        return <button key={item.industry} type="button" className={`industry-chip${active ? " is-active" : ""}`} aria-pressed={active} onClick={() => setIndustryFilter(active ? "all" : item.industry)}>{item.industry}<b>{item.count.toLocaleString()}</b></button>;
+                      })}
+                    </div>
+                  </div>
+                )}
+                <div className="prospect-tools">
+                  <span className="prospect-tools-label"><Wrench size={13} />Website tools</span>
+                  <button className="button button-secondary button-compact" type="button" onClick={() => void runWebsiteOpportunityCheck()} disabled={checkingWebsites || discoveringDomains || !!activeJob}>{checkingWebsites ? <LoaderCircle size={14} className="spin" /> : <Globe2 size={14} />}{checkingWebsites ? "Checking…" : "Check websites"}</button>
+                  <button className="button button-secondary button-compact" type="button" onClick={() => void runOfficialDomainDiscovery()} disabled={discoveringDomains || checkingWebsites || !!activeJob}>{discoveringDomains ? <LoaderCircle size={14} className="spin" /> : <Search size={14} />}{discoveringDomains ? "Finding domains…" : "Find official domains"}</button>
+                  <button className="button button-secondary button-compact" type="button" onClick={() => void runWebsiteQualityAnalysis()} disabled={analyzingWebsiteQuality || discoveringDomains || !!activeJob}>{analyzingWebsiteQuality ? <LoaderCircle size={14} className="spin" /> : <Gauge size={14} />}{analyzingWebsiteQuality ? "Analyzing…" : "Analyze site quality"}</button>
                 </div>
               </div>
 

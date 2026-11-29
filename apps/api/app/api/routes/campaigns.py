@@ -3028,13 +3028,22 @@ def _review_payload(lead: Lead, quality: dict) -> dict:
 
 
 @router.get("/{campaign_id}/cities")
-def list_cities(campaign_id: int, db: Session = Depends(get_db)):
-    """Cities in a campaign with their lead counts (biggest first) for the city filter."""
+def list_cities(
+    campaign_id: int,
+    industry: str | None = Query(default=None, max_length=120),
+    db: Session = Depends(get_db),
+):
+    """Cities in a campaign with their lead counts (biggest first) for the city filter.
+
+    Pass ``industry`` to count only that industry (e.g. Roofing leads per city)."""
     if db.get(Campaign, campaign_id) is None:
         raise HTTPException(404, "Campaign not found")
+    filters = [Lead.campaign_id == campaign_id, Lead.city.is_not(None), Lead.city != ""]
+    if industry and industry.strip():
+        filters.append(func.lower(Lead.industry) == industry.strip().lower())
     rows = db.execute(
         select(Lead.city, Lead.region, func.count(Lead.id))
-        .where(Lead.campaign_id == campaign_id, Lead.city.is_not(None), Lead.city != "")
+        .where(*filters)
         .group_by(Lead.city, Lead.region)
         .order_by(func.count(Lead.id).desc(), Lead.city.asc())
         .limit(2000)
@@ -3045,6 +3054,35 @@ def list_cities(campaign_id: int, db: Session = Depends(get_db)):
         item = merged.setdefault(key, {"city": city.strip(), "region": region, "count": 0})
         item["count"] += int(count)
     return sorted(merged.values(), key=lambda item: (-item["count"], item["city"].casefold()))
+
+
+@router.get("/{campaign_id}/industries")
+def list_industries(
+    campaign_id: int,
+    city: str | None = Query(default=None, max_length=120),
+    db: Session = Depends(get_db),
+):
+    """Industries in a campaign (Roofing, HVAC, Plumbing…) with lead counts, biggest first.
+
+    Pass ``city`` to count only leads in that city."""
+    if db.get(Campaign, campaign_id) is None:
+        raise HTTPException(404, "Campaign not found")
+    filters = [Lead.campaign_id == campaign_id, Lead.industry.is_not(None), Lead.industry != ""]
+    if city and city.strip():
+        filters.append(func.lower(Lead.city) == city.strip().lower())
+    rows = db.execute(
+        select(Lead.industry, func.count(Lead.id))
+        .where(*filters)
+        .group_by(Lead.industry)
+        .order_by(func.count(Lead.id).desc())
+        .limit(500)
+    ).all()
+    merged: dict[str, dict] = {}
+    for industry, count in rows:
+        key = industry.strip().lower()
+        item = merged.setdefault(key, {"industry": industry.strip(), "count": 0})
+        item["count"] += int(count)
+    return sorted(merged.values(), key=lambda item: (-item["count"], item["industry"].casefold()))
 
 
 @router.get("/{campaign_id}/leads", response_model=list[LeadRead])
@@ -3058,6 +3096,7 @@ def list_leads(
     in_crm: bool | None = None,
     tier: str | None = Query(default=None, pattern="^(1|2|3|3n|3i)$"),
     city: str | None = Query(default=None, max_length=120),
+    industry: str | None = Query(default=None, max_length=120),
     offset: int = Query(default=0, ge=0),
     limit: int = Query(default=100, ge=1, le=500),
     db: Session = Depends(get_db),
@@ -3078,6 +3117,8 @@ def list_leads(
         query = query.where(Lead.outreach_note.like(f"{TIER_PREFIXES[tier]}%"))
     if city and city.strip():
         query = query.where(func.lower(Lead.city) == city.strip().lower())
+    if industry and industry.strip():
+        query = query.where(func.lower(Lead.industry) == industry.strip().lower())
     if in_crm is not None:
         sent = select(CrmLink.lead_id).where(CrmLink.crm_deleted.is_(False))
         query = query.where(Lead.id.in_(sent) if in_crm else Lead.id.not_in(sent))
