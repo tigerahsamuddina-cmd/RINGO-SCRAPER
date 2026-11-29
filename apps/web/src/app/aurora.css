@@ -1787,3 +1787,4 @@ html[data-theme="light"] html .apify-run-why a { color: #8a5a12; }
 /* selection actions wrap instead of pushing the page sideways */
 .lead-selection-toolbar { flex-wrap: wrap; row-gap: 10px; }
 .lead-selection-toolbar > div { flex-wrap: wrap; row-gap: 8px; }
+.lead-load-more { display: flex; justify-content: center; padding: 14px 0 4px; }

@@ -40,6 +40,9 @@ def test_big_campaign_pages_in_database(monkeypatch):
     assert len(client.get(f"/api/campaigns/{campaign_id}/leads?limit=500&tier=1").json()) == 12
     assert len(client.get(f"/api/campaigns/{campaign_id}/leads?limit=500&tier=3i").json()) == 108
     assert client.get(f"/api/campaigns/{campaign_id}/leads?tier=9").status_code == 422
+    cities = client.get(f"/api/campaigns/{campaign_id}/cities").json()
+    assert {c["city"]: c["count"] for c in cities} == {"Austin": 60, "Dallas": 60}
+    assert len(client.get(f"/api/campaigns/{campaign_id}/leads?limit=500&city=austin").json()) == 60
     dallas = client.get(f"/api/campaigns/{campaign_id}/leads?limit=500&search=dallas").json()
     assert len(dallas) == 60
 

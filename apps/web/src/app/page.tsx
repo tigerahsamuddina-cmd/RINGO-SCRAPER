@@ -688,8 +688,12 @@ function DashboardWorkspace() {
   const [websiteFilter, setWebsiteFilter] = useState("all");
   const [crmFilter, setCrmFilter] = useState("all");
   const [tierFilter, setTierFilter] = useState("all");
+  const [cityFilter, setCityFilter] = useState("all");
+  const [campaignCities, setCampaignCities] = useState<{ city: string; region: string | null; count: number }[]>([]);
   const [serverSearch, setServerSearch] = useState("");
-  const leadQueryRef = useRef({ search: "", crm: "all", tier: "all" });
+  const [leadPages, setLeadPages] = useState(1);
+  const [loadingMoreLeads, setLoadingMoreLeads] = useState(false);
+  const leadQueryRef = useRef({ search: "", crm: "all", tier: "all", city: "all", pages: 1 });
   const [checkingWebsites, setCheckingWebsites] = useState(false);
   const [websiteCheckMessage, setWebsiteCheckMessage] = useState("");
   const [discoveringDomains, setDiscoveringDomains] = useState(false);
@@ -1022,10 +1026,15 @@ function DashboardWorkspace() {
       if (query.search) params.set("search", query.search);
       if (query.crm !== "all") params.set("in_crm", query.crm === "in_crm" ? "true" : "false");
       if (query.tier !== "all") params.set("tier", query.tier);
-      const [leadData, jobData] = await Promise.all([
-        api<Lead[]>(`/campaigns/${id}/leads?${params.toString()}`),
-        api<Job[]>(`/campaigns/${id}/jobs`),
-      ]);
+      if (query.city !== "all") params.set("city", query.city);
+      const pages = Array.from({ length: Math.max(1, query.pages || 1) }, (_, page) => {
+        const pageParams = new URLSearchParams(params);
+        if (page > 0) pageParams.set("offset", String(page * 500));
+        return api<Lead[]>(`/campaigns/${id}/leads?${pageParams.toString()}`);
+      });
+      const [jobData, ...leadPagesData] = await Promise.all([api<Job[]>(`/campaigns/${id}/jobs`), ...pages]);
+      const seenLeadIds = new Set<number>();
+      const leadData = leadPagesData.flat().filter((lead) => (seenLeadIds.has(lead.id) ? false : (seenLeadIds.add(lead.id), true)));
       setLeads(leadData);
       setServerSearch(query.search);
       setJobs(jobData);
@@ -1608,6 +1617,7 @@ function DashboardWorkspace() {
   }, [activeId, refreshOverview, refreshCampaign]);
 
   const activeCampaign = campaigns.find((item) => item.id === activeId) || null;
+  const activeCampaignLeadCount = activeCampaign?.lead_count || 0;
 
   const activeJob = jobs.find(
     (job) => job.status === "running" || job.status === "queued" || job.status === "cancelling"
@@ -1637,18 +1647,49 @@ function DashboardWorkspace() {
     setSelectedLead(null);
     setExpandedDecisionMakersLead(null);
     setDeleteMessage("");
-  }, [activeId, search, statusFilter, websiteFilter, crmFilter, tierFilter]);
+  }, [activeId, search, statusFilter, websiteFilter, crmFilter, tierFilter, cityFilter]);
 
   useEffect(() => {
-    const next = { search: search.trim(), crm: crmFilter, tier: tierFilter };
+    setCityFilter("all");  // each campaign has its own cities
+    setCampaignCities([]);
+    setLeadPages(1);
+    leadQueryRef.current = { ...leadQueryRef.current, pages: 1 };
+  }, [activeId]);
+
+  async function loadMoreLeads() {
+    if (activeId === null || leadPages >= 20) return;
+    const pages = leadPages + 1;
+    leadQueryRef.current = { ...leadQueryRef.current, pages };
+    setLeadPages(pages);
+    setLoadingMoreLeads(true);
+    try {
+      await refreshCampaign(activeId);
+    } finally {
+      setLoadingMoreLeads(false);
+    }
+  }
+
+  useEffect(() => {
+    // city list for the filter, biggest cities first (reloads when the campaign grows)
+    if (activeId === null) return;
+    let alive = true;
+    api<{ city: string; region: string | null; count: number }[]>(`/campaigns/${activeId}/cities`)
+      .then((rows) => { if (alive) setCampaignCities(rows || []); })
+      .catch(() => { if (alive) setCampaignCities([]); });
+    return () => { alive = false; };
+  }, [activeId, activeCampaignLeadCount]);
+
+  useEffect(() => {
+    const next = { search: search.trim(), crm: crmFilter, tier: tierFilter, city: cityFilter, pages: 1 };
     const current = leadQueryRef.current;
-    if (current.search === next.search && current.crm === next.crm && current.tier === next.tier) return;
+    if (current.search === next.search && current.crm === next.crm && current.tier === next.tier && current.city === next.city) return;
+    setLeadPages(1);
     const timer = window.setTimeout(() => {
       leadQueryRef.current = next;
       if (activeId !== null) void refreshCampaign(activeId);
     }, 350);
     return () => window.clearTimeout(timer);
-  }, [search, crmFilter, tierFilter, activeId, refreshCampaign]);
+  }, [search, crmFilter, tierFilter, cityFilter, activeId, refreshCampaign]);
 
   const crmLinks = useCrmLinks(activeId, crmVersion);
 
@@ -1669,6 +1710,7 @@ function DashboardWorkspace() {
       const isInCrm = (crmLinks[lead.id] || []).some((link) => !link.deleted);
       const matchesCrm = crmFilter === "all" || (crmFilter === "in_crm" ? isInCrm : !isInCrm);
       const matchesTier = tierFilter === "all" || (lead.outreach_note || "").startsWith(TIER_PREFIX[tierFilter] || "");
+      const matchesCity = cityFilter === "all" || (lead.city || "").trim().toLowerCase() === cityFilter.toLowerCase();
       const matchesStatus = statusFilter === "active"
         ? lead.status !== "company_only"
         : statusFilter === "all" || lead.status === statusFilter;
@@ -1676,9 +1718,9 @@ function DashboardWorkspace() {
         || lead.website_status === websiteFilter
         || (websiteFilter === "no_website_listed" && !lead.website);
 
-      return matchesSearch && matchesStatus && matchesWebsite && matchesCrm && matchesTier;
+      return matchesSearch && matchesStatus && matchesWebsite && matchesCrm && matchesTier && matchesCity;
     });
-  }, [leads, search, serverSearch, statusFilter, websiteFilter, crmFilter, tierFilter, crmLinks]);
+  }, [leads, search, serverSearch, statusFilter, websiteFilter, crmFilter, tierFilter, cityFilter, crmLinks]);
 
   const activeLead = selectedLead === null ? null : leads.find((lead) => lead.id === selectedLead) || null;
   const canSelectLeads = user.role === "owner" || user.role === "cofounder";
@@ -3273,15 +3315,16 @@ function DashboardWorkspace() {
                 <div className="toolbar-controls">
                   <div className="filter-box"><SlidersHorizontal size={15} /><select value={statusFilter} onChange={(event) => setStatusFilter(event.target.value)}><option value="active">Active prospects</option><option value="all">All statuses</option><option value="qualified">Qualified</option><option value="needs_review">Needs review</option><option value="company_only">Company only</option></select><ChevronDown size={14} /></div>
                   <div className="filter-box"><ArrowLeftRight size={15} /><select aria-label="RINGO CRM filter" value={crmFilter} onChange={(event) => setCrmFilter(event.target.value)}><option value="all">In CRM + not in CRM</option><option value="not_in_crm">Not in CRM yet</option><option value="in_crm">Already in CRM</option></select><ChevronDown size={14} /></div>
+                  <div className="filter-box"><MapPin size={15} /><select aria-label="City filter" value={cityFilter} onChange={(event) => setCityFilter(event.target.value)}><option value="all">All cities{campaignCities.length ? ` (${campaignCities.length.toLocaleString()})` : ""}</option>{campaignCities.map((item) => <option key={item.city} value={item.city}>{item.city} · {item.count.toLocaleString()}</option>)}</select><ChevronDown size={14} /></div>
                   <div className="filter-box"><Layers3 size={15} /><select aria-label="Call tier filter" value={tierFilter} onChange={(event) => setTierFilter(event.target.value)}><option value="all">All call tiers</option><option value="1">Tier 1 · Owner name matches business</option><option value="2">Tier 2 · Named contact</option><option value="3n">Tier 3 · First name only</option><option value="3i">Tier 3 · Owner inbox, name unknown</option></select><ChevronDown size={14} /></div>
                   <div className="filter-box"><Globe2 size={15} /><select aria-label="Website development filter" value={websiteFilter} onChange={(event) => setWebsiteFilter(event.target.value)}><option value="all">All website statuses</option><option value="broken_website">Verified official website broken</option><option value="listed_url_unavailable">Listed URL unavailable (verify official domain)</option><option value="verification_pending">Verification pending</option><option value="no_website_listed">No website listed (verify)</option><option value="has_website">Working website</option><option value="needs_improvement">Needs improvement</option></select><ChevronDown size={14} /></div>
                   <button className="button button-secondary" type="button" onClick={() => void runWebsiteOpportunityCheck()} disabled={checkingWebsites || discoveringDomains || !!activeJob}>{checkingWebsites ? <LoaderCircle size={15} className="spin" /> : <Globe2 size={15} />}{checkingWebsites ? "Checking…" : "Check websites"}</button>
                   <button className="button button-secondary" type="button" onClick={() => void runOfficialDomainDiscovery()} disabled={discoveringDomains || checkingWebsites || !!activeJob}>{discoveringDomains ? <LoaderCircle size={15} className="spin" /> : <Search size={15} />}{discoveringDomains ? "Finding domains…" : "Find official domains"}</button>
                   <button className="button button-secondary" type="button" onClick={() => void runWebsiteQualityAnalysis()} disabled={analyzingWebsiteQuality || discoveringDomains || !!activeJob}>{analyzingWebsiteQuality ? <LoaderCircle size={15} className="spin" /> : <Gauge size={15} />}{analyzingWebsiteQuality ? "Analyzing…" : "Analyze site quality"}</button>
-                  <span className="result-count">{filteredLeads.length.toLocaleString()} results{leads.length >= 500 && (activeCampaign?.lead_count || 0) > leads.length
-                    ? (search.trim() || crmFilter !== "all" || tierFilter !== "all"
-                      ? " · first 500 matches. Narrow the search to see more"
-                      : ` · best 500 of ${(activeCampaign?.lead_count || 0).toLocaleString()}. Search or filter to find any lead`)
+                  <span className="result-count">{filteredLeads.length.toLocaleString()} results{leads.length >= 500 * leadPages && (activeCampaign?.lead_count || 0) > leads.length
+                    ? (search.trim() || crmFilter !== "all" || tierFilter !== "all" || cityFilter !== "all"
+                      ? ` · first ${leads.length.toLocaleString()} matches. Use “Show more” below or narrow the filters`
+                      : ` · best ${leads.length.toLocaleString()} of ${(activeCampaign?.lead_count || 0).toLocaleString()}. Pick a city or tier to narrow`)
                     : ""}</span>
                 </div>
               </div>
@@ -3444,6 +3487,14 @@ function DashboardWorkspace() {
                   </tbody>
                 </table>
               </div>
+              {leads.length >= 500 * leadPages && leadPages < 20 && (activeCampaign?.lead_count || 0) > leads.length && (
+                <div className="lead-load-more">
+                  <button className="button button-secondary" type="button" onClick={() => void loadMoreLeads()} disabled={loadingMoreLeads}>
+                    {loadingMoreLeads ? <LoaderCircle size={15} className="spin" /> : <ChevronDown size={15} />}
+                    {loadingMoreLeads ? "Loading…" : `Show 500 more (showing ${leads.length.toLocaleString()})`}
+                  </button>
+                </div>
+              )}
               <div className="table-footer"><span>Public contact details are syntax-checked; email deliverability is not confirmed. Personal mailbox domains are flagged for review.</span><span><ShieldCheck size={14} /> RINGO WORKSPACE</span></div>
             </section>
           )}
