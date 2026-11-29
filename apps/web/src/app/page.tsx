@@ -6,7 +6,7 @@ import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import type { FormEvent } from "react";
 import type { LucideIcon } from "lucide-react";
 import {
-  Activity, ArrowDownToLine, ArrowRight,
+  Activity, ArrowDownToLine, ArrowLeftRight, ArrowRight,
   Building2, CheckCircle2, ChevronDown, ChevronRight,
   Database, Gauge, Globe2,
   LoaderCircle, Mail, MapPin, Menu, Plus, RefreshCw,
@@ -555,6 +555,11 @@ function initials(value: string) {
   return value.trim().split(/\s+/).slice(0, 2).map((part) => part[0]).join("").toUpperCase();
 }
 
+// Imported RINGO lead lists start their notes with the call tier (see the import "Tier" column).
+const TIER_PREFIX: Record<string, string> = {
+  "1": "Tier 1", "2": "Tier 2", "3n": "Tier 3 - First name", "3i": "Tier 3 - Owner inbox",
+};
+
 const COMPANY_SIZE_OPTIONS = ["1–10", "11–50", "51–100", "101–200", "201–500", "501–1,000"] as const;
 
 const PERSONAL_EMAIL_DOMAINS = new Set([
@@ -681,6 +686,10 @@ function DashboardWorkspace() {
   const [search, setSearch] = useState("");
   const [statusFilter, setStatusFilter] = useState("active");
   const [websiteFilter, setWebsiteFilter] = useState("all");
+  const [crmFilter, setCrmFilter] = useState("all");
+  const [tierFilter, setTierFilter] = useState("all");
+  const [serverSearch, setServerSearch] = useState("");
+  const leadQueryRef = useRef({ search: "", crm: "all", tier: "all" });
   const [checkingWebsites, setCheckingWebsites] = useState(false);
   const [websiteCheckMessage, setWebsiteCheckMessage] = useState("");
   const [discoveringDomains, setDiscoveringDomains] = useState(false);
@@ -1007,11 +1016,18 @@ function DashboardWorkspace() {
 
   const refreshCampaign = useCallback(async (id: number) => {
     try {
+      // Big imported campaigns: the server searches every lead, the page shows the best 500 matches.
+      const query = { ...leadQueryRef.current };
+      const params = new URLSearchParams({ limit: "500" });
+      if (query.search) params.set("search", query.search);
+      if (query.crm !== "all") params.set("in_crm", query.crm === "in_crm" ? "true" : "false");
+      if (query.tier !== "all") params.set("tier", query.tier);
       const [leadData, jobData] = await Promise.all([
-        api<Lead[]>(`/campaigns/${id}/leads?limit=500`),
+        api<Lead[]>(`/campaigns/${id}/leads?${params.toString()}`),
         api<Job[]>(`/campaigns/${id}/jobs`),
       ]);
       setLeads(leadData);
+      setServerSearch(query.search);
       setJobs(jobData);
       api<CampaignInsights>(`/campaigns/${id}/insights`)
         .then((data) => setInsights(data.campaign_id === id ? data : null))
@@ -1621,7 +1637,20 @@ function DashboardWorkspace() {
     setSelectedLead(null);
     setExpandedDecisionMakersLead(null);
     setDeleteMessage("");
-  }, [activeId, search, statusFilter, websiteFilter]);
+  }, [activeId, search, statusFilter, websiteFilter, crmFilter, tierFilter]);
+
+  useEffect(() => {
+    const next = { search: search.trim(), crm: crmFilter, tier: tierFilter };
+    const current = leadQueryRef.current;
+    if (current.search === next.search && current.crm === next.crm && current.tier === next.tier) return;
+    const timer = window.setTimeout(() => {
+      leadQueryRef.current = next;
+      if (activeId !== null) void refreshCampaign(activeId);
+    }, 350);
+    return () => window.clearTimeout(timer);
+  }, [search, crmFilter, tierFilter, activeId, refreshCampaign]);
+
+  const crmLinks = useCrmLinks(activeId, crmVersion);
 
   const filteredLeads = useMemo(() => {
     return leads.filter((lead) => {
@@ -1634,7 +1663,12 @@ function DashboardWorkspace() {
         lead.industry, peopleText,
       ].join(" ").toLowerCase();
 
-      const matchesSearch = haystack.includes(search.toLowerCase());
+      const term = search.trim();
+      // once the server has answered for this search it is the authority (it also searches emails and import notes)
+      const matchesSearch = !term || (serverSearch === term ? true : haystack.includes(term.toLowerCase()));
+      const isInCrm = (crmLinks[lead.id] || []).some((link) => !link.deleted);
+      const matchesCrm = crmFilter === "all" || (crmFilter === "in_crm" ? isInCrm : !isInCrm);
+      const matchesTier = tierFilter === "all" || (lead.outreach_note || "").startsWith(TIER_PREFIX[tierFilter] || "");
       const matchesStatus = statusFilter === "active"
         ? lead.status !== "company_only"
         : statusFilter === "all" || lead.status === statusFilter;
@@ -1642,12 +1676,11 @@ function DashboardWorkspace() {
         || lead.website_status === websiteFilter
         || (websiteFilter === "no_website_listed" && !lead.website);
 
-      return matchesSearch && matchesStatus && matchesWebsite;
+      return matchesSearch && matchesStatus && matchesWebsite && matchesCrm && matchesTier;
     });
-  }, [leads, search, statusFilter, websiteFilter]);
+  }, [leads, search, serverSearch, statusFilter, websiteFilter, crmFilter, tierFilter, crmLinks]);
 
   const activeLead = selectedLead === null ? null : leads.find((lead) => lead.id === selectedLead) || null;
-  const crmLinks = useCrmLinks(activeId, crmVersion);
   const canSelectLeads = user.role === "owner" || user.role === "cofounder";
 
   async function copyLeadValue(value: string, label: string) {
@@ -2644,7 +2677,7 @@ function DashboardWorkspace() {
   const pipelineActive = leads.filter((lead) => stageOf(lead) !== "new").length;
   const campaignTabs: { id: View; label: string; count?: number }[] = [
     { id: "overview", label: "Overview" },
-    { id: "leads", label: "Prospects", count: leads.length },
+    { id: "leads", label: "Prospects", count: Math.max(leads.length, activeCampaign?.lead_count || 0) },
     { id: "pipeline", label: "Pipeline", count: pipelineActive },
     { id: "audits", label: "Website audits", count: auditLeads.length },
     { id: "activity", label: "Activity" },
@@ -2768,7 +2801,7 @@ function DashboardWorkspace() {
                     <small>{campaign.industry} · {campaign.location}</small>
                   </span>
                   <span className="panel-campaign-meta">
-                    <em>{(isActive ? leads.length : campaign.lead_count ?? 0).toLocaleString()}</em>
+                    <em>{Math.max(isActive ? leads.length : 0, campaign.lead_count ?? 0).toLocaleString()}</em>
                     {isRunning ? <span className="panel-tag running">Running</span> : campaign.status !== "active" ? <span className="panel-tag">{campaign.status}</span> : null}
                   </span>
                 </button>
@@ -2841,7 +2874,7 @@ function DashboardWorkspace() {
                   <div className="campaign-hero-meta">
                     <span><BriefcaseBusiness size={14} /> {activeCampaign.industry}</span>
                     <span><MapPin size={14} /> {activeCampaign.location}{(activeCampaign.targeting?.cities?.length || 0) > 0 ? ` + ${activeCampaign.targeting?.cities?.length} ${activeCampaign.targeting?.cities?.length === 1 ? "city" : "cities"}` : ""}</span>
-                    <span><Users size={14} /> {leads.length.toLocaleString()} prospects</span>
+                    <span><Users size={14} /> {Math.max(leads.length, activeCampaign?.lead_count || 0).toLocaleString()} prospects</span>
                   </div>
                 </div>
                 <div className="campaign-hero-actions">
@@ -2918,7 +2951,7 @@ function DashboardWorkspace() {
                     </article>
                     <article className="tile">
                       <div className="tile-head"><span>Prospects</span><span className="tile-icon teal"><Users size={16} /></span></div>
-                      <div className="tile-value">{leads.length.toLocaleString()}</div>
+                      <div className="tile-value">{Math.max(leads.length, activeCampaign?.lead_count || 0).toLocaleString()}</div>
                       <div className="tile-delta">{insights && insights.added_today > 0 ? <><b>+{insights.added_today}</b> today</> : `${peopleCount.toLocaleString()} decision-makers`}</div>
                       <Sparkline values={momentumCurrent.slice(-14)} color="var(--a-teal)" />
                     </article>
@@ -3008,7 +3041,7 @@ function DashboardWorkspace() {
                         <p>{campaign.description || "Company discovery and prospect intelligence campaign."}</p>
                         <div className="campaign-card-meta"><span><BriefcaseBusiness size={14} /> {campaign.industry}</span><span><MapPin size={14} /> {campaign.location}</span></div>
                         <div className="campaign-card-bottom">
-                          <span>{((campaign.id === activeId ? leads.length : campaign.lead_count) ?? 0).toLocaleString()} prospects</span>
+                          <span>{Math.max(campaign.id === activeId ? leads.length : 0, campaign.lead_count ?? 0).toLocaleString()} prospects</span>
                           <div className="campaign-card-actions">
                             <button
                               type="button"
@@ -3074,7 +3107,7 @@ function DashboardWorkspace() {
                     {analyzingAI ? "AI analyzing…" : "AI Analyze"}
                   </button>
                   <button className="button button-secondary" onClick={() => setShowImport(true)} title="Import companies and contacts from CSV, Excel, a pasted sheet or a Google Sheets link"><Upload size={16} /> Import</button>
-                  <button className="button button-secondary" disabled={!activeId || leads.length === 0} onClick={() => activeId && setCrmTarget({ kind: "campaign", campaignId: activeId, label: `Whole campaign “${activeCampaign?.name || ""}”: ${leads.length >= 500 ? "all" : leads.length} compan${leads.length === 1 ? "y" : "ies"} (max 2,000, highest score first)` })} title="Send this campaign's companies and decision-makers to RINGO CRM"><Send size={16} /> Send to CRM</button>
+                  <button className="button button-secondary" disabled={!activeId || leads.length === 0} onClick={() => activeId && setCrmTarget({ kind: "campaign", campaignId: activeId, label: `Campaign “${activeCampaign?.name || ""}”: next ${Math.min(2000, Math.max(leads.length, activeCampaign?.lead_count || 0)).toLocaleString()} companies not yet in the CRM (highest score first, max 2,000 per send)` })} title="Send this campaign's companies and decision-makers to RINGO CRM"><Send size={16} /> Send to CRM</button>
                   <CrmSyncButton compact onSynced={() => { setCrmVersion((v) => v + 1); if (activeId) void refreshCampaign(activeId); }} />
                   <button className="button button-secondary" disabled={!activeId || leads.length === 0 || exporting} onClick={() => void exportLeads()}>{exporting ? <LoaderCircle size={16} className="spin" /> : <ArrowDownToLine size={16} />} {exporting ? "Exporting" : "Export CSV"}</button>
                   <button className="button button-primary" disabled={!activeId || running || !!activeJob || health !== "online"} onClick={() => setShowDiscoverySetup(true)}>{running || activeJob ? <LoaderCircle size={16} className="spin" /> : <Zap size={16} />}{activeJob ? "Running" : "Configure & discover"}</button>
@@ -3228,10 +3261,10 @@ function DashboardWorkspace() {
               )}
               {hunterMessage && <div className="inline-progress decision-maker-result" role="status"><CheckCircle2 size={15} />{hunterMessage}</div>}
               <div className="lead-summary-strip">
-                <div><span>COMPANIES</span><strong>{leads.length}</strong></div>
-                <div><span>DECISION-MAKERS</span><strong>{peopleCount}</strong></div>
-                <div><span>QUALIFIED</span><strong>{leads.filter((lead) => lead.status === "qualified").length}</strong></div>
-                <div><span>WITH EMAIL</span><strong>{leads.filter((lead) => lead.emails?.length > 0).length}</strong></div>
+                <div><span>COMPANIES</span><strong>{Math.max(leads.length, activeCampaign?.lead_count || 0).toLocaleString()}</strong></div>
+                <div><span>DECISION-MAKERS</span><strong>{peopleCount.toLocaleString()}{leads.length >= 500 ? <small> of top 500</small> : null}</strong></div>
+                <div><span>QUALIFIED</span><strong>{leads.filter((lead) => lead.status === "qualified").length.toLocaleString()}{leads.length >= 500 ? <small> of top 500</small> : null}</strong></div>
+                <div><span>WITH EMAIL</span><strong>{leads.filter((lead) => lead.emails?.length > 0 || (lead.decision_makers || []).some((person) => person.email)).length.toLocaleString()}{leads.length >= 500 ? <small> of top 500</small> : null}</strong></div>
               </div>
 
               {validationMessage && <div className="inline-progress decision-maker-result" role="status"><CheckCircle2 size={15} />{validationMessage}</div>}
@@ -3239,11 +3272,17 @@ function DashboardWorkspace() {
                 <div className="search-box"><Search size={16} /><input placeholder="Search companies, people or job titles..." value={search} onChange={(event) => setSearch(event.target.value)} /></div>
                 <div className="toolbar-controls">
                   <div className="filter-box"><SlidersHorizontal size={15} /><select value={statusFilter} onChange={(event) => setStatusFilter(event.target.value)}><option value="active">Active prospects</option><option value="all">All statuses</option><option value="qualified">Qualified</option><option value="needs_review">Needs review</option><option value="company_only">Company only</option></select><ChevronDown size={14} /></div>
+                  <div className="filter-box"><ArrowLeftRight size={15} /><select aria-label="RINGO CRM filter" value={crmFilter} onChange={(event) => setCrmFilter(event.target.value)}><option value="all">In CRM + not in CRM</option><option value="not_in_crm">Not in CRM yet</option><option value="in_crm">Already in CRM</option></select><ChevronDown size={14} /></div>
+                  <div className="filter-box"><Layers3 size={15} /><select aria-label="Call tier filter" value={tierFilter} onChange={(event) => setTierFilter(event.target.value)}><option value="all">All call tiers</option><option value="1">Tier 1 · Owner name matches business</option><option value="2">Tier 2 · Named contact</option><option value="3n">Tier 3 · First name only</option><option value="3i">Tier 3 · Owner inbox, name unknown</option></select><ChevronDown size={14} /></div>
                   <div className="filter-box"><Globe2 size={15} /><select aria-label="Website development filter" value={websiteFilter} onChange={(event) => setWebsiteFilter(event.target.value)}><option value="all">All website statuses</option><option value="broken_website">Verified official website broken</option><option value="listed_url_unavailable">Listed URL unavailable (verify official domain)</option><option value="verification_pending">Verification pending</option><option value="no_website_listed">No website listed (verify)</option><option value="has_website">Working website</option><option value="needs_improvement">Needs improvement</option></select><ChevronDown size={14} /></div>
                   <button className="button button-secondary" type="button" onClick={() => void runWebsiteOpportunityCheck()} disabled={checkingWebsites || discoveringDomains || !!activeJob}>{checkingWebsites ? <LoaderCircle size={15} className="spin" /> : <Globe2 size={15} />}{checkingWebsites ? "Checking…" : "Check websites"}</button>
                   <button className="button button-secondary" type="button" onClick={() => void runOfficialDomainDiscovery()} disabled={discoveringDomains || checkingWebsites || !!activeJob}>{discoveringDomains ? <LoaderCircle size={15} className="spin" /> : <Search size={15} />}{discoveringDomains ? "Finding domains…" : "Find official domains"}</button>
                   <button className="button button-secondary" type="button" onClick={() => void runWebsiteQualityAnalysis()} disabled={analyzingWebsiteQuality || discoveringDomains || !!activeJob}>{analyzingWebsiteQuality ? <LoaderCircle size={15} className="spin" /> : <Gauge size={15} />}{analyzingWebsiteQuality ? "Analyzing…" : "Analyze site quality"}</button>
-                  <span className="result-count">{filteredLeads.length} results</span>
+                  <span className="result-count">{filteredLeads.length.toLocaleString()} results{leads.length >= 500 && (activeCampaign?.lead_count || 0) > leads.length
+                    ? (search.trim() || crmFilter !== "all" || tierFilter !== "all"
+                      ? " · first 500 matches. Narrow the search to see more"
+                      : ` · best 500 of ${(activeCampaign?.lead_count || 0).toLocaleString()}. Search or filter to find any lead`)
+                    : ""}</span>
                 </div>
               </div>
 
@@ -5140,6 +5179,7 @@ function FragmentLead({
   decisionMakerActionMessage: string;
 }) {
   const people = lead.decision_makers || [];
+  const personEmail = people.find((person) => person.email) as { email?: string | null; name?: string | null } | undefined;
   const primaryEmailStatus = lead.emails?.[0]
     ? leadEmailStatus(lead, lead.emails[0])
     : null;
@@ -5182,7 +5222,7 @@ function FragmentLead({
         <td><div className="location-cell"><MapPin size={14} /><span>{[lead.city, lead.region, lead.country].filter(Boolean).join(", ") || lead.address || "—"}</span></div></td>
         <td><div className="company-size-cell"><strong>{lead.employee_range || "Unknown"}</strong><small>{lead.employee_count !== null && lead.employee_count !== undefined ? lead.employee_count.toLocaleString() + " employees" : "Employee count unavailable"}</small></div></td>
         <td><button className="people-count-button" onClick={onToggle} aria-expanded={expanded}><Users size={15} /><strong>{people.length}</strong><span className="people-preview"><b>{people[0]?.name || (people.length ? "Name unavailable" : "No contact yet")}</b><small>{people[0]?.title || (people.length ? "Title not available" : "Decision-maker needed")}</small></span><ChevronDown size={13} /></button></td>
-        <td><div className="contact-cell">{lead.emails?.[0] ? <><span><Mail size={12} />{lead.emails[0]}</span><Badge tone={primaryEmailStatus?.tone || "neutral"}>{primaryEmailStatus?.label || "DOMAIN · UNVERIFIED"}</Badge></> : <span className="missing">No email</span>}{lead.phones?.[0] ? <span><Phone size={12} />{lead.phones[0]}</span> : <span className="missing">No phone</span>}</div></td>
+        <td><div className="contact-cell">{lead.emails?.[0] ? <><span><Mail size={12} />{lead.emails[0]}</span><Badge tone={primaryEmailStatus?.tone || "neutral"}>{primaryEmailStatus?.label || "DOMAIN · UNVERIFIED"}</Badge></> : personEmail ? <span title={`Decision-maker email${personEmail.name ? " · " + personEmail.name : ""}`}><Mail size={12} />{personEmail.email}</span> : <span className="missing">No email</span>}{lead.phones?.[0] ? <span><Phone size={12} />{lead.phones[0]}</span> : <span className="missing">No phone</span>}</div></td>
         <td><div className="score-cell"><div className="score-track"><span style={{ width: `${Math.max(0, Math.min(100, lead.score))}%` }} /></div><strong>{lead.score}</strong></div></td>
         <td><Badge tone={statusTone(lead.status)}>{lead.status.replaceAll("_", " ")}</Badge></td>
       </tr>

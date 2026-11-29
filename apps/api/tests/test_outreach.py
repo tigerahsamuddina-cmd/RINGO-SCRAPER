@@ -167,6 +167,34 @@ def test_import_into_new_campaign_from_excel_and_tab_paste():
     assert pasted["mapping"] == {"company_name": "Company", "email": "Email"}
 
 
+def test_isp_and_shared_mailboxes_never_merge_different_companies():
+    campaign_id = _campaign()
+    csv_text = (
+        "Company,Contact Name,Email,Phone,City,State\n"
+        "Patch Heating,Jeremy Patch,jeremypatch@ymail.com,+15592409471,Fresno,XX\n"
+        "Sanborn Air,James Sanborn,james_sanborn@ymail.com,+15305102621,Chico,XX\n"
+        "Daly Plumbing,Tom Daly,daly.thomas@sbcglobal.net,+12485051130,Troy,XX\n"
+        "Morin Roofing,Rene Morin,renemorin@sbcglobal.net,+12146421979,Dallas,XX\n"
+        "Alpha Dental,Ann Alpha,ann@smallisp.net,+12125550101,Albany,XX\n"
+        "Beta Dental,Bo Beta,bo@smallisp.net,+12125550102,Buffalo,XX\n"
+        "Gamma Dental,Gil Gamma,gil@smallisp.net,+12125550103,Utica,XX\n"
+        "Real Co,Rae Real,rae@realco.com,+12125550104,Rome,NY\n"
+        "Real Co,Ray Real,ray@realco.com,+12125550105,Rome,NY\n"
+        "Greenfield Vet,,,+14137749919,Greenfield,MA\n"
+        "Greenfield Vet,,,+19379813169,Greenfield,OH\n"
+    )
+    result = _import(campaign_id, csv_text)
+    assert result["created"] == 10  # only the two Real Co rows (same company domain) become one lead
+    again = _import(campaign_id, "Company,Phone,City,State\nGreenfield Vet,+19379813169,Greenfield,OH\n")
+    assert again["merged"] == 1 and again["created"] == 0  # matched to the Ohio clinic, not the Massachusetts one
+    with SessionLocal() as db:
+        leads = {l.company_name: l for l in db.query(Lead).filter_by(campaign_id=campaign_id).all()}
+        assert leads["Patch Heating"].website is None and leads["Patch Heating"].domain is None
+        assert len(leads["Patch Heating"].decision_makers) == 1
+        assert leads["Alpha Dental"].domain is None  # smallisp.net is shared by 3 companies in this file
+        assert leads["Real Co"].domain == "realco.com" and len(leads["Real Co"].decision_makers) == 2
+
+
 def test_import_errors_are_friendly():
     assert client.post("/api/imports/preview", json={"kind": "paste", "text": "only a header"}).status_code == 422
     url = lead_import.google_sheet_csv_url("https://docs.google.com/spreadsheets/d/1AbCdEfGhIjKlMnOpQrStUvWxYz012345/edit#gid=77")

@@ -115,22 +115,29 @@ def test_not_configured_says_which_variables_are_missing(monkeypatch):
     assert response.status_code == 422 and "Railway" in response.json()["detail"]
 
 
-def test_build_contacts_people_and_main_line(crm):
+def test_build_contacts_merges_people_into_one_crm_lead(crm):
     _, with_people, no_people = _seed()
     with SessionLocal() as db:
         rows = crm_sync.build_contacts(db, db.get(Lead, with_people), db.get(Campaign, db.get(Lead, with_people).campaign_id))
-        assert [r["contact_name"] for r in rows] == ["Dana Reyes", "Sam Lee", "Bad Mail"]
-        dana, sam, bad = rows
+        assert len(rows) == 1  # one company = one CRM lead, never split per decision maker
+        dana = rows[0]
+        assert dana["contact_name"] == "Dana Reyes" and dana["job_title"] == "Owner"
         assert dana["email"] == "dana@coolbreeze.com" and dana["email_verified"] is True
-        assert dana["phone"] == "+1 214-555-0100"  # office line on first contact only
-        assert "phone" not in sam and sam["custom_fields"]["ringo_company_phone"] == "+1 214-555-0100"
-        assert "email" not in bad  # invalid address is never sent
+        assert dana["phone"] == "+1 214-555-0100"
         cf = dana["custom_fields"]
+        assert cf["ringo_decision_makers"] == "3"
+        assert cf["ringo_other_contacts"] == "Sam Lee (Office Manager) | Bad Mail (Tech)"  # invalid address never sent
+        assert "bad@coolbreeze.com" not in str(dana)
         assert cf["ringo_score"] == "82/100" and cf["ringo_ai_summary"].startswith("Family")
         assert cf["ringo_lead_id"] == str(with_people) and cf["ringo_campaign"] == "Dallas HVAC"
         assert all(k.startswith("ringo_") and isinstance(v, str) for k, v in cf.items())  # renders as text in the CRM
         assert dana["state"] == "TX" and dana["country"] == "United States" and dana["tags"] == ["Dallas HVAC"]
-        assert dana["ref"] == f"{with_people}|dana@coolbreeze.com" and sam["ref"] == f"{with_people}|name:sam lee"
+        assert dana["ref"] == f"{with_people}|dana@coolbreeze.com"
+        assert [m["key"] for m in dana["_members"]] == ["dana@coolbreeze.com", "name:sam lee", "name:bad mail"]
+
+        # an unknown reply address falls back to the best contact
+        fallback = crm_sync.build_contacts(db, db.get(Lead, with_people), None, only_email="nobody@x.com")[0]
+        assert fallback["contact_name"] == "Dana Reyes"
 
         main = crm_sync.build_contacts(db, db.get(Lead, no_people), None)
         assert len(main) == 1 and main[0]["contact_name"] == "Main line"
@@ -147,19 +154,38 @@ def test_options_and_push_campaign_creates_links(crm):
                                                   "assigned_to": REP_ID, "campaign_id": campaign_id})
     assert response.status_code == 200, response.text
     body = response.json()
-    assert body["created"] == 4 and body["companies"] == 2 and body["contacts"] == 4
+    assert body["created"] == 2 and body["companies"] == 2 and body["contacts"] == 2 and body["remaining"] == 0
     assert all(l["assigned_to"] == REP_ID and l["client_id"] == CLIENT_ID for l in crm.leads.values())
 
     links = client.get(f"/api/crm/links?campaign_id={campaign_id}").json()
-    assert len(links) == 4 and {l["client"] for l in links} == {"Acme Roofing"}
+    assert len(links) == 4 and {l["client"] for l in links} == {"Acme Roofing"}  # every person points at the CRM lead
+    assert len({l["crm_lead_id"] for l in links if l["lead_id"] == with_people}) == 1
+    scoped = client.get(f"/api/crm/links?lead_ids={no_people},999999").json()
+    assert [l["lead_id"] for l in scoped] == [no_people]
 
-    # sending again updates instead of duplicating
+    # by default companies already in the CRM are not sent again
     again = client.post("/api/crm/push", json={"client_id": CLIENT_ID, "lead_ids": [with_people]}).json()
-    assert again["updated"] == 3 and again["created"] == 0
+    assert again["already_sent"] == 1 and again["created"] == 0 and again["updated"] == 0
+    # campaign send again: nothing left
+    rest = client.post("/api/crm/push", json={"client_id": CLIENT_ID, "campaign_id": campaign_id}).json()
+    assert rest["companies"] == 0 and rest["remaining"] == 0
+    # re-send on purpose updates instead of duplicating
+    forced = client.post("/api/crm/push", json={"client_id": CLIENT_ID, "lead_ids": [with_people],
+                                                "skip_sent": False}).json()
+    assert forced["updated"] == 1 and forced["created"] == 0
     with SessionLocal() as db:
         assert db.query(CrmLink).count() == 4
     status = client.get("/api/crm/status").json()
     assert status["configured"] is True and status["companies_sent"] == 2
+
+    # leads list can be filtered by the In CRM mark
+    with SessionLocal() as db:
+        db.add(Lead(campaign_id=campaign_id, dedupe_key="fresh", company_name="Fresh Air Co", region="TX",
+                    phones=["+1 972-555-0101"], emails=["hi@freshair.com"], decision_makers=[]))
+        db.commit()
+    not_sent = client.get(f"/api/campaigns/{campaign_id}/leads?in_crm=false").json()
+    assert [l["company_name"] for l in not_sent] == ["Fresh Air Co"]
+    assert len(client.get(f"/api/campaigns/{campaign_id}/leads?in_crm=true").json()) == 2
 
 
 def test_push_requires_client_and_selection(crm):
@@ -186,7 +212,7 @@ def test_pull_maps_crm_status_back(crm):
     crm.leads[dana_crm]["status"] = "meeting_booked"
     crm.leads[main_crm]["status"] = "not_interested"
     result = client.post("/api/crm/pull").json()
-    assert result["checked"] == 4 and result["blocked"] == 1 and result["stopped_emails"] == 1
+    assert result["checked"] == 2 and result["blocked"] == 1 and result["stopped_emails"] == 1
 
     with SessionLocal() as db:
         assert db.get(Lead, with_people).outreach_stage == "meeting"

@@ -169,8 +169,23 @@ def _company_extras(db: Session, lead: Lead, campaign: Campaign | None) -> dict:
     return {k: str(v)[:1500] for k, v in extras.items() if v not in (None, "")}
 
 
+def _person_line(person: dict) -> str:
+    bits = [person["contact_name"]]
+    if person.get("job_title"):
+        bits[0] += f" ({person['job_title']})"
+    bits += [v for v in (person.get("email"), person.get("direct_phone")) if v]
+    return " · ".join(bits)
+
+
 def build_contacts(db: Session, lead: Lead, campaign: Campaign | None, only_email: str | None = None) -> list[dict]:
-    """Turn one scraper company into CRM lead rows (one per decision maker, or one "Main line")."""
+    """Turn one scraper company into ONE CRM lead row.
+
+    The best decision maker becomes the CRM contact; every other decision maker is listed on the same
+    CRM lead (custom fields ``ringo_other_contacts`` / ``ringo_decision_makers``) instead of becoming a
+    separate CRM lead. Companies with no named person go in as "Main line".
+    The private ``_members`` key lists every person on the row so the sender can link them all to the
+    one CRM lead; it is removed before anything is sent to the CRM.
+    """
 
     company_phone = _first(lead.phones)
     company_email = _first(lead.emails)
@@ -186,6 +201,7 @@ def build_contacts(db: Session, lead: Lead, campaign: Campaign | None, only_emai
         "tags": [t for t in [campaign.name if campaign else None] if t],
     }
     people: list[dict] = []
+    seen: set[str] = set()
     for person in lead.decision_makers or []:
         if not isinstance(person, dict):
             continue
@@ -197,6 +213,10 @@ def build_contacts(db: Session, lead: Lead, campaign: Campaign | None, only_emai
         status = str(person.get("email_verification_status") or "").lower()
         if status in {"invalid", "undeliverable"}:
             email = None
+        key = person_key(email, name)
+        if key in seen:
+            continue
+        seen.add(key)
         people.append({
             "contact_name": name,
             "job_title": _clean(person.get("title"), 200),
@@ -204,64 +224,105 @@ def build_contacts(db: Session, lead: Lead, campaign: Campaign | None, only_emai
             "email_verified": status in {"valid", "deliverable", "verified"},
             "direct_phone": _clean(person.get("phone"), 60),
             "linkedin_url": _clean(person.get("linkedin_url"), 500),
+            "key": key,
         })
 
-    rows: list[dict] = []
+    custom = dict(extras)
     if not people:
-        rows.append({**base, "contact_name": "Main line", "email": company_email, "phone": company_phone,
-                     "custom_fields": dict(extras)})
+        row = {**base, "contact_name": "Main line", "email": company_email, "phone": company_phone,
+               "custom_fields": custom}
+        key = person_key(company_email, "Main line")
+        members = [{"key": key, "contact_name": "Main line", "email": company_email}]
     else:
-        company_phone_used = False
-        for person in people:
-            custom = dict(extras)
-            phone = person["direct_phone"]
-            if not phone and company_phone and not company_phone_used:
-                phone = company_phone  # the office line goes on the first contact only (CRM keeps phones unique)
-                company_phone_used = True
-            elif company_phone:
-                custom["ringo_company_phone"] = company_phone
-            rows.append({**base, "contact_name": person["contact_name"], "job_title": person["job_title"],
-                         "email": person["email"], "email_verified": person["email_verified"], "phone": phone,
-                         "linkedin_url": person["linkedin_url"], "custom_fields": custom})
-    for row in rows:
-        row["ref"] = f"{lead.id}|{person_key(row.get('email'), row.get('contact_name'))}"
-        for key in [k for k, v in row.items() if v in (None, "")]:
-            row.pop(key)
-    if only_email:
-        wanted = only_email.strip().lower()
-        matching = [r for r in rows if (r.get("email") or "") == wanted]
-        rows = matching or rows[:1]
-    return rows
+        wanted = (only_email or "").strip().lower()
+        primary = next((p for p in people if wanted and p["email"] == wanted), None) or \
+            next((p for p in people if p["email"] or p["direct_phone"]), people[0])
+        others = [p for p in people if p is not primary]
+        phone = primary["direct_phone"] or company_phone
+        if company_phone and phone != company_phone:
+            custom["ringo_company_phone"] = company_phone
+        if len(people) > 1:
+            custom["ringo_decision_makers"] = str(len(people))
+            custom["ringo_other_contacts"] = " | ".join(_person_line(p) for p in others)[:1500]
+        row = {**base, "contact_name": primary["contact_name"], "job_title": primary["job_title"],
+               "email": primary["email"] or company_email,
+               "email_verified": primary["email_verified"] if primary["email"] else None,
+               "phone": phone, "linkedin_url": primary["linkedin_url"], "custom_fields": custom}
+        key = primary["key"]
+        members = [{"key": p["key"], "contact_name": p["contact_name"], "email": p["email"]}
+                   for p in [primary, *others]]
+        if not primary["email"] and company_email:
+            members[0]["email"] = company_email
+    row["ref"] = f"{lead.id}|{key}"
+    for field in [k for k, v in row.items() if v in (None, "")]:
+        row.pop(field)
+    row["_members"] = members
+    return [row]
 
 
 # ------------------------------------------------------------------ push
 
-def _select_leads(db: Session, lead_ids: list[int] | None, campaign_id: int | None) -> list[Lead]:
+def _sent_lead_ids(db: Session, client_id: str, lead_ids: Iterable[int] | None = None) -> set[int]:
+    query = select(CrmLink.lead_id).where(CrmLink.crm_client_id == str(client_id), CrmLink.crm_deleted.is_(False))
+    if lead_ids is not None:
+        query = query.where(CrmLink.lead_id.in_(list(lead_ids)))
+    return set(db.scalars(query.distinct()).all())
+
+
+def _remaining(db: Session, client_id: str, campaign_id: int) -> int:
+    """Companies in the campaign not yet sent to this CRM client."""
+    sent = select(CrmLink.lead_id).where(CrmLink.crm_client_id == str(client_id), CrmLink.crm_deleted.is_(False))
+    return int(db.scalar(select(func.count()).select_from(Lead).where(
+        Lead.campaign_id == campaign_id, Lead.id.not_in(sent))) or 0)
+
+
+def _select_leads(db: Session, lead_ids: list[int] | None, campaign_id: int | None,
+                  exclude_client: str | None = None) -> list[Lead]:
     query = select(Lead)
     if lead_ids:
         query = query.where(Lead.id.in_(lead_ids[:MAX_LEADS_PER_PUSH]))
     elif campaign_id is not None:
-        query = query.where(Lead.campaign_id == campaign_id).order_by(Lead.score.desc())
+        query = query.where(Lead.campaign_id == campaign_id)
+        if exclude_client:
+            # campaign sends move through the campaign: leads already sent to this client are left out
+            sent = select(CrmLink.lead_id).where(CrmLink.crm_client_id == str(exclude_client),
+                                                 CrmLink.crm_deleted.is_(False))
+            query = query.where(Lead.id.not_in(sent))
+        query = query.order_by(Lead.score.desc(), Lead.id)
     else:
         raise CrmError("Choose leads or a campaign to send")
     leads = db.scalars(query.limit(MAX_LEADS_PER_PUSH)).all()
-    if not leads:
+    if not leads and not (exclude_client and campaign_id is not None and not lead_ids):
         raise CrmError("No leads found to send")
     return list(leads)
 
 
 def push(db: Session, *, client_id: str, client_name: str | None = None, assigned_to: str | None = None,
          lead_ids: list[int] | None = None, campaign_id: int | None = None, only_email: str | None = None,
-         label: str | None = None) -> dict:
+         label: str | None = None, skip_sent: bool = False) -> dict:
+    """Send companies to the CRM. Each company becomes ONE CRM lead (all its decision makers on it).
+
+    skip_sent=True leaves out companies already sent to this CRM client (they keep their "In CRM" mark).
+    """
     if not client_id:
         raise CrmError("Choose the CRM client these leads are for")
-    leads = _select_leads(db, lead_ids, campaign_id)
+    leads = _select_leads(db, lead_ids, campaign_id, exclude_client=client_id if skip_sent else None)
+    already_sent = 0
+    if skip_sent and leads:
+        sent_ids = _sent_lead_ids(db, client_id, [l.id for l in leads])
+        already_sent = len(sent_ids)
+        leads = [l for l in leads if l.id not in sent_ids]
+    if skip_sent and not leads:
+        remaining = _remaining(db, client_id, campaign_id) if campaign_id is not None and not lead_ids else None
+        return {"created": 0, "updated": 0, "skipped": 0, "contacts": 0, "companies": 0, "skipped_details": [],
+                "client_name": client_name, "already_sent": already_sent, "remaining": remaining}
     campaigns = {c.id: c for c in db.scalars(select(Campaign).where(Campaign.id.in_({l.campaign_id for l in leads}))).all()}
     rows: list[dict] = []
     for lead in leads:
         rows.extend(build_contacts(db, lead, campaigns.get(lead.campaign_id), only_email=only_email))
     if not rows:
         raise CrmError("Nothing to send")
+    members = {r["ref"]: r.pop("_members", []) for r in rows}
     if not label:
         names = sorted({c.name for c in campaigns.values()})
         label = "RINGO Scraper: " + (names[0] if len(names) == 1 else f"{len(names)} campaigns")
@@ -276,9 +337,9 @@ def push(db: Session, *, client_id: str, client_name: str | None = None, assigne
                                                   "p_batch_label": label[:200], "p_leads": chunk}, client=client)
             for key in totals:
                 totals[key] += int(result.get(key) or 0)
-            sent = {r["ref"]: r for r in chunk}
+            by_ref = {r["ref"]: r for r in chunk}
             for item in result.get("results") or []:
-                row = sent.get(item.get("ref"))
+                row = by_ref.get(item.get("ref"))
                 if row is None:
                     continue
                 if item.get("action") == "skipped" or not item.get("crm_id"):
@@ -286,24 +347,29 @@ def push(db: Session, *, client_id: str, client_name: str | None = None, assigne
                                     "reason": item.get("reason") or "Skipped"})
                     continue
                 lead_id = int(str(item["ref"]).split("|", 1)[0])
-                key = str(item["ref"]).split("|", 1)[1]
-                link = db.scalar(select(CrmLink).where(CrmLink.lead_id == lead_id, CrmLink.person_key == key,
-                                                       CrmLink.crm_client_id == str(client_id)))
-                if link is None:
-                    link = CrmLink(lead_id=lead_id, person_key=key, crm_client_id=str(client_id),
-                                   contact_name=row.get("contact_name") or "Main line", crm_lead_id=str(item["crm_id"]))
-                    db.add(link)
-                link.crm_lead_id = str(item["crm_id"])
-                link.contact_name = (row.get("contact_name") or link.contact_name)[:200]
-                link.email = row.get("email")
-                link.crm_client_name = (client_name or link.crm_client_name or "")[:200] or None
-                link.crm_status = item.get("status") or link.crm_status
-                link.crm_temperature = item.get("temperature") or link.crm_temperature
-                link.sent_at = _now()
-                links.append(link)
+                people = members.get(item["ref"]) or [{"key": str(item["ref"]).split("|", 1)[1],
+                                                       "contact_name": row.get("contact_name"), "email": row.get("email")}]
+                for person in people:
+                    link = db.scalar(select(CrmLink).where(CrmLink.lead_id == lead_id, CrmLink.person_key == person["key"],
+                                                           CrmLink.crm_client_id == str(client_id)))
+                    if link is None:
+                        link = CrmLink(lead_id=lead_id, person_key=person["key"], crm_client_id=str(client_id),
+                                       contact_name=person.get("contact_name") or "Main line",
+                                       crm_lead_id=str(item["crm_id"]))
+                        db.add(link)
+                    link.crm_lead_id = str(item["crm_id"])
+                    link.contact_name = (person.get("contact_name") or link.contact_name)[:200]
+                    link.email = person.get("email")
+                    link.crm_deleted = False
+                    link.crm_client_name = (client_name or link.crm_client_name or "")[:200] or None
+                    link.crm_status = item.get("status") or link.crm_status
+                    link.crm_temperature = item.get("temperature") or link.crm_temperature
+                    link.sent_at = _now()
+                    links.append(link)
     db.commit()
+    remaining = _remaining(db, client_id, campaign_id) if campaign_id is not None and not lead_ids else None
     return {**totals, "contacts": len(rows), "companies": len(leads), "skipped_details": skipped[:50],
-            "client_name": client_name}
+            "client_name": client_name, "already_sent": already_sent, "remaining": remaining}
 
 
 # ------------------------------------------------------------------ replies
@@ -321,7 +387,7 @@ def push_reply(db: Session, *, message_id: int, client_id: str | None = None, cl
     if link is None:
         link = db.scalar(select(CrmLink).where(CrmLink.lead_id == message.lead_id).order_by(CrmLink.sent_at.desc()))
     pushed = None
-    if link is None or (link.email != email and client_id):
+    if link is None:
         if not client_id:
             raise CrmError("This lead is not in the CRM yet. Choose a CRM client to send it with the reply.")
         pushed = push(db, client_id=client_id, client_name=client_name, assigned_to=assigned_to,

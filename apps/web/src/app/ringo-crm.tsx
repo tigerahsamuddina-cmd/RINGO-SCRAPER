@@ -19,6 +19,7 @@ type Option = { id: string; name: string; role?: string; status?: string };
 type PushResult = {
   created: number; updated: number; skipped: number; contacts: number; companies: number;
   skipped_details: { company: string; contact: string; reason: string }[];
+  already_sent?: number; remaining?: number | null;
 };
 type ReplyResult = { already_logged: boolean; temperature?: string; task_created?: boolean; pushed?: PushResult | null };
 type PullResult = { checked: number; changed: number; stopped_emails: number; blocked: number; stage_changes: number; missing?: number };
@@ -78,6 +79,7 @@ export function CrmSendDialog({ target, onClose, onDone }: {
   const [error, setError] = useState("");
   const [result, setResult] = useState<PushResult | null>(null);
   const [reply, setReply] = useState<ReplyResult | null>(null);
+  const [resend, setResend] = useState(false);
 
   useEffect(() => {
     let alive = true;
@@ -109,7 +111,7 @@ export function CrmSendDialog({ target, onClose, onDone }: {
         const data = await ringoApi<PushResult>("/crm/push", {
           method: "POST",
           body: JSON.stringify({
-            client_id: clientId, client_name: clientName, assigned_to: repId || null,
+            client_id: clientId, client_name: clientName, assigned_to: repId || null, skip_sent: !resend,
             ...(target.kind === "leads" ? { lead_ids: target.leadIds } : { campaign_id: target.campaignId }),
           }),
         });
@@ -141,8 +143,20 @@ export function CrmSendDialog({ target, onClose, onDone }: {
               reply
                 ? reply.already_logged ? "This reply was already in the CRM. Nothing was added twice."
                   : `Reply logged in the CRM. Lead marked ${reply.temperature || "warm"}${reply.task_created ? " and a “Reply to email” task was created for today" : ""}.`
-                : `Done. ${result!.created} new lead${result!.created === 1 ? "" : "s"} added, ${result!.updated} already in the CRM (only blank fields filled), ${result!.skipped} skipped.`
+                : result!.companies === 0 && (result!.already_sent || 0) > 0
+                  ? `Nothing sent. ${result!.already_sent} compan${result!.already_sent === 1 ? "y is" : "ies are"} already in the CRM for this client.`
+                  : result!.companies === 0
+                    ? "Nothing left to send. Every company in this campaign is already in the CRM for this client."
+                    : `Done. ${result!.created} new lead${result!.created === 1 ? "" : "s"} added, ${result!.updated} already in the CRM (only blank fields filled), ${result!.skipped} skipped.`
             }</span></div>
+            {result && ((result.already_sent || 0) > 0 || typeof result.remaining === "number") && result.companies > 0 && (
+              <p className="crm-hint">
+                {(result.already_sent || 0) > 0 && <>{result.already_sent} already in the CRM were left out. </>}
+                {typeof result.remaining === "number" && (result.remaining > 0
+                  ? <>{result.remaining.toLocaleString()} companies in this campaign are not in the CRM yet. Send again for the next batch.</>
+                  : <>Every company in this campaign is now in the CRM.</>)}
+              </p>
+            )}
             {result && result.skipped_details.length > 0 && (
               <details className="crm-skips"><summary>Why {result.skipped} were skipped</summary>
                 <ul>{result.skipped_details.map((item, index) => <li key={index}><b>{item.company}</b> · {item.contact}: {item.reason}</li>)}</ul>
@@ -174,12 +188,16 @@ export function CrmSendDialog({ target, onClose, onDone }: {
                 </>
               ) : (
                 <>
-                  <li>Each decision-maker becomes one CRM lead. Companies with no person go in as <b>“Main line”</b>.</li>
+                  <li>Each company becomes <b>one</b> CRM lead. The best decision-maker is the contact; the others are listed on the same lead under <b>Other contacts</b>. Companies with no person go in as <b>“Main line”</b>.</li>
+                  <li>Companies already sent to this client (marked <b>In CRM</b>) are left out{target.kind === "campaign" ? ", so each send picks up the next batch (up to 2,000)" : ""}.</li>
                   <li>Already in the CRM (same email, or same name/phone)? Only empty fields are filled in. Nothing is overwritten.</li>
                   <li>Score, AI summary, website issues and signals go into the lead&apos;s extra fields.</li>
                 </>
               )}
             </ul>
+            {target.kind !== "reply" && (
+              <label className="crm-resend"><input type="checkbox" checked={resend} onChange={(event) => setResend(event.target.checked)} disabled={busy} /> Also re-send companies already in the CRM (fills blank fields only)</label>
+            )}
             {error && <div className="sg-banner bad"><CircleAlert size={15} /><span>{error}</span></div>}
             <div className="crm-actions">
               <button className="button button-secondary" onClick={onClose} disabled={busy}>Cancel</button>

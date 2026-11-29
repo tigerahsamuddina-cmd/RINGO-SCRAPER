@@ -78,8 +78,39 @@ SYNONYMS: dict[str, tuple[str, ...]] = {
 }
 
 EMAIL_RE = re.compile(r"[A-Za-z0-9._%+'-]+@[A-Za-z0-9.-]+\.[A-Za-z]{2,}")
-FREE_MAIL = {"gmail.com", "yahoo.com", "hotmail.com", "outlook.com", "aol.com", "icloud.com", "live.com",
-             "msn.com", "me.com", "proton.me", "protonmail.com", "gmx.com", "yandex.com", "mail.com", "zoho.com"}
+# Mailbox providers and ISPs: an address @ one of these says nothing about the company's own domain, so it must never
+# become the company's website or dedupe key (otherwise unrelated businesses that share comcast.net would merge).
+FREE_MAIL = frozenset({
+    "gmail.com", "googlemail.com", "yahoo.com", "ymail.com", "rocketmail.com", "yahoo.co.uk", "yahoo.ca",
+    "hotmail.com", "hotmail.co.uk", "outlook.com", "live.com", "msn.com", "passport.com", "aol.com", "aim.com",
+    "icloud.com", "me.com", "mac.com", "proton.me", "protonmail.com", "pm.me", "gmx.com", "gmx.us", "gmx.net",
+    "yandex.com", "mail.com", "zoho.com", "zohomail.com", "fastmail.com", "hushmail.com", "tutanota.com",
+    "inbox.com", "usa.com", "email.com", "comcast.net", "xfinity.com", "sbcglobal.net", "att.net", "ameritech.net",
+    "pacbell.net", "flash.net", "swbell.net", "prodigy.net", "snet.net", "wans.net", "nvbell.net", "bellsouth.net",
+    "verizon.net", "frontier.com", "frontiernet.net", "citlink.net", "windstream.net", "cox.net", "charter.net",
+    "spectrum.net", "twc.com", "roadrunner.com", "rr.com", "earthlink.net", "mindspring.com", "juno.com",
+    "netzero.net", "netzero.com", "optonline.net", "optimum.net", "embarqmail.com", "centurylink.net",
+    "centurytel.net", "q.com", "qwest.net", "qwestoffice.net", "tds.net", "cableone.net", "sparklight.net",
+    "mchsi.com", "mediacombb.net", "rcn.com", "suddenlink.net", "wowway.com", "wavecable.com", "knology.net",
+    "hughes.net", "hughesnet.com", "starband.net", "excite.com", "lycos.com", "bigpond.com", "shaw.ca",
+    "rogers.com", "sympatico.ca", "telus.net", "btinternet.com", "naver.com", "qq.com", "163.com",
+})
+FREE_MAIL_SUFFIXES = (".rr.com", ".att.net", ".verizon.net", ".comcast.net", ".charter.net", ".cox.net")
+FREE_MAIL_BRANDS = ("gmail", "googlemail", "yahoo", "ymail", "hotmail", "outlook", "live", "msn", "aol", "icloud",
+                    "gmx", "yandex", "zoho", "proton", "mail")
+# a domain used by this many differently named companies in one import is shared (mailbox provider, franchise
+# head office, website builder) and is not used to merge rows into one company
+SHARED_DOMAIN_COMPANIES = 2
+
+
+def is_free_mail(domain: str | None) -> bool:
+    value = (domain or "").strip().lower()
+    if not value:
+        return False
+    if value in FREE_MAIL or value.endswith(FREE_MAIL_SUFFIXES):
+        return True
+    brand = value.split(".", 1)[0]
+    return brand in FREE_MAIL_BRANDS and value.count(".") <= 2  # outlook.es, yahoo.com.mx, hotmail.fr…
 
 
 class ImportError_(ValueError):
@@ -309,14 +340,30 @@ def _person_key(person: dict) -> str:
 def _rows_to_companies(rows: list[list[str]], index: dict[str, int], label: str) -> tuple[dict[str, dict], int]:
     companies: dict[str, dict] = {}
     skipped = 0
+    names_by_domain: dict[str, set[str]] = {}
+    for row in rows:
+        company_name = normalize_company(_cell(row, index, "company_name"))
+        if not company_name:
+            continue
+        found = _emails_in(_cell(row, index, "email"))
+        site = _cell(row, index, "website")
+        for value in (found[0].split("@", 1)[1] if found else None,
+                      normalize_domain(site) if site and "." in site else None):
+            if value:
+                names_by_domain.setdefault(value, set()).add(company_name)
+    shared = {d for d, names in names_by_domain.items() if len(names) >= SHARED_DOMAIN_COMPANIES}
     for row in rows:
         emails = _emails_in(_cell(row, index, "email"))
         email = emails[0] if emails else ""
         website = _cell(row, index, "website")
         domain = normalize_domain(website) if website and "." in website else None
-        if not domain and email:
+        if domain and is_free_mail(domain):
+            domain, website = None, ""
+        if domain and domain in shared:
+            domain = None  # keep the website, but don't merge differently named companies on it
+        if not domain and not website and email:
             email_domain = email.split("@", 1)[1]
-            if email_domain not in FREE_MAIL:
+            if not is_free_mail(email_domain) and email_domain not in shared:
                 domain = email_domain
         company = _cell(row, index, "company_name")
         if not company and domain:
@@ -325,7 +372,9 @@ def _rows_to_companies(rows: list[list[str]], index: dict[str, int], label: str)
             skipped += 1
             continue
         city = _cell(row, index, "city") or None
-        key = make_dedupe_key(company, domain or None, city)
+        region = _cell(row, index, "region") or None
+        # same name in a same-named town in another state (Greenfield MA / Greenfield OH) is a different business
+        key = make_dedupe_key(company, domain or None, f"{city}, {region}" if city and region else city)
         entry = companies.setdefault(key, {
             "company_name": company[:240],
             "website": (f"https://{domain}" if domain and not website.startswith("http") else website) or None,
@@ -374,23 +423,53 @@ def _rows_to_companies(rows: list[list[str]], index: dict[str, int], label: str)
     return companies, skipped
 
 
+class _ExistingIndex:
+    """Look up a campaign's existing leads in memory: built once per import instead of a full scan per row."""
+
+    def __init__(self, db: Session, campaign_id: int):
+        self.db = db
+        self.by_key: dict[str, int] = {}
+        self.by_domain: dict[str, int] = {}
+        self.by_name: dict[str, list[tuple[int, str, str]]] = {}
+        rows = db.execute(
+            select(Lead.id, Lead.dedupe_key, Lead.domain, Lead.company_name, Lead.city, Lead.region)
+            .where(Lead.campaign_id == campaign_id).order_by(Lead.id)
+        ).all()
+        for lead_id, key, domain, name, city, region in rows:
+            self._add(lead_id, key, domain, name, city, region)
+
+    def _add(self, lead_id: int, key: str | None, domain: str | None, name: str | None, city: str | None,
+             region: str | None = None) -> None:
+        if key:
+            self.by_key.setdefault(key, lead_id)
+        if domain and not is_free_mail(domain):  # older imports may have stored an ISP domain; never match on it
+            self.by_domain.setdefault(domain, lead_id)
+        wanted = normalize_company(name or "")
+        if wanted:
+            self.by_name.setdefault(wanted, []).append((lead_id, (city or "").lower(), (region or "").lower()))
+
+    def add(self, lead: Lead) -> None:
+        self._add(lead.id, lead.dedupe_key, lead.domain, lead.company_name, lead.city, lead.region)
+
+    def find(self, key: str, entry: dict) -> Lead | None:
+        lead_id = self.by_key.get(key)
+        if lead_id is None and entry.get("domain"):
+            lead_id = self.by_domain.get(entry["domain"])
+        if lead_id is None:
+            wanted = normalize_company(entry["company_name"])
+            city = (entry.get("city") or "").lower()
+            region = (entry.get("region") or "").lower()
+            for candidate_id, candidate_city, candidate_region in self.by_name.get(wanted, []) if wanted else []:
+                if region and candidate_region and region != candidate_region:
+                    continue
+                if not city or not candidate_city or candidate_city == city:
+                    lead_id = candidate_id
+                    break
+        return self.db.get(Lead, lead_id) if lead_id is not None else None
+
+
 def _find_existing(db: Session, campaign_id: int, key: str, entry: dict) -> Lead | None:
-    lead = db.scalar(select(Lead).where(Lead.campaign_id == campaign_id, Lead.dedupe_key == key))
-    if lead:
-        return lead
-    if entry.get("domain"):
-        lead = db.scalar(select(Lead).where(Lead.campaign_id == campaign_id, Lead.domain == entry["domain"]).limit(1))
-        if lead:
-            return lead
-    wanted = normalize_company(entry["company_name"])
-    if not wanted:
-        return None
-    for candidate in db.scalars(select(Lead).where(Lead.campaign_id == campaign_id)).all():
-        if normalize_company(candidate.company_name) == wanted and (
-            not entry.get("city") or not candidate.city or candidate.city.lower() == entry["city"].lower()
-        ):
-            return candidate
-    return None
+    return _ExistingIndex(db, campaign_id).find(key, entry)
 
 
 def commit_import(db: Session, *, campaign_id: int | None, new_campaign: dict | None, headers: list[str],
@@ -427,8 +506,9 @@ def commit_import(db: Session, *, campaign_id: int | None, new_campaign: dict | 
     created = merged = people_added = 0
     lead_ids: list[int] = []
     source_name = f"Import: {source_label}"[:120]
+    existing_index = _ExistingIndex(db, campaign.id)
     for key, entry in companies.items():
-        existing = _find_existing(db, campaign.id, key, entry)
+        existing = existing_index.find(key, entry)
         notes = entry.pop("notes")
         if existing:
             merged += 1
@@ -470,6 +550,7 @@ def commit_import(db: Session, *, campaign_id: int | None, new_campaign: dict | 
         )
         db.add(lead)
         db.flush()
+        existing_index.add(lead)
         created += 1
         lead_ids.append(lead.id)
     db.commit()

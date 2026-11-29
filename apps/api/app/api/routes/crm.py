@@ -24,6 +24,7 @@ class PushIn(BaseModel):
     assigned_to: str | None = Field(default=None, max_length=64)
     lead_ids: list[int] | None = None
     campaign_id: int | None = None
+    skip_sent: bool = True  # leave out companies already sent to this CRM client
 
 
 class PushReplyIn(BaseModel):
@@ -52,7 +53,8 @@ def push(payload: PushIn, db: Session = Depends(get_db), _user: User = Depends(g
         raise HTTPException(422, "Choose leads or a campaign to send")
     try:
         return svc.push(db, client_id=payload.client_id, client_name=payload.client_name,
-                        assigned_to=payload.assigned_to, lead_ids=payload.lead_ids, campaign_id=payload.campaign_id)
+                        assigned_to=payload.assigned_to, lead_ids=payload.lead_ids, campaign_id=payload.campaign_id,
+                        skip_sent=payload.skip_sent)
     except svc.CrmError as exc:
         raise _fail(exc)
 
@@ -75,11 +77,14 @@ def pull(db: Session = Depends(get_db), _user: User = Depends(get_current_user))
 
 
 @router.get("/links")
-def links(campaign_id: int | None = None, lead_id: int | None = None, db: Session = Depends(get_db),
-          _user: User = Depends(get_current_user)):
+def links(campaign_id: int | None = None, lead_id: int | None = None, lead_ids: str | None = None,
+          db: Session = Depends(get_db), _user: User = Depends(get_current_user)):
     query = select(CrmLink)
-    if lead_id is not None:
+    wanted = [int(x) for x in (lead_ids or "").split(",") if x.strip().isdigit()][:2000]
+    if wanted:
+        query = query.where(CrmLink.lead_id.in_(wanted))
+    elif lead_id is not None:
         query = query.where(CrmLink.lead_id == lead_id)
     elif campaign_id is not None:
         query = query.join(Lead, Lead.id == CrmLink.lead_id).where(Lead.campaign_id == campaign_id)
-    return [svc.link_dict(link) for link in db.scalars(query.order_by(CrmLink.id).limit(5000)).all()]
+    return [svc.link_dict(link) for link in db.scalars(query.order_by(CrmLink.id).limit(50000)).all()]

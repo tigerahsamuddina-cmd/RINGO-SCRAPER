@@ -10,14 +10,14 @@ from time import perf_counter
 from datetime import datetime, timedelta, timezone
 
 from fastapi import APIRouter, BackgroundTasks, Depends, HTTPException, Query, Response
-from sqlalchemy import case, delete as sa_delete, func, select, update
+from sqlalchemy import String, case, cast, delete as sa_delete, func, or_, select, update
 from pydantic import BaseModel, Field
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
 
 from app.core.config import settings
 from app.db.session import get_db, SessionLocal
-from app.models import Campaign, CampaignApifyActor, CampaignApifyExecutionPolicy, CampaignApifyRunRequest, CampaignApifySpendLedger, DiscoveryJob, Lead, User, WebsiteEnrichmentCache, EmailFinderLookup
+from app.models import Campaign, CrmLink, CampaignApifyActor, CampaignApifyExecutionPolicy, CampaignApifyRunRequest, CampaignApifySpendLedger, DiscoveryJob, Lead, User, WebsiteEnrichmentCache, EmailFinderLookup
 from app.schemas.entities import (
     ApifyActorInputConfigRead, ApifyActorInputConfigUpdate, ApifyActorInputSchemaRead,
     ApifyActorSelectionCreate, ApifyActorSelectionRead, ApifyExecutionPolicyRead,
@@ -3007,6 +3007,26 @@ def campaign_insights(
     }
 
 
+# Imported lead lists carry a call tier at the start of the notes ("Tier 1 - Owner name matches business · …").
+TIER_PREFIXES = {
+    "1": "Tier 1", "2": "Tier 2", "3": "Tier 3", "3n": "Tier 3 - First name", "3i": "Tier 3 - Owner inbox",
+}
+LIST_FAST_PATH_MIN_LEADS = 2000  # big (imported) campaigns: page in the database instead of re-scoring everything
+
+
+def _review_payload(lead: Lead, quality: dict) -> dict:
+    payload = LeadRead.model_validate(lead).model_dump()
+    payload.update({
+        "emails": quality["emails"],
+        "phones": quality["phones"],
+        "industry_match": quality["industry_match"],
+        "score": quality["score"],
+        "status": quality["status"],
+        "validation_notes": quality["validation_notes"],
+    })
+    return payload
+
+
 @router.get("/{campaign_id}/leads", response_model=list[LeadRead])
 def list_leads(
     campaign_id: int,
@@ -3015,6 +3035,9 @@ def list_leads(
     min_score: int = Query(default=0, ge=0, le=100),
     has_email: bool | None = None,
     has_phone: bool | None = None,
+    in_crm: bool | None = None,
+    tier: str | None = Query(default=None, pattern="^(1|2|3|3n|3i)$"),
+    offset: int = Query(default=0, ge=0),
     limit: int = Query(default=100, ge=1, le=500),
     db: Session = Depends(get_db),
 ):
@@ -3023,9 +3046,29 @@ def list_leads(
         raise HTTPException(404, "Campaign not found")
 
     query = select(Lead).where(Lead.campaign_id == campaign_id)
-    if search:
+    if search and search.strip():
         term = f"%{search.strip()}%"
-        query = query.where(Lead.company_name.ilike(term))
+        query = query.where(or_(
+            Lead.company_name.ilike(term), Lead.city.ilike(term), Lead.region.ilike(term),
+            Lead.industry.ilike(term), Lead.outreach_note.ilike(term),
+            cast(Lead.decision_makers, String).ilike(term),
+        ))
+    if tier:
+        query = query.where(Lead.outreach_note.like(f"{TIER_PREFIXES[tier]}%"))
+    if in_crm is not None:
+        sent = select(CrmLink.lead_id).where(CrmLink.crm_deleted.is_(False))
+        query = query.where(Lead.id.in_(sent) if in_crm else Lead.id.not_in(sent))
+
+    quality_filters = bool(status or min_score or has_email is not None or has_phone is not None)
+    if not quality_filters:
+        total = db.scalar(select(func.count()).select_from(query.subquery())) or 0
+        if total >= LIST_FAST_PATH_MIN_LEADS:
+            page = db.scalars(
+                query.order_by(Lead.score.desc(), Lead.company_name.asc(), Lead.id.asc()).offset(offset).limit(limit)
+            ).all()
+            reviewed = [_review_payload(lead, review_lead_quality(lead, campaign)) for lead in page]
+            reviewed.sort(key=lambda item: (-item["score"], item["company_name"].casefold()))
+            return reviewed
 
     records = list(db.scalars(
         query.order_by(Lead.company_name.asc())
@@ -3044,19 +3087,10 @@ def list_leads(
         if has_phone is not None and bool(quality["phones"]) != has_phone:
             continue
 
-        payload = LeadRead.model_validate(lead).model_dump()
-        payload.update({
-            "emails": quality["emails"],
-            "phones": quality["phones"],
-            "industry_match": quality["industry_match"],
-            "score": quality["score"],
-            "status": quality["status"],
-            "validation_notes": quality["validation_notes"],
-        })
-        reviewed.append(payload)
+        reviewed.append(_review_payload(lead, quality))
 
     reviewed.sort(key=lambda item: (-item["score"], item["company_name"].casefold()))
-    return reviewed[:limit]
+    return reviewed[offset:offset + limit]
 
 
 @router.get("/{campaign_id}/export.csv")
