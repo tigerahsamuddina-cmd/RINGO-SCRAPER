@@ -3,7 +3,7 @@ from __future__ import annotations
 from contextlib import asynccontextmanager
 from fastapi import FastAPI
 from fastapi.middleware.cors import CORSMiddleware
-from app.api.routes import auth, campaigns, dashboard, system, apify_execution, settings
+from app.api.routes import auth, campaigns, dashboard, system, apify_execution, settings as settings_router
 from app.core.config import settings
 from app.db.session import Base, engine, SessionLocal
 from app.db.migrations import run_migrations
@@ -66,7 +66,7 @@ app.include_router(auth.router, prefix="/api")
 app.include_router(dashboard.router, prefix="/api")
 app.include_router(campaigns.router, prefix="/api")
 app.include_router(apify_execution.router, prefix="/api")
-app.include_router(settings.router, prefix="/api/settings")
+app.include_router(settings_router.router, prefix="/api/settings")
 
 
 @app.get("/")
