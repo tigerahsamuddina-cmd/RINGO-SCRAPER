@@ -3,7 +3,7 @@ from __future__ import annotations
 from contextlib import asynccontextmanager
 from fastapi import FastAPI
 from fastapi.middleware.cors import CORSMiddleware
-from app.api.routes import auth, campaigns, dashboard, system, apify_execution
+from app.api.routes import auth, campaigns, dashboard, system, apify_execution, settings
 from app.core.config import settings
 from app.db.session import Base, engine, SessionLocal
 from app.db.migrations import run_migrations
@@ -12,8 +12,9 @@ from app.models import (  # noqa: F401 - registers database models
     GetProspectSearchCache, WebsiteEnrichmentCache, CampaignApifyActor,
     CampaignApifyExecutionPolicy, CampaignApifyRunRequest,
     CampaignApifySpendLedger, CampaignApifyDatasetItem, ApifyWorkerHeartbeat,
-    PublicCompanyDataCache, EmailFinderLookup,
+    PublicCompanyDataCache, EmailFinderLookup, AppSetting,
 )
+from app.services.settings_service import apply_db_settings
 from sqlalchemy import select
 from datetime import datetime, timezone
 
@@ -47,6 +48,8 @@ async def lifespan(app: FastAPI):
     # A process restart cannot safely resume in-process background jobs.
     with SessionLocal() as db:
         recover_interrupted_discovery_jobs(db)
+        # Overlay DB-backed API keys and config onto the Settings object.
+        apply_db_settings(db)
     yield
 
 
@@ -63,6 +66,7 @@ app.include_router(auth.router, prefix="/api")
 app.include_router(dashboard.router, prefix="/api")
 app.include_router(campaigns.router, prefix="/api")
 app.include_router(apify_execution.router, prefix="/api")
+app.include_router(settings.router, prefix="/api/settings")
 
 
 @app.get("/")
