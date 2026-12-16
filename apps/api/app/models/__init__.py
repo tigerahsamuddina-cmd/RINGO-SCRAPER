@@ -15,6 +15,7 @@ from app.models.entities import (
     CampaignApifyDatasetItem,
     ApifyWorkerHeartbeat,
     PublicCompanyDataCache,
+    AppSetting,
 )
 
 __all__ = [
@@ -34,4 +35,5 @@ __all__ = [
     "CampaignApifyDatasetItem",
     "ApifyWorkerHeartbeat",
     "PublicCompanyDataCache",
+    "AppSetting",
 ]
